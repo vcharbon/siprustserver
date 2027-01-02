@@ -34,6 +34,11 @@ pub struct PullerStatus {
     /// Set the first time a connect to the peer is refused or runs out its
     /// bound: the peer was tried and not reached, at least once.
     pub connect_failed: bool,
+    /// When the last connect began, while the peer refused it: whatever
+    /// process was at its address was gone at some instant since. `None`
+    /// before the first connect, and once the last one ended any other way.
+    /// A connect begins once the stream before it is read to its end.
+    pub refused_from: Option<tokio::time::Instant>,
     /// Whether a stream to the peer is open now: set once a connect succeeds,
     /// cleared when that stream ends, by a cut, a failed send or the idle bound.
     pub streaming: bool,

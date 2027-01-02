@@ -154,6 +154,36 @@ impl ReplicationSupervisor {
             .is_some_and(|rx| rx.borrow().last_live_frame_at.is_some_and(|at| at > since))
     }
 
+    /// Whether the last connect of the Backup flow from `peer` began at
+    /// `since` or after and was refused: whatever process was at `peer`'s
+    /// address at `since` is gone, and every frame the flow held of it is
+    /// applied. Pure read.
+    pub fn refused_since(&self, peer: &str, since: Instant) -> bool {
+        self.inner
+            .peers()
+            .get(peer)
+            .and_then(|e| e.backup.status_rx.as_ref())
+            .is_some_and(|rx| is_refused_since(&rx.borrow(), since))
+    }
+
+    /// Resolves once [`refused_since`](Self::refused_since) holds, asking the
+    /// flow for a connect begun since `since`: one serves all who wait, and
+    /// they are made one at a time, a backoff floor apart. Never where the
+    /// peer's machine answers nothing, a process takes the connection, or no
+    /// Backup flow from `peer` runs.
+    pub async fn until_refused_since(&self, peer: &str, since: Instant) {
+        let flow = self
+            .inner
+            .peers()
+            .get(peer)
+            .and_then(|e| Some((e.backup.status_rx.clone()?, e.backup.connect_now.clone()?)));
+        let Some((mut rx, connect_now)) = flow else { return std::future::pending().await };
+        connect_now.want(since);
+        if rx.wait_for(|status| is_refused_since(status, since)).await.is_err() {
+            std::future::pending().await
+        }
+    }
+
     /// Where the peers take SIP, from now on.
     pub fn set_peer_sip(&self, peer_sip: super::super::PeerSip) {
         *crate::poison::locked(&self.inner.peer_sip, crate::poison::SUPERVISOR_WIRING) = peer_sip;
@@ -257,6 +287,10 @@ impl ReplicationSupervisor {
     pub fn silence_bound(&self) -> Duration {
         Duration::from_millis(self.inner.config.idle_timeout_ms)
     }
+}
+
+fn is_refused_since(status: &PullerStatus, since: Instant) -> bool {
+    status.refused_from.is_some_and(|from| from >= since)
 }
 
 /// How far past the silence bound an open stream must stay open to refute a

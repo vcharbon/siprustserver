@@ -329,10 +329,11 @@ impl Puller {
                     // unreachable peer still becomes bootstrap-complete on time;
                     // a connect asked for at once ends it.
                     let asked = self.asked_now();
+                    let pace = Duration::from_millis(self.config.backoff_init_ms);
                     let backoff = async {
                         tokio::select! {
                             () = tokio::time::sleep(Duration::from_millis(ms)) => {}
-                            () = asks.next() => {}
+                            () = asks.due(pace) => {}
                             () = self.asked_past(asked) => {}
                         }
                     };

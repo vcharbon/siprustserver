@@ -147,6 +147,12 @@ mod puller_restart_tests;
 mod reconcile_restart_tests;
 
 #[cfg(test)]
+mod refused_connect_tests;
+
+#[cfg(test)]
+mod scripted_peer;
+
+#[cfg(test)]
 mod verdict_confirmation_tests;
 
 #[cfg(test)]

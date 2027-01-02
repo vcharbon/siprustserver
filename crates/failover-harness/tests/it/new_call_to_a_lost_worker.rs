@@ -20,8 +20,13 @@ use sip_proxy::health::HealthProbeConfig;
 
 use crate::call_terminate_on_backup::OFFER;
 use crate::unwritten_invite_of_a_dead_primary::{
-    assert_bare, finals_to, responses_to, retransmit_until_a_final, TIMER_B,
+    assert_bare, finals_to, first_invite_reaching, responses_to, retransmit_until_a_final, TIMER_B,
 };
+
+/// The most the harness sends a caller's copy behind its Timer A.
+const CALLERS_LAG: Duration = Duration::from_secs(1);
+/// The few hops of 1 ms each a refusal takes from the living worker.
+const HOPS: Duration = Duration::from_millis(20);
 
 /// How the worker is lost.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,10 +45,19 @@ enum Preloads {
     TheProxy,
 }
 
-/// The silence of a caller whose first INVITE left `before` the proxy's dead
-/// verdict on the lost worker it goes to, from that INVITE to the bare 503,
-/// the one response she hears. Nobody is dialled and no worker keeps anything.
-async fn silence_before_the_503(lost: Lost, before: Duration, preloads: Preloads) -> Duration {
+/// What the caller of a new call hears before the bare 503, her one response.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Heard {
+    /// From her first INVITE to the 503.
+    silence: Duration,
+    /// From the first copy the living worker received to the 503.
+    waited: Duration,
+}
+
+/// What a caller hears whose first INVITE left `before` the proxy's dead
+/// verdict on the lost worker it goes to. Nobody is dialled and no worker
+/// keeps anything.
+async fn until_the_503(lost: Lost, before: Duration, preloads: Preloads) -> Heard {
     let name = format!("new-call-to-a-lost-worker-{lost:?}-{preloads:?}-{}", before.as_millis());
     let verdict = HealthProbeConfig::default().verdict_within();
     let recipe = ClusterRecipe::routing_to(BOB.parse().expect("bob's address"));
@@ -72,6 +86,8 @@ async fn silence_before_the_503(lost: Lost, before: Duration, preloads: Preloads
     assert_eq!(status, 503, "[{name}] the living worker refuses the call");
     let sent = cluster.fh.sip_entries().iter().find(|e| e.from == alice.addr()).map(|e| e.sent_ms);
     let silence = Duration::from_millis(answered_at - sent.expect("her first INVITE"));
+    let copy_at = first_invite_reaching(&cluster, cluster.node(&placement.backup).sip_addr());
+    let waited = Duration::from_millis(answered_at - copy_at.expect("a copy reached it"));
     assert_bare(&call.expect(503).await);
     let responses = responses_to(&cluster, &alice);
     assert!(responses.iter().all(|(status, _)| *status == 503), "[{name}] {responses:?}");
@@ -83,7 +99,7 @@ async fn silence_before_the_503(lost: Lost, before: Duration, preloads: Preloads
     assert!(backup.cdr_records().is_empty(), "[{name}] no call was born: no CDR");
     cluster.fh.assert_sip_rfc_clean(&name);
     cluster.fh.tear_down().await;
-    silence
+    Heard { silence, waited }
 }
 
 /// The Route names the proxy the INVITE goes to and carries no cookie: her
@@ -91,8 +107,8 @@ async fn silence_before_the_503(lost: Lost, before: Duration, preloads: Preloads
 #[tokio::test(start_paused = true)]
 async fn a_preloaded_route_to_the_proxy_delays_no_answer() {
     for before in [Duration::from_millis(200), Duration::from_millis(3_000)] {
-        let plain = silence_before_the_503(Lost::Process, before, Preloads::Nothing).await;
-        let routed = silence_before_the_503(Lost::Process, before, Preloads::TheProxy).await;
+        let plain = until_the_503(Lost::Process, before, Preloads::Nothing).await;
+        let routed = until_the_503(Lost::Process, before, Preloads::TheProxy).await;
         assert_eq!(routed, plain, "the first INVITE left {before:?} before the verdict");
     }
 }
@@ -115,11 +131,10 @@ async fn a_dead_process_is_told_from_a_silent_machine_by_its_refused_connect() {
         .map(|(before, copy)| (Duration::from_millis(before), Duration::from_millis(copy)))
     {
         for (lost, due) in [(Lost::Process, copy), (Lost::Machine, copy + bound)] {
-            let silence = silence_before_the_503(lost, before, Preloads::Nothing).await;
-            assert!(
-                silence >= due && silence <= due + Duration::from_millis(100),
-                "{lost:?}, {before:?} before the verdict: {silence:?}, due {due:?}"
-            );
+            let heard = until_the_503(lost, before, Preloads::Nothing).await;
+            let case = format!("{lost:?}, {before:?} before the verdict, due {due:?}: {heard:?}");
+            assert!(heard.silence >= due && heard.silence < due + CALLERS_LAG, "{case}");
+            assert!(heard.waited >= due - copy && heard.waited < due - copy + HOPS, "{case}");
         }
     }
 }

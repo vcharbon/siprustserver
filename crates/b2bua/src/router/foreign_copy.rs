@@ -14,12 +14,15 @@
 //!   calls: taken in again once confirmed, the calls this node backs for it
 //!   taken over; dropped once refuted.
 //! - Its primary read dead here, by a confirmed verdict or its confirmed
-//!   departure: the bare 503, no call born, once the primary's start bound
-//!   for the call has passed too, counted from this node's receipt of the
-//!   copy, never earlier than the primary's own: no living worker then holds
-//!   its transaction or may still start the call, and the previous hop
-//!   reroutes it. Until then the copy's transaction waits unanswered, and the
-//!   copy is judged again at the bound. With a record here of the call the
+//!   departure: the bare 503, no call born, once no living worker may still
+//!   start the call, and the previous hop reroutes it. That is at once where
+//!   the primary's replication address refuses a connect begun since this
+//!   node received the copy: its process is gone, as a worker serves its
+//!   replication whenever it may take an INVITE, and nothing but the worker
+//!   answers there (no firewall between workers rejects). Else it is when the
+//!   primary's start bound has passed, counted from that receipt, never
+//!   earlier than the primary's own. Until then the copy's transaction waits
+//!   unanswered, and the copy is judged again. With a record here of the call the
 //!   copy's CSeq opened (an undecided call, or one it copies no transaction
 //!   of), dropped instead: the record's takeover serves the caller.
 //! - Its primary read neither heard nor dead, no Backup flow from it running
@@ -64,13 +67,14 @@ pub(super) async fn take(
     if owner == Owner::Held {
         return;
     }
+    let gone = is_process_gone(ctx, primary, received);
     if owner != Owner::Here || !reads_gone(ctx, primary) || holds_record_of(ctx, req, peer).await {
         drop_copy(ctx, event).await;
         return;
     }
     let unstartable = sip_clock::deadline::after(received, ctx.config.call_start_bound());
-    if Instant::now() < unstartable {
-        take_again_at(ctx, event, received, unstartable);
+    if !gone && Instant::now() < unstartable {
+        take_again(ctx, event, (primary, received), unstartable);
         return;
     }
     super::admit::refuse_unborn(ctx, req, (*src, *home), Refusal::PrimaryDead).await;
@@ -90,12 +94,34 @@ fn reads_gone(ctx: &RouterCtx, primary: &str) -> bool {
         || ctx.peer_streams.as_ref().is_some_and(|s| s.is_departed(primary))
 }
 
-/// Take the copy `event` carries, first received here at `received`, in
-/// again at `at`, its transaction left unanswered until then.
-fn take_again_at(ctx: &Arc<RouterCtx>, event: &CallEvent, received: Instant, at: Instant) {
-    let (task_ctx, event) = (ctx.clone(), event.clone());
+/// Whether `primary` refused a connect begun since `since`. Read before this
+/// node's record of the call is looked for: the refusal comes behind the last
+/// write of `primary` this node received, so a record it left is found.
+fn is_process_gone(ctx: &RouterCtx, primary: &str, since: Instant) -> bool {
+    ctx.peer_streams.as_ref().is_some_and(|streams| streams.refused_since(primary, since))
+}
+
+/// Take the copy `event` carries, its cookie naming `primary`, first received
+/// here at `received`, in again once `primary` refuses a connect begun since,
+/// at `at` at the latest, its transaction left unanswered until then.
+fn take_again(
+    ctx: &Arc<RouterCtx>,
+    event: &CallEvent,
+    (primary, received): (&str, Instant),
+    at: Instant,
+) {
+    let (task_ctx, event, primary) = (ctx.clone(), event.clone(), primary.to_string());
     let task = observe::spawn_keeping_node(async move {
-        tokio::time::sleep_until(at).await;
+        let refused = async {
+            match &task_ctx.peer_streams {
+                Some(streams) => streams.until_refused_since(&primary, received).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = refused => {}
+            () = tokio::time::sleep_until(at) => {}
+        }
         super::dead_verdict::take_in_again(&task_ctx, event, received);
     });
     ctx.dispatcher.track(task.abort_handle());
