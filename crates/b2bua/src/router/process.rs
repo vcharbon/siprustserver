@@ -1,12 +1,12 @@
 //! The per-call handler body: runs on the per-call FIFO with the state lock
 //! held — reaper verdict gate, the gates of a relay session told silent
-//! (`session_silent_gate`) and of one gone (`session_gone_gate`), the initial-INVITE turn, the incarnation gate,
-//! the one-owner gate ([`super::one_owner`]: a routed message takes another
-//! live worker's call nowhere), the in-dialog lookup (resident, or
-//! materialised as a takeover / on-demand
-//! reclaim), the copy of a request the record holds answered
-//! ([`super::materialise::answer_copy`]), the re-offer of an unmatched datagram to the transactions the
-//! call seeded, the CANCEL the layer matched nothing for, then the rule chain
+//! (`session_silent_gate`) and of one gone (`session_gone_gate`), the
+//! initial-INVITE turn, the incarnation gate, the one-owner gate
+//! ([`super::one_owner`]: a routed message takes another live worker's call
+//! nowhere), the in-dialog lookup (resident, or materialised as a takeover /
+//! on-demand reclaim), the copy of a request the record holds answered
+//! ([`super::materialise::answer_copy`]), the re-offer of an unmatched
+//! datagram to the transactions the call seeded, the CANCEL the layer matched nothing for, then the rule chain
 //! ([`super::rule_chain`]).
 
 use std::sync::Arc;

@@ -1,8 +1,9 @@
 //! A session whose media stops raises its inactivity notice at its last
 //! forwarded datagram's arrival plus the inactivity time, exactly, another each
-//! inactivity time it stays silent, and stays held. A datagram that reaches its port at the instant the notice is
-//! due is forwarded after it, and the notice stands. The notice carries the
-//! session's name and the notice address last stated for it.
+//! inactivity time it stays silent, and stays held. A datagram that reaches its
+//! port at the instant the notice is due is forwarded after it, and the notice
+//! stands. The notice carries the session's name and the notice address last
+//! stated for it.
 
 use std::sync::Arc;
 use std::time::Duration;

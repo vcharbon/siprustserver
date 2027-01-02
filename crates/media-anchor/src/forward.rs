@@ -19,7 +19,8 @@ use media_relay::RelayNotice;
 use media_relay_core::Notice;
 use tokio::sync::mpsc::Receiver;
 
-/// Forwards a relay's notices to the workers routed by their notice address. Clones share the routes and the count.
+/// Forwards a relay's notices to the workers routed by their notice address.
+/// Clones share the routes and the count.
 #[derive(Clone, Debug, Default)]
 pub struct NoticeForwarder {
     routes: Arc<Routes>,
