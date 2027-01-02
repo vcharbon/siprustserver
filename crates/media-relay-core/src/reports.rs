@@ -76,8 +76,10 @@ fn sender_report(compound: &[u8]) -> Option<Sent> {
 pub(crate) struct Reports {
     /// The party ([`Facing`](crate::facing::Facing)) `sources` were sent to.
     party: u64,
-    /// The source sent last first, the one sent longest ago last.
     sources: [Option<Source>; REPORTED_SOURCES],
+    /// The place of the source sent last, and its turn.
+    latest: usize,
+    turn: u64,
     lost_256ths: Mean,
     jitter_us: Mean,
     round_trip_us: Mean,
@@ -89,6 +91,8 @@ struct Source {
     ssrc: Ssrc,
     /// The clock rate of its last packet, where it is known.
     rate: Option<u32>,
+    /// When it last became the one sent, in the order of such changes.
+    turn: u64,
     /// The last two sender reports of it sent, and when: a report may cross the last.
     sender_reports: [Option<(u32, Duration)>; 2],
     /// The highest number the party last said it heard.
@@ -125,23 +129,29 @@ impl Reports {
             let Self { lost_256ths, jitter_us, round_trip_us, .. } = *self;
             *self = Self { party, lost_256ths, jitter_us, round_trip_us, ..Self::default() };
         }
-        if let [Some(latest), ..] = &mut self.sources {
+        if let Some(Some(latest)) = self.sources.get_mut(self.latest) {
             if latest.ssrc == ssrc {
                 latest.rate = rate;
                 return;
             }
         }
+        self.turn = self.turn.saturating_add(1);
+        let turn = self.turn;
         let holds = |slot: &Option<Source>| slot.is_some_and(|source| source.ssrc == ssrc);
         let held = self.sources.iter().position(holds);
-        let last = held.unwrap_or(REPORTED_SOURCES.saturating_sub(1));
-        if let Some(before) = self.sources.get_mut(..=last) {
-            before.rotate_right(1);
+        let Some(place) = held.or_else(|| self.sent_longest_ago()) else { return };
+        let Some(slot) = self.sources.get_mut(place) else { return };
+        self.latest = place;
+        match slot {
+            Some(source) if held.is_some() => (source.rate, source.turn) = (rate, turn),
+            _ => *slot = Some(Source { ssrc, rate, turn, sender_reports: [None; 2], heard: None }),
         }
-        let [latest, ..] = &mut self.sources;
-        match latest {
-            Some(source) if held.is_some() => source.rate = rate,
-            _ => *latest = Some(Source { ssrc, rate, sender_reports: [None; 2], heard: None }),
-        }
+    }
+
+    /// The first empty place, else that of the source sent longest ago.
+    fn sent_longest_ago(&self) -> Option<usize> {
+        let turns = self.sources.iter().map(|slot| slot.map(|source| source.turn));
+        turns.enumerate().min_by_key(|(_, turn)| *turn).map(|(place, _)| place)
     }
 
     /// `party` says `compound`, in the clear, at `now`.
