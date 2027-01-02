@@ -2,6 +2,7 @@
 //! media owner or the control task of one that fails ends it whole (ADR-0093),
 //! its sessions told gone, and the workers it serves go on with the next.
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -35,14 +36,25 @@ impl SupervisedRelay {
     /// The relay `start` starts, now and each time, on the runtime this is
     /// called on.
     pub fn spawn(mut start: impl FnMut() -> Started + Send + 'static) -> Self {
-        let (handle, notices) = start();
+        let (handle, mut notices) = start();
         let (runs, running) = watch::channel(Some(handle));
         let (forwarder, restarts) = (NoticeForwarder::default(), Arc::new(AtomicU64::new(0)));
         let (forwarding, restarted) = (forwarder.clone(), restarts.clone());
         let supervision = tokio::spawn(shared_loop::run(async move {
-            let _ = (&mut start, &restarted, RESTART_DELAY);
-            forwarding.drain(notices).await;
-            runs.send_replace(None);
+            loop {
+                forwarding.drain(notices).await;
+                runs.send_replace(None);
+                tracing::error!("the media relay ended; it is started again");
+                let (handle, next) = loop {
+                    tokio::time::sleep(RESTART_DELAY).await;
+                    restarted.fetch_add(1, Ordering::Relaxed);
+                    if let Ok(started) = catch_unwind(AssertUnwindSafe(&mut start)) {
+                        break started;
+                    }
+                };
+                runs.send_replace(Some(handle));
+                notices = next;
+            }
         }));
         Self { running, forwarder, restarts, _supervision: AbortOnDrop(supervision) }
     }

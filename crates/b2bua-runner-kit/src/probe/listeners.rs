@@ -8,7 +8,7 @@ use std::net::{SocketAddr, TcpListener};
 use std::sync::Arc;
 
 use b2bua::B2buaCore;
-use probe_http::{AdminServer, ProbeServer};
+use probe_http::{AdminServer, ProbeServer, ProbeState};
 
 use super::{log_operator_server, serve_probe};
 use crate::{RunnerBase, RunnerEnv};
@@ -60,8 +60,14 @@ impl RunnerBase {
         extra_metrics: Option<probe_http::MetricsFn>,
         heap: Option<probe_http::HeapDumpFn>,
     ) -> Result<(ProbeServer, AdminServer), String> {
-        let (routes, live, operator) = self.probe_routes(core, extra_metrics, heap);
-        let _ = listeners.serves;
+        let (mut routes, live, operator) = self.probe_routes(core, extra_metrics, heap);
+        if let Some(serves) = listeners.serves {
+            let ready = routes.ready;
+            routes.ready = Arc::new(move || match ready() {
+                ProbeState::Ready if !serves() => ProbeState::NotReady,
+                state => state,
+            });
+        }
         let probe = serve_probe(&self.name, listeners.probe, (routes, live))
             .map_err(|e| format!("{METRICS}: {e}"))?;
         let admin = AdminServer::serve_std(listeners.admin, operator)
