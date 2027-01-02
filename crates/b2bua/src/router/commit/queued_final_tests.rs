@@ -26,7 +26,7 @@ enum Queued {
     /// An entry with no final.
     Another,
     /// The entry of this final to the caller's INVITE.
-    HerFinal(SipResponse),
+    HerFinal(Box<SipResponse>),
 }
 
 /// A node that serves `call`, live, with the entry `queued` states.
@@ -42,7 +42,7 @@ async fn serving(call: &Call, queued: Queued) -> (Node, Box<dyn std::any::Any + 
     let outbound = match queued {
         Queued::Nothing => None,
         Queued::Another => Some(Vec::new()),
-        Queued::HerFinal(refusal) => Some(vec![to_the_caller(refusal)]),
+        Queued::HerFinal(refusal) => Some(vec![to_the_caller(*refusal)]),
     };
     if let Some(outbound) = outbound {
         let (call_ref, landed) = (&call.call_ref, Arc::new(call.clone()));
@@ -104,7 +104,7 @@ fn refused() -> (Call, SipResponse) {
 #[tokio::test(start_paused = true)]
 async fn a_final_an_earlier_turn_queued_keeps_the_ended_body_until_it_left() {
     let (call, refusal) = refused();
-    let kept = stored_as_it_ends(call, None, Queued::HerFinal(refusal)).await;
+    let kept = stored_as_it_ends(call, None, Queued::HerFinal(Box::new(refusal))).await;
     assert_eq!(kept, (true, false));
 }
 
