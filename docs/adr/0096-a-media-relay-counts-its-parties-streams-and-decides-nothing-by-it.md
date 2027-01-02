@@ -26,8 +26,8 @@ clear forwards what is no RTP as before.
   more: the run is then counted as its own numbering. All three figures are provisional.
 - **A gap that leads back to the numbering left is another restart**, not loss.
 - **Jitter is timed for the payload types RFC 3551 gives a clock**: the relay is told of no other's. The
-  step across a marker bit is none, nor is one past 1 s (provisional), and the estimate goes on from where it stood. A stream with no step
-  counted has no figure, not 0.
+  step across a marker bit is none, nor is one past 1 s (provisional), and the estimate goes on from
+  where it stood. A stream with no step counted has no figure, not 0.
 - **A figure a relay does not know is left out of the record, never 0.**
 
 ## Consequences
