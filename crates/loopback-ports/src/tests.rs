@@ -1,4 +1,7 @@
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader};
 use std::net::{TcpListener, UdpSocket};
+use std::process::{Command, Stdio};
 
 use super::*;
 
@@ -101,4 +104,57 @@ fn the_range_starts_at_the_floor_or_at_the_first_unprivileged_port() {
     assert_eq!(range_below(5000).expect("a range"), (UNPRIVILEGED, 5000));
     let error = range_below(UNPRIVILEGED + SPAN - 1).expect_err("too few ports below 2023");
     assert_eq!(error.kind(), io::ErrorKind::AddrNotAvailable);
+}
+
+/// Set in the processes [`no_port_is_handed_to_two_processes_that_run_together`] starts.
+const AS_PICKER: &str = "LOOPBACK_PORTS_TEST_PICKER";
+
+/// How many ports each of those processes picks, one pick a port.
+const PICKS: usize = 300;
+
+/// A picker process: its ports written one a line, then held for until its input closes.
+fn run_as_picker() {
+    for _ in 0..PICKS {
+        println!("port {}", free_addresses(&[Kind::Udp]).expect("a free address")[0].port());
+    }
+    io::stdin().lines().for_each(drop);
+}
+
+/// Four processes pick 300 ports each and all run until the last is read: of
+/// 1200 ports drawn at random in this range, over 20 would repeat.
+#[test]
+fn no_port_is_handed_to_two_processes_that_run_together() {
+    if std::env::var_os(AS_PICKER).is_some() {
+        return run_as_picker();
+    }
+    let this = "tests::no_port_is_handed_to_two_processes_that_run_together";
+    let mut pickers: Vec<_> = (0..4)
+        .map(|_| {
+            Command::new(std::env::current_exe().expect("this test binary"))
+                .args([this, "--exact", "--nocapture"])
+                .env(AS_PICKER, "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("a picker")
+        })
+        .collect();
+    let handed: Vec<String> = pickers
+        .iter_mut()
+        .flat_map(|picker| {
+            let lines = BufReader::new(picker.stdout.as_mut().expect("its output")).lines();
+            lines
+                .map(|line| line.expect("a line"))
+                .filter(|line| line.contains("port "))
+                .take(PICKS)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    for mut picker in pickers {
+        assert!(picker.wait().expect("its end").success());
+    }
+    let ports: HashSet<&str> =
+        handed.iter().filter_map(|line| line.split("port ").nth(1)).collect();
+    assert_eq!(handed.len(), 4 * PICKS);
+    assert_eq!(ports.len(), handed.len(), "a port was handed to two processes");
 }
