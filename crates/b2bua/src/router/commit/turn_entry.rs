@@ -153,7 +153,7 @@ impl TurnEntry {
 
     /// Whether the entry carries a non-2xx final of an INVITE to the caller.
     /// The record states one of her initial INVITE alone.
-    fn refuses_the_caller(&self) -> bool {
+    pub fn refuses_the_caller(&self) -> bool {
         self.outbound.iter().any(|eff| match &eff.body {
             OutboundBody::Response(resp) => {
                 resp.status() >= 300

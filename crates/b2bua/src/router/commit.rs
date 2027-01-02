@@ -97,18 +97,21 @@ struct Landed {
     quiet: Option<QuietTurn>,
     state: CallModelState,
     removes: bool,
-    /// The turn sends something and the caller's INVITE holds a rejection.
-    sends_a_rejection: bool,
+    /// The caller's INVITE holds a rejection that may not have left: the turn
+    /// sends something, or what sends it waits behind a write.
+    rejection_unsent: bool,
 }
 
 impl Landed {
-    fn of(result: &HandlerResult) -> Self {
+    /// `waiting` says whether the 487 the layer holds for this turn's CANCEL,
+    /// or a final an earlier turn queued, is still to leave.
+    fn of(result: &HandlerResult, waiting: bool) -> Self {
         let fx = &result.effects;
         Self {
             quiet: crate::rule_chain::quiet_turn::class(result),
             state: result.call.state,
             removes: fx.critical.iter().any(|e| matches!(e, CriticalStateEffect::RemoveCall)),
-            sends_a_rejection: !fx.outbound.is_empty()
+            rejection_unsent: (waiting || !fx.outbound.is_empty())
                 && result.call.a_leg.invite_rejection().is_some(),
         }
     }
@@ -149,12 +152,19 @@ fn classify(landed: Landed, residency: impl FnOnce() -> Residency) -> CommitKind
     if landed.state == CallModelState::Terminated && matches!(residency(), Residency::Copy) {
         return CommitKind::DeferToPrimary;
     }
-    match (landed.removes, landed.sends_a_rejection, landed.state) {
+    match (landed.removes, landed.rejection_unsent, landed.state) {
         (true, true, _) => CommitKind::DeleteAfterDrain,
         (true, false, _) => CommitKind::DeleteBeforeSend,
         (false, _, CallModelState::Active | CallModelState::Terminating) => CommitKind::Write,
         (false, _, CallModelState::Terminated) => CommitKind::Update,
     }
+}
+
+/// Whether the turn's entry releases the 487 to the caller's INVITE for the
+/// `cancel` it took: that of a setup cancelled during its decision left with
+/// [`commit_cancel`]'s.
+fn ends_her_invite(cancel: Option<&HeldCancel>, call: &Call) -> bool {
+    cancel.is_some_and(|c| !c.in_dialog) && !call.setup_cancelled
 }
 
 /// A turn's result landed on its call and classified, before its write.
@@ -338,7 +348,9 @@ fn prepare<'a>(
     let kind = TurnKind::of(&result, received);
     let resident = ctx.state.resident(call_ref);
     let awaited_before = resident.as_ref().is_some_and(|c| !c.awaited.is_empty());
-    let mut commit = classify(Landed::of(&result), || Residency::of(ctx, call_ref));
+    let waiting =
+        ends_her_invite(cancel.as_ref(), &result.call) || ctx.outboxes.holds_refusal(call_ref);
+    let mut commit = classify(Landed::of(&result, waiting), || Residency::of(ctx, call_ref));
     if commit == CommitKind::Write
         && going_away::unwritten(trigger, resident.as_deref(), &result.call)
     {
@@ -710,10 +722,15 @@ pub(super) fn fenced(ctx: &RouterCtx, call_ref: &str) -> bool {
     fenced
 }
 
-/// Queue `entry` on `call_ref`'s outbox behind the call's latest write.
+/// Queue `entry` on `call_ref`'s outbox behind the call's latest write, and
+/// note it there when it holds the caller's non-2xx.
 async fn push(ctx: &Arc<RouterCtx>, call_ref: &str, entry: TurnEntry) {
     let wait = ctx.state.hold_target(call_ref);
+    let refuses = entry.refuses_the_caller() || entry.cancel.as_ref().is_some_and(|c| !c.in_dialog);
     ctx.outboxes.push(call_ref, wait, Box::new(|released| Box::pin(entry.run(released)))).await;
+    if refuses {
+        ctx.outboxes.note_refusal(call_ref);
+    }
 }
 
 #[cfg(test)]

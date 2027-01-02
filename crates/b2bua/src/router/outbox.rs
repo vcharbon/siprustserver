@@ -120,6 +120,8 @@ struct Entry {
     /// Its wait is observed once it leaves: false when its write was applied
     /// before it was queued, so it waits for no report.
     timed: bool,
+    /// It holds the non-2xx final of the caller's INVITE.
+    refusal: bool,
     effects: Effects,
     counted: Counted,
 }
@@ -165,6 +167,22 @@ impl Outboxes {
     /// Entries queued or being sent across every call.
     pub fn depth(&self) -> usize {
         self.depth.entries.load(Ordering::Relaxed)
+    }
+
+    /// Note that the entry `call_ref`'s turn just queued, unless it left
+    /// already, holds the non-2xx final of the caller's INVITE.
+    pub(super) fn note_refusal(&self, call_ref: &str) {
+        if let Some(outbox) = self.calls().get(call_ref) {
+            if let Some(entry) = outbox.entries().back_mut() {
+                entry.refusal = true;
+            }
+        }
+    }
+
+    /// Whether an entry noted so still waits to leave.
+    pub(super) fn holds_refusal(&self, call_ref: &str) -> bool {
+        let calls = self.calls();
+        calls.get(call_ref).is_some_and(|outbox| outbox.entries().iter().any(|e| e.refusal))
     }
 
     fn calls(&self) -> MutexGuard<'_, HashMap<String, Arc<CallOutbox>>> {
@@ -461,7 +479,16 @@ impl CallOutbox {
         let mut entries = self.entries();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let enqueued = Instant::now();
-        entries.push_back(Entry { id, wait, read, enqueued, timed, effects, counted });
+        entries.push_back(Entry {
+            id,
+            wait,
+            read,
+            enqueued,
+            timed,
+            refusal: false,
+            effects,
+            counted,
+        });
     }
 
     fn pop_front(&self) -> Option<Entry> {

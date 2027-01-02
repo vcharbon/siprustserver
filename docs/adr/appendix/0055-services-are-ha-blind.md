@@ -290,7 +290,8 @@ ends the transaction with the CANCEL unsent (§9.1, §17.2.1).
   enqueues the CDR, then logs the delete, and its entries wait for the
   delete like any other: a kill then adds a second CDR, never loses one
   (§5). A turn that ends the call with the non-2xx final that answers the
-  caller's INVITE writes the ended call instead, its entries wait for that
+  caller's INVITE, its own or one an earlier entry still holds, writes the
+  ended call instead, its entries wait for that
   write, and it logs the delete once they left, so the backup keeps the
   final until it left. A node that meets that ended body with no live copy
   of the call (the backup at a departure or a confirmed dead verdict, the

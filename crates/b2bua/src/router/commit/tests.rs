@@ -6,8 +6,8 @@ use call::CallModelState::{self, Active, Terminated, Terminating};
 use super::{classify, takes, CommitKind, Landed, Residency};
 use crate::effects::{BufferedObservabilityEffect as Buffered, QuietTurn};
 
-fn landed(state: CallModelState, removes: bool, sends_a_rejection: bool) -> Landed {
-    Landed { quiet: None, state, removes, sends_a_rejection }
+fn landed(state: CallModelState, removes: bool, rejection_unsent: bool) -> Landed {
+    Landed { quiet: None, state, removes, rejection_unsent }
 }
 
 /// A residency the classification must not read.
