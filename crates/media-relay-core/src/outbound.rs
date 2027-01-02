@@ -10,7 +10,8 @@
 //! [`PARTY_SOURCES`] to each party that faces the side
 //! ([`Facing`](crate::facing::Facing)), [`SENT_SOURCES`] in all. Past either a
 //! new source is not sent, and those that have a place go on. So no party
-//! takes the places of the one after it, but for the last of a key's.
+//! takes the places of the one after it, but one that fills its own at each of
+//! sixteen addresses spends the key's.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU16;

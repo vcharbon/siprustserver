@@ -185,10 +185,10 @@ pub enum ExpectFarFailure {
 pub struct RelayStatus {
     pub counters: RelayCounters,
     /// Datagrams decided and not sent: refused by the network; waiting to be
-    /// sent when their session was released, or their destination moved or was
-    /// secured anew; or past those a port may have to send. In the clear a side's
-    /// `sent` counts them all; toward a secured side it counts what was sealed,
-    /// so of them those the network refused alone. What the side's keys do not
+    /// sent when their session was released, or their destination moved,
+    /// was put on hold or was secured anew; or past those a port may have to
+    /// send. In the clear a side's `sent` counts them all; toward a secured side
+    /// it counts what was sealed, so of them those the network refused alone. What the side's keys do not
     /// seal is counted there (`SideCounters::unsealed`), and not here.
     pub send_errors: u64,
     /// Datagrams of a bind that was no longer their port's when they came to

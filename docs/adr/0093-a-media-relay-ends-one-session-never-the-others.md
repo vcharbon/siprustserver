@@ -76,9 +76,10 @@ Under it a source keeps its index until the key goes. One that starts its number
 SSRC goes on from the highest sent, in a header rewritten for that alone, once the next number
 confirms it and what it was has been silent 100 ms (provisional). Until then its datagrams are
 dropped. Of two sources in turns under one SSRC, the first alone is sent. A source in the clear can
-be forged, and keeps its place: each party of a side has places for 256 sources under the other
-side's key, 4,096 a key in all (provisional), so none spends the next one's. Past either a new
-source is dropped and counted, and those known go on.
+be forged, and keeps its place: each statement of a side at another address or under
+another party key opens places for 256 sources under the other side's key, 4,096 a key in all
+(provisional), so a party that moves 16 times can spend it. Past either a new source is dropped and
+counted, and those known go on.
 
 A side keeps the contexts of its last 32 party keys, and the identity of 4,096, the older refused if
 stated again (provisional), so a recording is refused after any renewal or move. Stated limits:

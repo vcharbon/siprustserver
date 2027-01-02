@@ -15,8 +15,8 @@ use zeroize::Zeroizing;
 
 use crate::handle::{ExpectFarFailure, NoKey};
 
-/// The keys drawn for one session, each known for its life: provisional. A day
-/// and a half of a renewal under three suites each 45 s, and 240 KiB.
+/// The keys drawn for one session, each known for its life: provisional.
+/// About a day of both sides renewed under three suites each 45 s, and 240 KiB.
 const MAX_DRAWN: usize = 12_288;
 
 /// The bytes of the longest key and salt of a suite.

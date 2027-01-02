@@ -263,7 +263,9 @@ impl Owner {
     /// an endpoint says arrived no earlier than the change after it. The ports'
     /// tasks send it. Once this answers, nothing leaves for an address the change
     /// takes the side from, the reports of a party that receives no speech
-    /// included, nor under a key it takes from it.
+    /// included, nor under a key it takes from it, nor speech from the RTP port
+    /// for a party it puts on hold. Speech decided before and waiting at the RTCP
+    /// port leaves: what waits is told apart by its port alone.
     fn changed<T>(
         &mut self,
         session: SessionId,
