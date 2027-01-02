@@ -164,3 +164,21 @@ it("lists the pack's verbs by the forms their commands state, and the base's tha
   expect(theirs).toMatch(/^ {2}replay --lane <lane> /m)
   expect(theirs).not.toMatch(/^ {2}(campaign|in|site|store|workspace|busy)\b/m)
 })
+
+it("neither lists nor runs a base verb the pack states it does not offer, and says why", () => {
+  const base = path.join(KIT_DIR, "image/bin")
+  const pack = kept(tree({ "image/not-offered": "fuzz its lanes place no drawn calls\n" }))
+  const asked = (...args: ReadonlyArray<string>) =>
+    spawnSync(path.join(base, "siprig-in"), args, {
+      encoding: "utf8",
+      env: { ...process.env, SIPRIG_PACK: pack, PATH: `${base}:${process.env["PATH"] ?? ""}` }
+    })
+  const listed = asked("verbs")
+  expect(listed.status, listed.stderr).toBe(0)
+  expect(listed.stdout).toMatch(/^ {2}replay --lane <lane> /m)
+  expect(listed.stdout).not.toMatch(/^ {2}fuzz\b/m)
+  expect(asked("verb", "fuzz")).toMatchObject({
+    status: 2,
+    stderr: "siprig-in: fuzz is not offered by this image: its lanes place no drawn calls\n"
+  })
+})

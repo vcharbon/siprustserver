@@ -38,6 +38,8 @@ export interface CliFacts {
   /** The lane a command drives where its line names none. */
   readonly defaultLane: string
   readonly hostEnv: HostEnv
+  /** The url of the store a command opens where `DATABASE_URL` states none. */
+  readonly defaultStore: string
   /** The lines every entry point's `--help` ends with, so any one of them leads to the others. */
   readonly frontDoors: string
   /**

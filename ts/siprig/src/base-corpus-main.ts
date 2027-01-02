@@ -14,6 +14,7 @@ import type { NodeServices } from "@effect/platform-node"
 import { Options, Runner, Store, type CliFacts } from "@sip/cli"
 import type { Overrides } from "@sip/corpus/paths"
 import { Selector } from "@sip/store"
+import * as Client from "@sip/store/client"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as Option from "effect/Option"
@@ -40,6 +41,7 @@ const EXECUTABLES = [
 export const FACTS: CliFacts = {
   defaultLane: SIMULATED,
   hostEnv: { files: [], keys: {}, pathKeys: new Set(), before: (env) => apply(env) },
+  defaultStore: Client.DEFAULT_URL,
   frontDoors: `the base's corpus commands: ${EXECUTABLES.join(", ")}`,
   environmentRefusal: () => null,
   invocation: (command) => `siprig-${command}`,

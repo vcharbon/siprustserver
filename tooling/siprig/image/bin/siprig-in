@@ -14,7 +14,9 @@
 # Every verb but the pg ones runs in the running container with the store's
 # environment its first step wrote (/run/siprig/workspace.env). A pack verb's
 # process is marked busy (/run/siprig/busy/<pid>) while it lives; `busy` also
-# lists what the pack's own `siprig-busy` prints, where it ships one. The
+# lists what the pack's own `siprig-busy` prints, where it ships one. A base
+# verb the pack neither replaces nor offers is a line `<verb> <why>` of its
+# `$SIPRIG_PACK/image/not-offered`: unlisted, and refused with the why. The
 # base's commands (`siprig-in`, `-site`, `-store`, `-workspace`, `-busy`) are
 # no verb. `verbs` and the pg verbs run in a one-off container of a stopped workspace.
 set -euo pipefail
@@ -50,16 +52,24 @@ own_listener() {
 # The base's own commands, which run the container and are no verb of its pack.
 BASE_COMMANDS=" in site store workspace busy "
 
+# Why the pack does not offer the verb <name>, off its `image/not-offered`; nothing where it does.
+not_offered() {
+  local stated="${SIPRIG_PACK:-}/image/not-offered"
+  [ ! -f "$stated" ] || sed -n "s/^$1 //p" "$stated"
+}
+
 # The verb <name> refused, exit 2, where it is no pack command's name: not lower-case
-# letters, digits and dashes, or one of BASE_COMMANDS.
+# letters, digits and dashes, one of BASE_COMMANDS, or one the pack does not offer.
 need_verb() {
-  local name=$1
+  local name=$1 why
   case "$name" in
     *[!a-z0-9-]* | "") echo "siprig-in: $name is no verb (lower-case letters, digits and dashes)" >&2; exit 2 ;;
   esac
   case "$BASE_COMMANDS" in
     *" $name "*) echo "siprig-in: $name is a command of the image (siprig-$name), no verb of its pack" >&2; exit 2 ;;
   esac
+  why="$(not_offered "$name")"
+  [ -z "$why" ] || { echo "siprig-in: $name is not offered by this image: $why" >&2; exit 2; }
 }
 
 # The forms of the verb <name>, off the header of its command <file>, or its name alone.
@@ -70,7 +80,7 @@ forms_of() {
 }
 
 # Every verb PATH answers, under a heading for each directory that holds one; a command hidden by
-# another of its name earlier on PATH is left out, and so are BASE_COMMANDS.
+# another of its name earlier on PATH is left out, and so are BASE_COMMANDS and what the pack does not offer.
 verbs() {
   local dirs dir file name forms seen=" " base
   base="$(dirname "$(readlink -f "$0")")"
@@ -80,7 +90,7 @@ verbs() {
     for file in "$dir"/siprig-*; do
       name="${file##*/siprig-}"
       case "$seen$BASE_COMMANDS" in *" $name "*) continue ;; esac
-      [ -x "$file" ] || continue
+      [ -x "$file" ] && [ -z "$(not_offered "$name")" ] || continue
       seen+="$name "
       forms+="$(forms_of "$name" "$file")"$'\n'
     done

@@ -19,6 +19,7 @@
  */
 import { CaseDocuments, Compare, Cuts, Model } from "@sip/store"
 import { CompareReport } from "@sip/contracts"
+import { markedCommit, shortCommit } from "@sip/contracts/commit-label"
 import { LadderDelta } from "@sip/pipeline"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -53,12 +54,12 @@ export interface ReportOptions {
 
 const distinct = <A>(values: ReadonlyArray<A>): ReadonlyArray<A> => [...new Set(values)]
 
-/** Each component a side's cells name, with the distinct commits they ran it on, in first-seen order. */
+/** Each component a side's cells name, with the distinct commits they ran it on, a dirty build apart, in first-seen order. */
 const componentsOf = (cells: ReadonlyArray<Compare.Cell>): ReadonlyArray<CompareReport.ComponentShas> => {
   const names = distinct(cells.flatMap((cell) => cell.code.map((component) => component.name)))
   return names.map((name) => ({
     name,
-    shas: distinct(cells.map((cell) => Model.componentOf(cell.code, name)?.sha ?? null))
+    shas: distinct(cells.map((cell) => markedCommit(Model.componentOf(cell.code, name) ?? { sha: null })))
   }))
 }
 
@@ -225,14 +226,12 @@ export const document = Effect.fn("CompareReport.document")(function*(
 const list = (values: ReadonlyArray<string | null>): string =>
   values.length === 0 ? "-" : values.map((value) => value ?? "unknown").join(", ")
 
-const short = (sha: string | null): string | null => (sha === null ? null : sha.slice(0, 10))
-
 const sideLine = (label: string, side: CompareReport.Side): string =>
   `  ${label}: ${side.selector} — ${side.runs} run(s), ${side.cells} call(s); env ${list(side.envs)}; ` +
   `branch ${list(side.branches)}; ` +
   (side.components.length === 0
     ? "code unknown; "
-    : side.components.map((component) => `${component.name} ${list(component.shas.map(short))}; `).join("")) +
+    : side.components.map((component) => `${component.name} ${list(component.shas.map(shortCommit))}; `).join("")) +
   `lane ${list(side.lanes)}` +
   (side.sweeps.length === 0
     ? ""

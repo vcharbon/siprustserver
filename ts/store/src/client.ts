@@ -9,6 +9,7 @@ import * as Config from "effect/Config"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
 import { SqlClient } from "effect/unstable/sql/SqlClient"
@@ -40,6 +41,53 @@ export const atDatabase = (value: string, database: string): string => {
   const parsed = new URL(value)
   parsed.pathname = `/${database}`
   return parsed.toString()
+}
+
+const UNREAD = "a url that does not read"
+
+/**
+ * Whether the credentials ended the url's authority early, an unescaped `/`,
+ * `?` or `#` in the password: an `@` stands past the authority, or the path is
+ * more than one database name.
+ */
+const cutInCredentials = (parsed: URL): boolean =>
+  `${parsed.pathname}${parsed.search}${parsed.hash}`.includes("@") || parsed.pathname.lastIndexOf("/") > 0
+
+const percentDecoded = Option.liftThrowable(decodeURIComponent)
+
+/**
+ * The address `url` states, in words that leave its user and password out:
+ * the database, the host or socket directory, and the port where it states
+ * one. A url whose parts cannot be told apart is only said not to read.
+ */
+export const addressOf = (url: string): string => {
+  const parsed = URL.parse(url) ?? URL.parse(url.replace("@/", "@localhost/"))
+  if (parsed === null || cutInCredentials(parsed)) return UNREAD
+  const database = percentDecoded(parsed.pathname.slice(1))
+  if (Option.isNone(database)) return UNREAD
+  const stated = parsed.searchParams
+  const host = stated.get("host") ?? (parsed.hostname === "" ? "localhost" : parsed.hostname)
+  const port = stated.get("port") ?? parsed.port
+  return `database ${database.value} at ${host}${port === "" ? "" : ` port ${port}`}`
+}
+
+/** What a failed connection came to. */
+export interface ConnectFailure {
+  /** Whether a server answered, and refused; false where nothing did. */
+  readonly answered: boolean
+  /** The server's own words, or why nothing answered. */
+  readonly said: string
+}
+
+/** What opening the store failed with; undefined where `error` is a statement's. */
+export const connectFailure = (error: SqlError): ConnectFailure | undefined => {
+  const { cause, operation } = error.reason
+  if (operation !== "connect") return undefined
+  const said = cause instanceof Error ? cause.message : String(cause)
+  const code = sqlState(error)
+  if (typeof cause === "object" && cause !== null && "severity" in cause) return { answered: true, said }
+  if (code !== undefined) return { answered: false, said: code }
+  return { answered: !/timed out|timeout/.test(said), said }
 }
 
 /** The directory holding `.git` at or above `from`: the checkout, else `from` itself. */

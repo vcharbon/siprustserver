@@ -40,7 +40,7 @@ export const lines = (resolution: Resolver.Resolution, why: (token: string) => s
     `  ${call.capture}  ${call.caseId}  key ${call.callKey ?? "-"}  ` +
     (call.prepId === null ? "no cut" : `prep${call.prepId}`) +
     (call.kind === "refused" ? `  refused: ${call.reasons.join(", ")}` : "") +
-    (call.standing ? "" : "  (not in the standing cut)"),
+    (call.standing ? "" : "  (not the standing cut's reading)"),
     ...(call.kind === "refused"
       ? call.reasons.map((reason) => `    ${reason}: ${why(reason)}`)
       : [])

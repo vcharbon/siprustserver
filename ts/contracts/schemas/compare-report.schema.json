@@ -102,7 +102,7 @@
                     }
                   ]
                 },
-                "description": "Every commit its runs were on; null for a run that recorded none."
+                "description": "Every commit its runs were on, `-dirty` after one whose tree differed from it; null for a run that recorded none."
               }
             },
             "required": [
@@ -254,7 +254,7 @@
                     }
                   ]
                 },
-                "description": "Every commit its runs were on; null for a run that recorded none."
+                "description": "Every commit its runs were on, `-dirty` after one whose tree differed from it; null for a run that recorded none."
               }
             },
             "required": [

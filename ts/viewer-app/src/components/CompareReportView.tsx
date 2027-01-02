@@ -12,6 +12,7 @@
  */
 import { plural } from "../plural.ts"
 import type { CompareReport } from "@sip/contracts"
+import { shortCommit } from "@sip/contracts/commit-label"
 import type { JSX } from "react"
 import { href } from "../router.ts"
 import { Link } from "./Link.tsx"
@@ -25,8 +26,6 @@ export const localPath = (url: string): string => {
     return url
   }
 }
-
-const short = (sha: string | null): string => (sha === null ? "unknown" : sha.slice(0, 10))
 
 const list = (values: ReadonlyArray<string | null>): string =>
   values.length === 0 ? "—" : values.map((value) => value ?? "unknown").join(", ")
@@ -68,7 +67,7 @@ const SideTable = ({ doc }: { doc: CompareReport.CompareReport }): JSX.Element =
       (side) =>
         side.components.length === 0
           ? "unknown"
-          : side.components.map((one) => `${one.name} ${one.shas.map(short).join(", ")}`).join("; ")
+          : side.components.map((one) => `${one.name} ${one.shas.map(shortCommit).join(", ")}`).join("; ")
     ],
     ["lane", (side) => list(side.lanes)],
     [

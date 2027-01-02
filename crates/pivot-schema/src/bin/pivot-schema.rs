@@ -38,9 +38,10 @@ enum Command {
     ///
     /// A cell holds other files. `verifications.json`: each check of the cell and
     /// what it answered, where `pending` is no failure (a check answered once the
-    /// cell had landed keeps it, on a cell that passed too). `error.txt`: why the
-    /// cell reached no verdict. `stderr.txt`: what the interpreter of a cell that
-    /// did not pass printed. `skipped.json`, alone: why the cell did not run.
+    /// cell had landed keeps it, on a cell that passed too, its answer in the
+    /// result store). `error.txt`: why the cell reached no verdict. `stderr.txt`:
+    /// what the interpreter of a cell that did not pass printed. `skipped.json`,
+    /// alone: why the cell did not run.
     Schema {
         #[arg(value_enum)]
         which: Contract,
