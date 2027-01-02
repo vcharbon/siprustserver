@@ -43,8 +43,8 @@ const RANGE_FILE: &str = "/proc/sys/net/ipv4/ip_local_port_range";
 /// the ephemeral range, each checked free by binding it, claimed for the life
 /// of this process, and all held until all are picked. `Err` where the
 /// kernel's range file states no low bound, where the range leaves fewer than
-/// 1000 unprivileged ports below it, or where an address finds no free port in
-/// 100 candidates.
+/// 1000 unprivileged ports below it, where a claim fails for another reason
+/// than being held, or where an address finds no free port in 100 candidates.
 pub fn free_addresses(kinds: &[Kind]) -> io::Result<Vec<SocketAddr>> {
     let (floor, ceiling) = range_below(ephemeral_low()?)?;
     let random = RandomState::new();
@@ -108,11 +108,12 @@ impl Held {
 
 /// An address for each of `kinds`, each the first of `candidate`'s ports
 /// that no earlier address took, that binds and that `claim` grants; every
-/// socket is held until the last address is picked.
+/// socket is held until the last address is picked. A failed `claim` ends the
+/// pick with its own error.
 fn pick(
     kinds: &[Kind],
     mut candidate: impl FnMut() -> u16,
-    claim: impl Fn(u16) -> bool,
+    claim: impl Fn(u16) -> io::Result<bool>,
 ) -> io::Result<Vec<SocketAddr>> {
     let mut held = Held::default();
     let mut picked: Vec<u16> = Vec::with_capacity(kinds.len());
@@ -120,13 +121,16 @@ fn pick(
         let port = (0..TRIES)
             .find_map(|_| {
                 let port = candidate();
-                (!picked.contains(&port) && held.hold(kind, port) && claim(port)).then_some(port)
+                if picked.contains(&port) || !held.hold(kind, port) {
+                    return None;
+                }
+                claim(port).map(|granted| granted.then_some(port)).transpose()
             })
-            .ok_or_else(|| {
-                io::Error::new(
+            .unwrap_or_else(|| {
+                Err(io::Error::new(
                     io::ErrorKind::AddrNotAvailable,
                     format!("no free {kind:?} loopback port in {TRIES} candidates"),
-                )
+                ))
             })?;
         picked.push(port);
     }

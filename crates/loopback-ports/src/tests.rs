@@ -53,7 +53,7 @@ fn a_taken_port_is_skipped_for_the_next_candidate() {
     let free = free_addresses(&[Kind::Tcp, Kind::Tcp]).expect("two free ports");
     let candidates = [busy, free[0].port(), busy, free[1].port()];
     let picked =
-        pick(&[Kind::Udp, Kind::Tcp], sequence(&candidates), |_| true).expect("the free ports");
+        pick(&[Kind::Udp, Kind::Tcp], sequence(&candidates), |_| Ok(true)).expect("the free ports");
     assert_eq!(
         picked.iter().map(SocketAddr::port).collect::<Vec<_>>(),
         [free[0].port(), free[1].port()]
@@ -65,7 +65,7 @@ fn a_taken_port_is_skipped_for_the_next_candidate() {
 fn a_port_an_earlier_address_took_is_not_picked_again() {
     let free = free_addresses(&[Kind::Tcp, Kind::Tcp]).expect("two free ports");
     let (first, second) = (free[0].port(), free[1].port());
-    let picked = pick(&[Kind::Udp, Kind::Tcp], sequence(&[first, first, second]), |_| true)
+    let picked = pick(&[Kind::Udp, Kind::Tcp], sequence(&[first, first, second]), |_| Ok(true))
         .expect("two ports");
     assert_eq!(picked.iter().map(SocketAddr::port).collect::<Vec<_>>(), [first, second]);
 }
@@ -84,7 +84,7 @@ fn a_picked_port_stays_held_until_the_last_address_is_picked() {
         assert!(UdpSocket::bind(first).is_err(), "{first} is held while the pick runs");
         second.port()
     };
-    let picked = pick(&[Kind::Udp, Kind::Udp], candidate, |_| true).expect("two ports");
+    let picked = pick(&[Kind::Udp, Kind::Udp], candidate, |_| Ok(true)).expect("two ports");
     assert_eq!(picked, [first, second]);
     UdpSocket::bind(first).expect("released once the pick returns");
 }
@@ -92,9 +92,29 @@ fn a_picked_port_stays_held_until_the_last_address_is_picked() {
 #[test]
 fn a_pick_finding_no_free_port_fails_naming_its_kind() {
     let (busy, _tcp, _udp) = taken();
-    let error = pick(&[Kind::Tcp], || busy, |_| true).expect_err("the only candidate is taken");
+    let error = pick(&[Kind::Tcp], || busy, |_| Ok(true)).expect_err("the only candidate is taken");
     assert_eq!(error.kind(), io::ErrorKind::AddrNotAvailable);
     assert!(error.to_string().contains("Tcp"), "{error}");
+}
+
+#[test]
+fn a_claimed_port_is_skipped_and_a_claim_that_fails_ends_the_pick_with_its_error() {
+    let free = free_addresses(&[Kind::Tcp, Kind::Tcp]).expect("two free ports");
+    let (held, next) = (free[0].port(), free[1].port());
+    let picked =
+        pick(&[Kind::Tcp], sequence(&[held, next]), |port| Ok(port != held)).expect("the next");
+    assert_eq!(picked, [free[1]]);
+    let out_of_files = || io::Error::from_raw_os_error(24);
+    let error = pick(&[Kind::Tcp], || next, |_| Err(out_of_files())).expect_err("no claim made");
+    assert_eq!(error.raw_os_error(), Some(24), "{error}");
+}
+
+/// On Linux alone a claim is refused.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_port_this_process_picked_is_told_held_not_an_error() {
+    let port = free_addresses(&[Kind::Udp]).expect("a free address")[0].port();
+    assert!(!claimed(port).expect("a held claim is no error"));
 }
 
 #[test]
