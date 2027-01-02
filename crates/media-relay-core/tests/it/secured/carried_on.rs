@@ -61,6 +61,53 @@ fn a_new_party_key_goes_on_once_the_side_was_closed() {
     goes_on(&mut scene, &mut party, 220);
 }
 
+/// Alice as she states one port for speech and reports (RFC 5761): her RTP
+/// address is the one she had, her RTCP address alone is another.
+fn muxed() -> FarAddress {
+    FarAddress { rtcp: Some(addr(ALICE)), ..alice() }
+}
+
+#[test]
+fn a_new_party_key_goes_on_as_the_rtcp_address_alone_moves() {
+    let (mut scene, mut party) = past_two_rollovers();
+    scene.state(Side::A, muxed(), TAG, &key(SUITE, 3), 200).unwrap();
+    goes_on(&mut scene, &mut party, 200);
+}
+
+#[test]
+fn the_same_party_key_goes_on_as_the_rtcp_address_alone_moves() {
+    let (mut scene, mut party) = past_two_rollovers();
+    scene.state(Side::A, muxed(), TAG, &key(SUITE, 2), 200).unwrap();
+    let sealed = party.sealed(&rtp(SSRC, 18_001, 1));
+    let heard = scene.decided((Side::A, Component::Rtp), ALICE, &sealed, at_ms(200));
+    assert!(heard.is_ok(), "{:?}", heard.err());
+}
+
+/// The counter at 1 and a number past 2^15, which a receiver that starts there
+/// takes for one before its first rollover.
+#[test]
+fn a_new_party_key_goes_on_from_one_rollover_as_the_rtcp_address_alone_moves() {
+    let (mut scene, mut party) = Scene::alice_secured(SUITE);
+    for (ms, seq) in (20..).step_by(20).zip([1, 30_000, 60_000, 24_000, 50_000]) {
+        let sealed = party.sealed(&rtp(SSRC, seq, ms));
+        scene.crosses(Side::A, ALICE, &sealed, ms);
+    }
+    scene.state(Side::A, muxed(), TAG, &key(SUITE, 3), 200).unwrap();
+    party.sends = party.sends.rekeyed(key(SUITE, 3)).unwrap();
+    let sealed = party.sealed(&rtp(SSRC, 50_001, 1));
+    let heard = scene.decided((Side::A, Component::Rtp), ALICE, &sealed, at_ms(200));
+    assert!(heard.is_ok(), "{:?}", heard.err());
+}
+
+#[test]
+fn what_was_sent_under_the_former_key_is_heard_as_the_rtcp_address_alone_moves() {
+    let (mut scene, mut party) = past_two_rollovers();
+    let in_flight = party.sealed(&rtp(SSRC, 18_001, 1));
+    scene.state(Side::A, muxed(), TAG, &key(SUITE, 3), 200).unwrap();
+    let heard = scene.decided((Side::A, Component::Rtp), ALICE, &in_flight, at_ms(220));
+    assert!(heard.is_ok(), "{:?}", heard.err());
+}
+
 /// The key stated again with an MKI: her packets carry it from then on, and the
 /// counter goes on.
 #[test]

@@ -22,6 +22,7 @@ mod expire;
 mod figures;
 mod granted;
 mod held_reports;
+mod held_speech;
 mod inactivity;
 mod interfaces;
 mod isolation;
