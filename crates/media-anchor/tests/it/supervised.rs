@@ -5,7 +5,7 @@
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -22,6 +22,7 @@ use sip_net::{
     UdpPacket, UndeliveredPacket,
 };
 use sip_net_testkit::SimulatedSignalingNetwork;
+use tokio::sync::mpsc;
 
 use crate::scene::{ALICE_MEDIA, FIRST_PORT, PAIR, RELAY_IP};
 
@@ -261,6 +262,35 @@ async fn what_a_relay_counted_stays_and_what_it_held_goes_with_it() {
     anchor.open(&Open::new("three", PAIR)).await.unwrap();
     advance_settled(EVERY).await;
     assert_eq!(read(), ([3, 1, 1, 1], 1, vec![6]));
+
+    ends(&relay, &breaks).await;
+    advance_settled(Duration::from_millis(1)).await;
+    assert_eq!(read(), ([3, 1, 2, 2], 0, vec![8]), "of both runs over");
+}
+
+/// A relay whose notices end while it still answers leaves no last count: its last
+/// reading stands for them, and what was held then is not.
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_leaves_no_last_count_stands_as_last_read() {
+    let (mut start, _) = breaking(8);
+    let ended = Arc::new(Mutex::new(None));
+    let told = ended.clone();
+    let relay = SupervisedRelay::spawn(move || {
+        let (relay, _) = start();
+        let (notices, drained) = mpsc::channel(1);
+        *told.lock().unwrap() = Some(notices);
+        (relay, drained)
+    });
+    let config = RelayConfig::new(RELAY_IP, FIRST_PORT, 8, Duration::from_secs(30)).unwrap();
+    let sampled = relay.sampled(Duration::from_secs(5), Figures::of(&config));
+    relay.anchor(PAIR).open(&Open::new("one", PAIR)).await.unwrap();
+    advance_settled(Duration::from_secs(5)).await;
+    assert_eq!(sampled.last().status.counters.sessions, 1);
+
+    drop(ended.lock().unwrap().take());
+    advance_settled(Duration::from_millis(1)).await;
+    let Figures { status, interfaces } = sampled.last().clone();
+    assert_eq!((status.opened, status.counters.sessions, interfaces[0].free_pairs), (1, 0, 8));
 }
 
 /// An owner that fails takes what it counted: no counter falls below its last

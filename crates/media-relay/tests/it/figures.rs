@@ -106,3 +106,25 @@ async fn a_relay_that_breaks_answers_nothing_more_while_it_ends() {
     let gone = scene.notices.recv().await.expect("then the session is told gone");
     assert_eq!(gone.notice, Notice::Gone { session: SessionId(1) });
 }
+
+/// What the relay had counted is read through its handle once it ended, and not before.
+#[tokio::test(start_paused = true)]
+async fn what_a_relay_had_counted_is_left_as_it_ends() {
+    let costs = Costs { panics_counting: Some(FIRST_PORT), ..Costs::default() };
+    let mut scene = Plain::over(costs, PAIRS, NonZeroUsize::new(2).unwrap());
+    let alice = scene.party(ALICE).await;
+    let (a, _) = scene.call(SessionId(1), "one", [ALICE, BOB]).await;
+    for number in 0..5 {
+        alice.send(number, at(a.rtp)).await;
+        advance_settled(PTIME).await;
+    }
+    let held = only(&scene).await;
+    assert_eq!((held.counters.received.packets, held.free_pairs), (5, 6));
+    assert_eq!(scene.relay.last_counts(), None, "it runs");
+
+    assert_eq!(scene.relay.status().await, Err(RelayClosed));
+    while scene.notices.recv().await.is_some() {}
+    let last = scene.relay.last_counts().expect("it ended");
+    assert_eq!(last.interfaces, [InterfaceStatus { free_pairs: 8, ..held }]);
+    assert_eq!((last.status.opened, last.status.gone), (1, 1));
+}
