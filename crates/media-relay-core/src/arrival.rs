@@ -13,6 +13,7 @@ use crate::ids::{Component, LocalPort, Place, Side};
 use crate::inbound::{Inbound, Opened};
 use crate::leaving::Leaving;
 use crate::outbound::Said;
+use crate::reports::Sent;
 use crate::security::Security;
 use crate::session::{Session, SideState};
 use crate::sessions::MediaSessions;
@@ -202,7 +203,7 @@ impl Session {
         let is_rtcp = kind == Demux::Rtcp;
         arrival.counters.took(datagram.len(), is_rtcp);
         let plain = carried.bytes(datagram, room);
-        arrival.statistics.took(kind, datagram.len(), plain, now);
+        arrival.statistics.took(kind, datagram.len(), plain, party, now);
         let Some(departure) = departure.as_mut() else {
             return refused(arrival, DropReason::NoDestination);
         };
@@ -215,7 +216,8 @@ impl Session {
         };
         if toward.outbound.is_none() {
             departure.counters.sends(plain.len(), is_rtcp);
-            departure.statistics.sends(kind, plain.len());
+            let (sent, party) = (Sent::of(kind, plain), departure.facing.party);
+            departure.statistics.sends(kind, plain.len(), sent, party, now);
             self.last_activity = self.last_activity.max(now);
         }
         let leaving = Leaving::toward(place, toward.epoch, Said { arrived: now, party });

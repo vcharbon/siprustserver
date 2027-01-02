@@ -3,7 +3,7 @@
 **Status:** accepted.
 
 **Owner:** `crates/media-relay-core/src/statistics.rs`, `crates/media-relay-core/src/followed.rs`
-(with `remembered.rs`, `behind.rs`),
+(with `remembered.rs`, `behind.rs`), `crates/media-relay-core/src/reports.rs`,
 `crates/b2bua/src/anchor/statistics.rs` (the record's).
 
 ## Decision
@@ -31,10 +31,17 @@ clear forwards what is no RTP as before.
 - **Jitter is timed for the payload types RFC 3551 gives a clock**: the relay is told of no other's. The
   step across a marker bit is none, nor is one past 1 s (provisional), and the estimate goes on from
   where it stood. A stream with no step counted has no figure, not 0.
+- **A party is believed on what it was sent.** Its report blocks (RFC 3550 §6.4.1), in the clear or once
+  opened, count on the last 8 sources (provisional) the relay sent to that party, and only where the
+  highest number moved since its last: a report on a silent source would dilute the mean. A compound that
+  cannot be read to its end says nothing. A jitter past 1 s or a round trip past 5 s (provisional) is left
+  out, and a jitter in the ticks of a clock the relay does not know. The round trip is from the relay to
+  the party, by one of the last two sender reports the relay sent it. Nothing else of RTCP is read, and
+  nothing of it is changed.
 - **A figure a relay does not know is left out of the record, never 0.**
 
 ## Consequences
 
-- The statistics cost a session in the clear the reading of its RTP header.
+- The statistics cost a session in the clear the reading of its RTP header, and of its RTCP.
 - An endpoint that marks every packet has no jitter.
-- What a relay's party says in RTCP of the media sent to it is not read here.
+- What a party says of what it heard cannot be checked: it can lie of itself, and of no one else.

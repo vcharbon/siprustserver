@@ -8,7 +8,8 @@
 //! The sides of a session are each on the one it was opened on. A datagram that arrives on one side's port leaves from the
 //! other side's port of the same component, unchanged between two sides in the
 //! clear: nothing of it decides where it goes, so any codec, SRTP and RTCP pass
-//! alike. Its RTP header is read for the side's statistics alone (`statistics`).
+//! alike. Its RTP header and its RTCP reports are read for the side's statistics alone
+//! (`statistics`, `reports`).
 //!
 //! A side may be **secured** (`security`): the relay ends SRTP and SRTCP there
 //! (RFC 3711), and the other side is in the clear or secured under keys of its
@@ -115,7 +116,7 @@ pub use interface::Interface;
 pub use leaving::Leaving;
 pub use numbering::RESTART_SILENCE;
 pub use outbound::{PARTY_SOURCES, SENT_SOURCES};
-pub use reports::Reported;
+pub use reports::{Reported, REPORTED_SOURCES};
 pub use security::{FarKeys, OurKey, SideSecurity, MAX_SOURCES};
 pub use session::{FarAddress, Learned, SessionReport, SideReport, Source};
 pub use sessions::MediaSessions;

@@ -1,5 +1,6 @@
 //! What a side's party sent, as the relay took it (ADR-0096): its RTP by
-//! source and in all, and its RTCP apart. It is counted once a datagram is taken
+//! source and in all, its RTCP apart, and what it reports of the media sent to it
+//! (`reports`). It is counted once a datagram is taken
 //! and decides nothing, and a packet of a source followed allocates nothing.
 
 use std::time::Duration;
@@ -8,7 +9,7 @@ use rtp_wire::{Demux, PayloadType, RtpPacket, Ssrc};
 
 use crate::counters::Flow;
 use crate::followed::Followed;
-use crate::reports::Reported;
+use crate::reports::{Reported, Reports, Sent};
 
 /// The sources of a side's party followed one by one: provisional. Of a later one
 /// its packets, their instants and their payload types alone are counted, in the
@@ -27,6 +28,7 @@ pub struct SideStatistics {
     /// The place of the source heard last.
     latest: usize,
     beyond: Beyond,
+    reports: Reports,
 }
 
 /// The sources past [`FOLLOWED_SOURCES`], together.
@@ -99,10 +101,20 @@ impl PayloadTypes {
 
 impl SideStatistics {
     /// The side took a datagram of `len` bytes at `now`: `kind` by its bytes,
-    /// `plain` once opened.
-    pub(crate) fn took(&mut self, kind: Demux, len: usize, plain: &[u8], now: Duration) {
+    /// `plain` once opened, of `party`.
+    pub(crate) fn took(
+        &mut self,
+        kind: Demux,
+        len: usize,
+        plain: &[u8],
+        party: u64,
+        now: Duration,
+    ) {
         match kind {
-            Demux::Rtcp => self.received_rtcp.add(len),
+            Demux::Rtcp => {
+                self.received_rtcp.add(len);
+                self.reports.hears(plain, party, now);
+            }
             Demux::Rtp => {
                 if let Ok(packet) = RtpPacket::parse_opaque(plain) {
                     self.heard(&packet, now);
@@ -112,11 +124,13 @@ impl SideStatistics {
         }
     }
 
-    /// The side sends its party a datagram of `len` bytes, `kind` by its bytes.
-    pub(crate) fn sends(&mut self, kind: Demux, len: usize) {
+    /// The side sends `party` a datagram of `len` bytes, `kind` by its bytes, which
+    /// arrived at `now`.
+    pub(crate) fn sends(&mut self, kind: Demux, len: usize, sent: Sent, party: u64, now: Duration) {
         if kind == Demux::Rtcp {
             self.sent_rtcp.add(len);
         }
+        self.reports.sends(sent, party, now);
     }
 
     /// The side is stated anew.
@@ -159,7 +173,7 @@ impl SideStatistics {
 
     /// What the party reported of the media sent to it; `None`: nothing.
     pub fn reported(&self) -> Option<Reported> {
-        None
+        self.reports.figures()
     }
 
     /// The RTP packets of the sources not followed.

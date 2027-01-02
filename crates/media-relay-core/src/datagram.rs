@@ -9,6 +9,7 @@ use crate::answers::DropReason;
 use crate::config::RelayConfig;
 use crate::counters::SideCounters;
 use crate::ids::{Component, LocalPort, Place, Side};
+use crate::reports::Sent;
 use crate::session::Session;
 
 impl Session {
@@ -34,7 +35,7 @@ impl Session {
         let is_rtcp = component == Component::Rtcp;
         let (len, kind) = (datagram.len(), demux(datagram));
         arrival.counters.took(len, is_rtcp);
-        arrival.statistics.took(kind, len, datagram, now);
+        arrival.statistics.took(kind, len, datagram, arrival.facing.party, now);
         let Some(departure) = departure.as_mut() else {
             return Some(Err(dropped(&mut arrival.counters, DropReason::NoDestination)));
         };
@@ -43,7 +44,8 @@ impl Session {
             Err(reason) => return Some(Err(dropped(&mut arrival.counters, reason))),
         };
         departure.counters.sends(len, is_rtcp);
-        departure.statistics.sends(kind, len);
+        let (sent, party) = (Sent::of(kind, datagram), departure.facing.party);
+        departure.statistics.sends(kind, len, sent, party, now);
         self.last_activity = self.last_activity.max(now);
         Some(Ok((departure.ports.port(component), to)))
     }

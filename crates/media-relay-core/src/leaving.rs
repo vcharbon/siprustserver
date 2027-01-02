@@ -3,12 +3,13 @@
 
 use std::time::Duration;
 
-use rtp_wire::Demux;
+use rtp_wire::{demux, Demux};
 
 use crate::answers::Unsealed;
 use crate::arrival::{copied, Carried};
 use crate::ids::{Place, SessionId, Side};
 use crate::outbound::Said;
+use crate::reports::Sent;
 use crate::session::Session;
 use crate::sessions::MediaSessions;
 
@@ -66,6 +67,7 @@ impl Session {
         room: &mut Vec<u8>,
     ) -> Result<Carried, Unsealed> {
         let keys = self.security.as_deref_mut().map(|security| security.side(side));
+        let mut sent = Sent::Other;
         let sealed = match keys {
             None if epoch == 0 => return Ok(carried),
             Some(keys) if keys.epoch == epoch => match &mut keys.outbound {
@@ -74,6 +76,7 @@ impl Session {
                     if carried == Carried::AsGiven {
                         copied(datagram, room);
                     }
+                    sent = Sent::of(demux(room), room);
                     outbound.seal(room, said)
                 }
             },
@@ -86,7 +89,8 @@ impl Session {
             match sealed {
                 Ok(kind) => {
                     state.counters.sends(room.len(), kind == Demux::Rtcp);
-                    state.statistics.sends(kind, room.len());
+                    let party = state.facing.party;
+                    state.statistics.sends(kind, room.len(), sent, party, said.arrived);
                 }
                 Err(why) => state.counters.unsealed.count(why),
             }

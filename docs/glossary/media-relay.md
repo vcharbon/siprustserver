@@ -5,7 +5,7 @@ Full definitions of the terms [CONTEXT.md](../../CONTEXT.md) indexes under "Medi
 **Media relay**:
 What forwards a call's media datagrams between the call's two far parties.
 In the clear no byte of a datagram decides where it goes, so any codec, SRTP and
-RTCP (RFC 3550) pass alike; its RTP header is read for the side's statistics. Its ports' buffers are sized for audio (ADR-0093 §3).
+RTCP (RFC 3550) pass alike; its RTP header and its RTCP reports are read for the side's statistics. Its ports' buffers are sized for audio (ADR-0093 §3).
 `media-relay-core` holds its state, sans-IO: commands, datagrams and time
 come in as arguments, decisions go out as values. `media-relay`
 binds its ports on a `SignalingNetwork`, in one control task, and carries the
@@ -28,7 +28,8 @@ A datagram that arrives on one side leaves from the other side's port of the
 same component. Its counters are per direction: what it received from its far
 party, what it sent to it, and what it dropped, by reason. Its statistics
 (`media_relay_core::SideStatistics`, ADR-0096) are of the RTP its far party
-sent: loss, order, jitter, instants and payload types, by source and in all.
+sent: loss, order, jitter, instants and payload types, by source and in all;
+and of what that party reports in RTCP of the media sent to it.
 _Avoid_: "leg" (the call model's), "peer" (an HA node).
 
 **Relay interface**:
