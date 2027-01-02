@@ -38,6 +38,7 @@ mod panicked_port;
 mod plain;
 mod port_failures;
 mod port_room;
+mod port_room_sides;
 mod port_task;
 mod real_overload;
 mod real_udp;

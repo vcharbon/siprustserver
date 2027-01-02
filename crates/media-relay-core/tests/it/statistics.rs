@@ -305,14 +305,6 @@ fn the_jitter_is_the_mean_and_the_highest_of_its_estimate_in_microseconds() {
     assert_eq!(talk.of(Side::A).sources().next().unwrap().1.jitter, Some(figures));
 }
 
-#[test]
-fn the_highest_jitter_of_a_side_is_its_worst_sources() {
-    let mut talk = Talk::new();
-    read(&mut talk, &[PCMU], 160, &[0, 20], SSRC);
-    read(&mut talk, &[PCMU], 160, &[1_000, 1_020, 1_050, 1_060], 7);
-    assert_eq!(talk.jitter().map(|of_both| of_both.highest_us), Some(1_210));
-}
-
 /// A talkspurt begins 400 ms late: the step to it is none, and J goes on from
 /// where it stood.
 #[test]

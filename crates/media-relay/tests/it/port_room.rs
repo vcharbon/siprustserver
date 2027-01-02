@@ -44,23 +44,3 @@ async fn a_burst_of_large_datagrams_finds_a_room_bounded_in_bytes(media: Media) 
     assert_eq!((of(Side::A), of(Side::B)), (Some(status.overflowed), Some(0)));
     scene.relay.close().await.unwrap();
 }
-
-/// Bob's RTCP alone floods: each side is told what its own two ports lost.
-#[tokio::test(start_paused = true)]
-async fn what_found_no_room_at_either_port_of_a_side_is_told_of_that_side() {
-    let scene = Plain::new(Costs { media: Media::Clear, send: MS, ..Costs::default() });
-    let bob_rtcp = scene.party("198.51.100.20:5005").await;
-    let (_, b) = scene.call(SESSION, "rtcp", [ALICE, BOB]).await;
-    for number in 0..SENT {
-        bob_rtcp.send_sized(number, LEN, at(b.rtcp)).await;
-    }
-    advance_settled(2 * MS).await;
-    let Release::Released(report) = scene.relay.release(SESSION).await.unwrap() else {
-        panic!("the session is held");
-    };
-    let overflowed = scene.relay.status().await.unwrap().overflowed;
-    let of = |side| report.side(side).unwrap().overflowed;
-    assert!(overflowed > 0);
-    assert_eq!((of(Side::A), of(Side::B)), (Some(0), Some(overflowed)));
-    scene.relay.close().await.unwrap();
-}

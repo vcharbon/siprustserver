@@ -74,5 +74,6 @@ mod stopped_message;
 mod supervised;
 mod told_before_the_message;
 mod unasked;
+mod unclocked;
 mod unknown_disposition;
 mod unsecured_relay;

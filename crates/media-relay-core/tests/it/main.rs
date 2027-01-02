@@ -23,5 +23,6 @@ mod rtcp;
 mod secured;
 mod source;
 mod statistics;
+mod statistics_of_sources;
 mod support;
 mod unusable_address;
