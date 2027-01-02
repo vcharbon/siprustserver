@@ -1,7 +1,8 @@
 //! The payload formats of a description's anchored stream
 //! ([`crate::sdp_anchor`]): read ([`audio_formats`]), added to an offer
 //! ([`with_formats`]), left out ([`without_formats`]), or set in place of an
-//! answer's own ([`answer_in_formats`]). Which formats is the caller's to say:
+//! answer's own ([`answer_in_formats`]), and the stream's other attributes left
+//! out by name ([`without_attributes`]). Which formats is the caller's to say:
 //! nothing here knows a codec but by the static assignments of RFC 3551.
 //!
 //! Only the block of the anchored stream is edited, and in it only the lines
@@ -16,11 +17,16 @@ use std::num::NonZeroU16;
 use crate::sdp_anchor::{is_anchored_stream, Walk};
 use crate::sdp_answer::static_encoding;
 use crate::sdp_bound::DescriptionBound;
-use crate::sdp_doc::{extract_fmtps, extract_rtpmaps, media_line, parse_sdp_body, MediaLine};
+use crate::sdp_doc::{is_non_zero_int_or_real, media_line, parse_sdp_body, MediaLine};
 use crate::whitespace::{is_wsp, trim};
 
 /// The highest RTP payload type (RFC 3550 §5.1).
 const HIGHEST: u8 = 127;
+
+/// The attributes whose value opens with a payload type.
+const OF_A_FORMAT: [&str; 3] = ["rtpmap", "fmtp", "rtcp-fb"];
+/// Those that say how an author packs its stream, and by which sources.
+const OF_ITS_AUTHOR: [&str; 4] = ["ptime", "maxptime", "ssrc", "ssrc-group"];
 
 /// What an `rtpmap` binds a payload type to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,18 +48,27 @@ impl AudioEncoding {
     fn read(rtpmap: &str) -> Option<Self> {
         let mut fields = rtpmap.split('/');
         let (name, clock) = (fields.next()?, fields.next()?);
-        let channels = fields.next().map_or(Some(1), |channels| channels.parse().ok())?;
-        let read = Self { name: name.to_string(), clock: clock.parse().ok()?, channels };
+        let channels = fields.next().map_or(Some(1), |channels| digits(channels)?.parse().ok())?;
+        let read = Self { name: name.to_string(), clock: digits(clock)?.parse().ok()?, channels };
         (fields.next().is_none() && read.is_written()).then_some(read)
     }
 
     fn is_written(&self) -> bool {
-        let token = |byte: u8| byte.is_ascii_graphic() && byte != b'/';
         !self.name.is_empty()
-            && self.name.bytes().all(token)
+            && self.name.bytes().all(is_token)
             && self.clock != 0
             && self.channels != 0
     }
+}
+
+/// Whether `byte` is a `token-char` (RFC 8866 §9).
+fn is_token(byte: u8) -> bool {
+    byte.is_ascii_graphic() && !b"\"(),/:;<=>?@[\\]".contains(&byte)
+}
+
+/// `text` where it is digits alone.
+fn digits(text: &str) -> Option<&str> {
+    text.bytes().all(|byte| byte.is_ascii_digit()).then_some(text)
 }
 
 /// A payload format of an audio stream, under its payload type.
@@ -61,8 +76,8 @@ impl AudioEncoding {
 pub struct AudioFormat {
     pub number: u8,
     /// Its `rtpmap`, else the static assignment of its number (RFC 3551 §6);
-    /// `None` where neither names one, or the `rtpmap` is off its grammar. Such a
-    /// format is never written.
+    /// `None` where neither names one, or an `rtpmap` of its number is off its
+    /// grammar. Such a format is never written.
     pub encoding: Option<AudioEncoding>,
     /// The parameters of its `fmtp`, empty where it has none.
     pub fmtp: String,
@@ -95,6 +110,10 @@ pub struct AudioFormats {
     /// Every payload type it uses: those listed, and those an `rtpmap`, an
     /// `fmtp` or an `rtcp-fb` names with no format on the `m=` line.
     pub numbers: BTreeSet<u8>,
+    /// Its `ptime` in whole milliseconds, a fraction cut.
+    pub ptime: Option<NonZeroU16>,
+    /// Its `maxptime`, likewise.
+    pub maxptime: Option<NonZeroU16>,
 }
 
 /// The formats of `sdp`'s anchored stream. `None` where it has none, where that
@@ -104,23 +123,30 @@ pub fn audio_formats(sdp: &[u8]) -> Option<AudioFormats> {
     let doc = parse_sdp_body(sdp)?;
     let media = doc.media.iter().find(|media| is_anchored_stream(media))?;
     let order = listed_numbers(media)?;
-    let rtpmaps = by_number(extract_rtpmaps(media));
-    let mut fmtps = by_number(extract_fmtps(media));
-    let bound = media.attributes.iter().filter_map(|attribute| Names::of(attribute.as_bytes()));
-    let bound = bound.filter_map(|names| match names {
-        Names::Format(number) => number,
-        Names::PacketTime | Names::Nothing => None,
-    });
-    let numbers = order.iter().copied().chain(bound).collect();
+    let mut numbers: BTreeSet<u8> = order.iter().copied().collect();
+    let (mut rtpmaps, mut fmtps) = (BTreeMap::new(), BTreeMap::new());
+    let (mut ptime, mut maxptime) = (None, None);
+    for (name, value) in media.attributes.iter().map(|attribute| parts(attribute)) {
+        if let Some((number, said)) = of_a_format(name, value) {
+            numbers.insert(number);
+            if name.eq_ignore_ascii_case("rtpmap") {
+                rtpmaps.entry(number).or_insert_with(|| AudioEncoding::read(said));
+            } else if name.eq_ignore_ascii_case("fmtp") {
+                fmtps.entry(number).or_insert_with(|| said.to_string());
+            }
+        } else if name.eq_ignore_ascii_case("ptime") {
+            ptime = ptime.or_else(|| milliseconds(value));
+        } else if name.eq_ignore_ascii_case("maxptime") {
+            maxptime = maxptime.or_else(|| milliseconds(value));
+        }
+    }
+    let by_assignment = |number: u8| AudioEncoding::read(static_encoding(&number.to_string())?);
     let listed = order.into_iter().map(|number| AudioFormat {
         number,
-        encoding: match rtpmaps.get(&number) {
-            Some(rtpmap) => AudioEncoding::read(rtpmap),
-            None => static_encoding(&number.to_string()).and_then(AudioEncoding::read),
-        },
+        encoding: rtpmaps.remove(&number).unwrap_or_else(|| by_assignment(number)),
         fmtp: fmtps.remove(&number).unwrap_or_default(),
     });
-    Some(AudioFormats { listed: listed.collect(), numbers })
+    Some(AudioFormats { listed: listed.collect(), numbers, ptime, maxptime })
 }
 
 /// The payload types `media` lists, each once.
@@ -131,7 +157,7 @@ fn listed_numbers(media: &MediaLine) -> Option<Vec<u8>> {
     let mut seen = BTreeSet::new();
     let mut listed = Vec::new();
     for format in &media.formats {
-        let number = payload_type(format.as_bytes()).filter(|n| n.to_string() == *format)?;
+        let number = payload_type(format).filter(|n| n.to_string() == *format)?;
         if seen.insert(number) {
             listed.push(number);
         }
@@ -139,54 +165,33 @@ fn listed_numbers(media: &MediaLine) -> Option<Vec<u8>> {
     (!listed.is_empty()).then_some(listed)
 }
 
-/// The value of the first pair of each payload type.
-fn by_number(pairs: Vec<(String, String)>) -> BTreeMap<u8, String> {
-    let mut first = BTreeMap::new();
-    for (format, value) in pairs {
-        if let Some(number) = payload_type(format.as_bytes()) {
-            first.entry(number).or_insert(value);
-        }
-    }
-    first
-}
-
 /// The payload type `token` states, leading zeros and all.
-fn payload_type(token: &[u8]) -> Option<u8> {
-    let digits = std::str::from_utf8(token).ok().filter(|t| t.bytes().all(|b| b.is_ascii_digit()));
-    digits?.parse().ok().filter(|number| *number <= HIGHEST)
+fn payload_type(token: &str) -> Option<u8> {
+    digits(token)?.parse().ok().filter(|number| *number <= HIGHEST)
 }
 
-/// What an attribute is about, among what an edit looks for.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Names {
-    /// The format of this payload type (`rtpmap`, `fmtp`, `rtcp-fb`); `None`
-    /// where it is none, as the `*` of an `rtcp-fb`.
-    Format(Option<u8>),
-    /// A `ptime` or a `maxptime`.
-    PacketTime,
-    Nothing,
+/// The whole milliseconds of a packet time.
+fn milliseconds(value: &str) -> Option<NonZeroU16> {
+    let value = Some(trim(value)).filter(|value| is_non_zero_int_or_real(value))?;
+    value.split('.').next()?.parse().ok()
 }
 
-impl Names {
-    /// Of `attribute`, without its `a=`; `None` without a value.
-    fn of(attribute: &[u8]) -> Option<Self> {
-        let colon = attribute.iter().position(|byte| *byte == b':')?;
-        let (name, value) = (attribute.get(..colon)?, attribute.get(colon.saturating_add(1)..)?);
-        let is = |names: &[&str]| names.iter().any(|n| name.eq_ignore_ascii_case(n.as_bytes()));
-        Some(if is(&["rtpmap", "fmtp", "rtcp-fb"]) {
-            let token = value.split(|byte| is_wsp(*byte)).find(|token| !token.is_empty());
-            Self::Format(token.and_then(payload_type))
-        } else if is(&["ptime", "maxptime"]) {
-            Self::PacketTime
-        } else {
-            Self::Nothing
-        })
-    }
+/// The name and the value of `attribute`, without its `a=`; the value empty
+/// where it has none.
+fn parts(attribute: &str) -> (&str, &str) {
+    attribute.split_once(':').unwrap_or((attribute, ""))
+}
 
-    /// Of a line of a media block, its ending left out.
-    fn of_line(line: &[u8]) -> Self {
-        line.strip_prefix(b"a=").and_then(Self::of).unwrap_or(Self::Nothing)
-    }
+/// The payload type the attribute `name` of `value` is about, and what it says
+/// of it; `None` where it is about none, as an `rtcp-fb` of `*`.
+fn of_a_format<'a>(name: &str, value: &'a str) -> Option<(u8, &'a str)> {
+    let value = is_one_of(name, &OF_A_FORMAT).then(|| trim(value))?;
+    let (number, said) = value.split_once([' ', '\t']).unwrap_or((value, ""));
+    Some((payload_type(number)?, trim(said)))
+}
+
+fn is_one_of(name: &str, names: &[&str]) -> bool {
+    names.iter().any(|one| name.eq_ignore_ascii_case(one))
 }
 
 /// `sdp` with `added` after its own formats: each last in the `m=` line, its
@@ -208,28 +213,42 @@ pub fn with_formats(sdp: &[u8], added: &[AudioFormat]) -> Option<Vec<u8>> {
 }
 
 /// `sdp` without the formats of the numbers `left_out`, nor the lines of its
-/// block that name them. `None` too where no format would be left.
+/// block that name them. One may still be named in the `fmtp` of a format kept,
+/// as a `red` one's (RFC 2198 §5). `None` too where no format would be left.
 pub fn without_formats(sdp: &[u8], left_out: &BTreeSet<u8>) -> Option<Vec<u8>> {
     let held = audio_formats(sdp)?;
     let is_left = |number: &u8| left_out.contains(number);
+    let block = Block::of(sdp)?;
     if !held.numbers.iter().any(is_left) {
-        return Some(sdp.to_vec());
+        return block.written(block.m_line, |_| true, &[]);
     }
     let kept: Vec<u8> = held.listed.iter().map(|f| f.number).filter(|n| !is_left(n)).collect();
     if kept.is_empty() {
         return None;
     }
-    let block = Block::of(sdp)?;
-    let keeps = |line: &[u8]| match Names::of_line(line) {
-        Names::Format(Some(number)) => !is_left(&number),
-        _ => true,
+    let keeps = |(name, value): (&str, &str)| {
+        !of_a_format(name, value).is_some_and(|(number, _)| is_left(&number))
     };
-    block.written(&block.listing(&kept), keeps, &[])
+    block.written(&block.listing(&kept), |line| attribute(line).is_none_or(keeps), &[])
+}
+
+/// `sdp` without the attributes of its anchored stream that `names` names, in
+/// whatever case.
+pub fn without_attributes(sdp: &[u8], names: &[&str]) -> Option<Vec<u8>> {
+    audio_formats(sdp)?;
+    let block = Block::of(sdp)?;
+    let keeps = |line: &str| attribute(line).is_none_or(|(name, _)| !is_one_of(name, names));
+    block.written(block.m_line, keeps, &[])
+}
+
+/// The name and the value of the attribute `line` is, where it is one.
+fn attribute(line: &str) -> Option<(&str, &str)> {
+    line.strip_prefix("a=").map(parts)
 }
 
 /// The answer `sdp` in `formats` alone, its author's own left out with all that
-/// is about them: every `rtpmap`, `fmtp`, `rtcp-fb`, `ptime` and `maxptime` of
-/// its block, and its `b=` lines. It states `ptime`, in milliseconds. `None`
+/// is about them: every `rtpmap`, `fmtp`, `rtcp-fb`, `ptime`, `maxptime`, `ssrc`
+/// and `ssrc-group` of its block, and its `b=` lines. It states `ptime`, in milliseconds. `None`
 /// too where `formats` is empty or repeats a number.
 pub fn answer_in_formats(
     sdp: &[u8],
@@ -241,7 +260,11 @@ pub fn answer_in_formats(
     lines.push(format!("a=ptime:{ptime}"));
     let block = Block::of(sdp)?;
     let numbers: Vec<u8> = formats.iter().map(|format| format.number).collect();
-    let keeps = |line: &[u8]| !line.starts_with(b"b=") && Names::of_line(line) == Names::Nothing;
+    let goes = |name: &str| is_one_of(name, &OF_A_FORMAT) || is_one_of(name, &OF_ITS_AUTHOR);
+    let keeps = |line: &str| match attribute(line) {
+        Some((name, _)) => !goes(name),
+        None => !line.starts_with("b="),
+    };
     block.written(&block.listing(&numbers), keeps, &lines)
 }
 
@@ -312,12 +335,12 @@ impl<'a> Block<'a> {
     fn written(
         &self,
         m_line: &[u8],
-        keeps: impl Fn(&[u8]) -> bool,
+        keeps: impl Fn(&str) -> bool,
         added: &[String],
     ) -> Option<Vec<u8>> {
         let mut out = [self.before, m_line].concat();
         for (i, line) in self.rest.split_inclusive(|byte| *byte == b'\n').enumerate() {
-            if i == 0 || keeps(without_ending(line)) {
+            if i == 0 || keeps(&String::from_utf8_lossy(without_ending(line))) {
                 out.extend_from_slice(line);
             }
         }

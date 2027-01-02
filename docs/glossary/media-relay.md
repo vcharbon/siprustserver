@@ -651,17 +651,16 @@ Its command sequences are those of `rtpengine_ng::webrtc`.
 The cargo feature `media` of `sip-message`, `b2bua-core`, `b2bua` and
 `b2bua-harness`, off by default; `media-anchor` turns it on, and so do the
 tests of `failover-harness` and of `b2bua-runner-kit`, whose own `media`
-features forward it. A build
-without it compiles none of the anchored call: `sip_message::sdp_anchor`,
-`sip_message::sdp_codecs`, the `anchor` modules of `b2bua-core` and `b2bua`, the `Anchor` effect, the
-anchor's obligation kind, `RouterCtx::anchor`, the relay parameter of
-`handle_initial_invite`, `B2buaCore::spawn_anchored`, the harness's
-`anchor` builder and `spawn_anchored_b2bua_core`, the failover
-harness's `with_worker_anchor`, and the runner kit's
-`RunnerBase::spawn_anchored`, through which a runner gives its worker the
-relay it has. Each other place the engine reaches the
-anchor is one call whose feature-off twin (`anchor_off.rs`) leaves what it
-is handed as it is.
+features forward it. A build without it compiles none of the anchored call:
+`sip_message::sdp_anchor`, `sip_message::sdp_codecs`, the `anchor` modules of
+`b2bua-core` and `b2bua`, the `Anchor` effect, the anchor's obligation kind,
+`RouterCtx::anchor`, the relay parameter of `handle_initial_invite`,
+`B2buaCore::spawn_anchored`, the harness's `anchor` builder and
+`spawn_anchored_b2bua_core`, the failover harness's `with_worker_anchor`, and
+the runner kit's `RunnerBase::spawn_anchored`, through which a runner gives its
+worker the relay it has. Each other place the engine reaches the anchor is one
+call whose feature-off twin (`anchor_off.rs`) leaves what it is handed as it
+is.
 The three crates' public API is then that of a worker with no relay, and no
 record the engine writes holds an anchor.
 Unconditional, in both builds: a key of a call's ext that begins with `@`

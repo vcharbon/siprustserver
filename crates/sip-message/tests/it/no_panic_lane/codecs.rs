@@ -7,8 +7,8 @@ use std::num::NonZeroU16;
 
 use sip_message::parse_sdp_body;
 use sip_message::sdp_codecs::{
-    answer_in_formats, audio_formats, with_formats, without_formats, AudioEncoding, AudioFormat,
-    AudioFormats,
+    answer_in_formats, audio_formats, with_formats, without_attributes, without_formats,
+    AudioEncoding, AudioFormat, AudioFormats,
 };
 
 const PTIME: NonZeroU16 = NonZeroU16::new(20).unwrap();
@@ -23,8 +23,12 @@ pub fn edits(sdp: &[u8], other: &[u8]) {
     let more = with_formats(sdp, std::slice::from_ref(&added));
     let left_out = audio_formats(other).map(|other| other.numbers).unwrap_or_default();
     let fewer = without_formats(sdp, &left_out);
+    let unnamed = without_attributes(sdp, &["mid", "ssrc"]);
     let Some(held) = held else {
-        assert!(more.is_none() && fewer.is_none(), "a description not understood is left");
+        assert!(
+            more.is_none() && fewer.is_none() && unnamed.is_none(),
+            "a description not understood is left"
+        );
         assert!(answer_in_formats(sdp, &[added], PTIME).is_none());
         return;
     };
@@ -42,10 +46,15 @@ pub fn edits(sdp: &[u8], other: &[u8]) {
         want.numbers.retain(|number| !left_out.contains(number));
         assert_reads(&fewer, &want, sdp);
     }
+    if let Some(unnamed) = unnamed {
+        assert_reads(&unnamed, &held, sdp);
+    }
     for format in held.listed {
         if let Some(answer) = answer_in_formats(sdp, std::slice::from_ref(&format), PTIME) {
             let numbers = BTreeSet::from([format.number]);
-            assert_reads(&answer, &AudioFormats { listed: vec![format], numbers }, sdp);
+            let (listed, ptime) = (vec![format], Some(PTIME));
+            let want = AudioFormats { listed, numbers, ptime, maxptime: None };
+            assert_reads(&answer, &want, sdp);
         }
     }
 }

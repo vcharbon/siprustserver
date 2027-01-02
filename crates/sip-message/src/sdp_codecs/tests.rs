@@ -337,3 +337,29 @@ fn an_answer_in_other_formats_names_no_source() {
     let want = "m=audio 5004 RTP/AVP 8\r\na=ssrc-x:1\r\na=rtpmap:8 PCMA/8000\r\na=ptime:20\r\n";
     assert_eq!(answered(answer, &[format(8, "PCMA", "")]), whole(want));
 }
+
+/// The first of each that reads, a fraction cut: RFC 8866 §6.4, §6.5.
+#[test]
+fn the_packet_times_are_the_anchored_streams() {
+    let times = |lines: &str| {
+        let media =
+            format!("m=audio 5004 RTP/AVP 0\r\n{lines}m=audio 5006 RTP/AVP 0\r\na=ptime:90\r\n");
+        let formats = audio_formats(&sdp(&media)).unwrap();
+        (formats.ptime.map(NonZeroU16::get), formats.maxptime.map(NonZeroU16::get))
+    };
+    assert_eq!(times("a=ptime:20\r\na=maxptime:150\r\na=ptime:30\r\n"), (Some(20), Some(150)));
+    assert_eq!(times("a=maxptime:0\r\na=PTIME:22.5 \r\na=maxptime:40\r\n"), (Some(22), Some(40)));
+    assert_eq!(times("a=ptime:-1\r\na=maxptime:70000\r\n"), (None, None));
+    assert_eq!(times("a=ptime:0.5\r\na=maxptime\r\n"), (None, None));
+}
+
+#[test]
+fn attributes_are_left_out_by_name_in_the_anchored_stream_alone() {
+    let media = "m=audio 5004 RTP/AVP  0\r\na=ssrc:1 cname:x\r\nb=AS:80\r\na=SSRC-group:FID 1 2\r\na=ssrc\r\n\
+                 a=ssrc-x:1\r\nm=video 5008 RTP/AVP 96\r\na=ssrc:3 cname:x\r\n";
+    let want = "m=audio 5004 RTP/AVP  0\r\nb=AS:80\r\na=ssrc-x:1\r\n\
+                m=video 5008 RTP/AVP 96\r\na=ssrc:3 cname:x\r\n";
+    let left = |media: &str| text(without_attributes(&sdp(media), &["ssrc", "ssrc-group"]));
+    assert_eq!(left(media), whole(want));
+    assert_eq!(left("m=audio 5004 udptl t38\r\n"), None);
+}
