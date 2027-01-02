@@ -124,7 +124,9 @@ impl MediaSessions {
     /// Drop `session` with nothing read of its state but its counters, kept for
     /// [`traffic`](Self::traffic).
     pub fn forget(&mut self, session: SessionId) {
-        self.sessions.remove(&session);
+        if let Some(gone) = self.sessions.remove(&session) {
+            count(&gone, &mut self.gone);
+        }
         self.deadlines.disarm(session);
     }
 

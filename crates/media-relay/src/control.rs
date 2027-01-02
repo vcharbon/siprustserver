@@ -114,7 +114,7 @@ impl Control {
     /// [`serve`](Self::serve) until the relay ends, then unbind every port. Each
     /// session that the end of an owner, or a panic here, took is told gone.
     pub(crate) async fn run(mut self) {
-        let ending = self.serve().await;
+        let ending = contained_task(self.serve()).await.unwrap_or(Ending::Broken);
         self.end_all(ending).await;
     }
 

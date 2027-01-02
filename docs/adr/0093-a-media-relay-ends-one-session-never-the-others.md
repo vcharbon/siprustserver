@@ -53,7 +53,7 @@ statement was on its way is taken for older.
 ### 4. A panic ends one session
 
 Each step made for a session, its commands, its datagrams, its deadline, its binds, runs inside a
-boundary. A panic there ends that session: its state is dropped and not read again, its ports are
+boundary. A panic there ends that session: its state is dropped, its counters alone read, its ports are
 freed, its controller is told that it is gone, and it is counted. So does a port that receives no
 more: a session with a deaf port is not kept.
 
@@ -121,5 +121,5 @@ another interface.
   An address a translator gives the relay is stated too, or a loop through it is not seen.
 - A subnet's broadcast address is taken for a host's, the relay knowing no prefix.
 - An owner that does not start, or that a panic outside a session's step ends, ends the relay at
-  once: every session is told gone, the ports are unbound and the handles answer that it is closed.
-- A panic in the control task ends the relay, its ports unbound.
+  once, and so does a panic of the control task: every session is told gone, the ports are unbound
+  and the handles answer that it is closed. Whether another is started is its host's to decide.
