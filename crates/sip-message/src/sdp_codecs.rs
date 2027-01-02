@@ -298,8 +298,9 @@ impl<'a> Block<'a> {
 
     /// Its `m=` line listing `numbers` in place of its own.
     fn listing(&self, numbers: &[u8]) -> Vec<u8> {
-        let fields = self.m_line.split(|byte| is_wsp(*byte)).filter(|field| !field.is_empty());
-        let mut line = fields.take(3).collect::<Vec<_>>().join(&b' ');
+        let value = self.m_line.strip_prefix(b"m=").unwrap_or(self.m_line);
+        let fields = value.split(|byte| is_wsp(*byte)).filter(|field| !field.is_empty());
+        let mut line = [b"m=", fields.take(3).collect::<Vec<_>>().join(&b' ').as_slice()].concat();
         for number in numbers {
             line.extend_from_slice(format!(" {number}").as_bytes());
         }

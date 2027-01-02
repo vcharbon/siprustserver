@@ -14,8 +14,13 @@ use sip_message::sdp_codecs::{
 const PTIME: NonZeroU16 = NonZeroU16::new(20).unwrap();
 
 /// Every edit of `sdp`, the formats another description states, `other`, being
-/// those left out.
+/// those left out. One that holds a character the reader stands for a byte with
+/// (U+10FF00 to U+10FFFF) is not driven: its bytes that are no UTF-8 read
+/// otherwise once an edit took that character out.
 pub fn edits(sdp: &[u8], other: &[u8]) {
+    if String::from_utf8_lossy(sdp).chars().any(|c| c >= '\u{10FF00}') {
+        return;
+    }
     let held = audio_formats(sdp);
     let free = (0..=127).rev().find(|n| held.as_ref().is_none_or(|h| !h.numbers.contains(n)));
     let encoding = Some(AudioEncoding { name: "opus".into(), clock: 48000, channels: 2 });
