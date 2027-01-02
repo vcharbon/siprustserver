@@ -184,3 +184,18 @@ fn a_released_session_raises_no_notice() {
     assert_eq!(relay.next_deadline(), None);
     assert!(relay.poll_inactivity(at_ms(30_000)).is_empty());
 }
+
+/// Put off, a session raises nothing and is due at its true deadline; one
+/// whose deadline is reached, and one not held, are not.
+#[test]
+fn a_session_due_is_put_off_while_its_activity_or_its_notice_is_recent() {
+    let (mut relay, a, _) = call();
+    relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(10_000));
+    assert!(relay.media.put_off(SESSION, at_ms(30_000)));
+    assert_eq!(relay.next_deadline(), Some(at_ms(40_000)));
+    assert!(!relay.media.put_off(SESSION, at_ms(40_000)));
+    assert_eq!(relay.poll_inactivity(at_ms(40_000)).len(), 1);
+    assert!(relay.media.put_off(SESSION, at_ms(69_999)), "the last notice counts");
+    assert_eq!(relay.next_deadline(), Some(at_ms(70_000)));
+    assert!(!relay.media.put_off(SessionId(99), at_ms(70_000)));
+}

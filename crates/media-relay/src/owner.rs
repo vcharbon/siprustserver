@@ -356,13 +356,17 @@ impl Owner {
     }
 
     /// Raise the notice of each session due now that is idle, once what waits
-    /// at its ports is decided, for the ports' tasks to send. What is then still
+    /// at its ports is decided, for the ports' tasks to send. The ports of one
+    /// whose activity moved its deadline are not read. What is then still
     /// to be sealed is activity only if it is: the notice waits [`SEALED_WITHIN`]
     /// for it, once, and not for what comes meanwhile. One that falls due while
     /// the last is not taken yet is dropped.
     pub(crate) fn raise_due(&mut self) {
         let now = self.since_origin(Instant::now());
         for session in self.media.due(now) {
+            if self.put_off(session, now) {
+                continue;
+            }
             for (place, read) in self.waiting(session, |_| true) {
                 self.decide_waiting(place, read);
             }
@@ -378,6 +382,16 @@ impl Owner {
                 self.tell(OwnerEvent { session, incarnation, what: Told::Notice(notice, untaken) });
             }
         }
+    }
+
+    /// Whether `session`, due `now`, is due later instead, its activity having
+    /// moved: its next notice may then wait anew ([`notice_waits`](Self::notice_waits)).
+    fn put_off(&mut self, session: SessionId, now: Duration) -> bool {
+        let put_off = self.step(session, |media| media.put_off(session, now)) == Ok(true);
+        if let Some(hosted) = self.hosted.get_mut(&session).filter(|_| put_off) {
+            hosted.notice_waits = false;
+        }
+        put_off
     }
 
     /// Whether the notice of `session`, due `now`, waits for what its ports have

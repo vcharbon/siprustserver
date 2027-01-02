@@ -68,24 +68,34 @@ impl MediaSessions {
         secured
     }
 
-    /// The notice `session`, [due](Self::due) at `now`, raises: when its last
-    /// activity and its last notice are the inactivity time or more before
-    /// `now`. The session stays held, and is due again an inactivity time
-    /// after.
+    /// Whether the last activity or the last notice of `session`,
+    /// [due](Self::due) at `now`, is less than the inactivity time before `now`.
+    /// It is then due at its true deadline instead, and has no notice to raise
+    /// now, whatever waits for it unread.
+    pub fn put_off(&mut self, session: SessionId, now: Duration) -> bool {
+        let Some(held) = self.sessions.get(&session) else { return false };
+        let heard = held.notified_at.map_or(held.last_activity, |at| at.max(held.last_activity));
+        let deadline = heard.saturating_add(self.config.inactivity());
+        let later = deadline > now;
+        if later {
+            self.deadlines.arm(session, deadline);
+        }
+        later
+    }
+
+    /// The notice `session`, [due](Self::due) at `now`, raises, unless it is
+    /// [put off](Self::put_off). The session stays held, and is due again an
+    /// inactivity time after.
     pub fn inactive(&mut self, session: SessionId, now: Duration) -> Option<Notice> {
+        if self.put_off(session, now) {
+            return None;
+        }
         let Some(held) = self.sessions.get_mut(&session) else {
             self.deadlines.disarm(session);
             return None;
         };
-        let inactivity = self.config.inactivity();
-        let heard = held.notified_at.map_or(held.last_activity, |at| at.max(held.last_activity));
-        let deadline = heard.saturating_add(inactivity);
-        if deadline > now {
-            self.deadlines.arm(session, deadline);
-            return None;
-        }
         held.notified_at = Some(now);
-        self.deadlines.arm(session, now.saturating_add(inactivity));
+        self.deadlines.arm(session, now.saturating_add(self.config.inactivity()));
         Some(Notice::Inactive { session, idle_since: held.last_activity })
     }
 }

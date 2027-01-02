@@ -34,12 +34,12 @@
 //! side's keys changed meanwhile.
 //!
 //! An owner sleeps until its sessions' next inactivity deadline, decides what
-//! waits at the ports of each session due, and has each notice handed out on
-//! the channel [`spawn`] returns. A notice is due when the relay forwarded no
-//! datagram of the session, RTP or RTCP, for the configured inactivity time.
-//! A datagram that arrives at the instant the notice is due may be forwarded
-//! after the notice was raised: the notice stands, and the datagram starts the
-//! inactivity time anew.
+//! waits at the ports of each session whose notice is due, and has each notice
+//! handed out on the channel [`spawn`] returns. A notice is due when the relay
+//! forwarded no datagram of the session, RTP or RTCP, for the configured
+//! inactivity time. A datagram that arrives at the instant the notice is due
+//! may be forwarded after the notice was raised: the notice stands, and the
+//! datagram starts the inactivity time anew.
 //!
 //! Each notice goes out as a [`RelayNotice`], with the name its session was
 //! opened under and the notice address last stated with one of its far
