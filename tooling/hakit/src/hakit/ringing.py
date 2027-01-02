@@ -1,22 +1,26 @@
-"""The answered calls whose ringing a lost worker took with it (docs/guide/ha.md,
-R1, exception 2): a 180 or 183 sent with no PRACK is not sent again, so the caller
-of such a call hears nothing before its answer.
+"""The answered calls whose ringing a killed worker took with it (docs/guide/ha.md,
+R1, exception 2): a 180 or 183 its receiver owes no PRACK is not sent again, so the
+caller of such a call never hears it.
 
-The row `ringing_lost` of a crash window whose calls' owners are read (`owners`),
-over the calls in setup at the window's strike (started at or before it, no final
-yet) whose primary the window struck:
+The row `ringing_lost` of a window whose calls' owners are read (`owners`) and that
+killed a worker (`WORKER_KILLS`; no other loss is judged), over the calls whose
+primary the window struck:
 
-- `calls`, the population: those of them, whatever their ending, whose shape rings;
-- `count`: the answered ones whose caller heard no ringing. Where the record counts
-  each side's messages, that is a 180 or 183 a callee sent on a leg that took no
-  PRACK and the caller never received; elsewhere, no provisional at all;
+- `calls`, the population: the calls in setup as the signal left (`killed_at_ms` of
+  the step's facts: begun at or before it, no final yet), whatever their ending,
+  whose shape rings. The signal kills a little later: a call begun from it to the
+  proven death (`dead_at_ms`) is in it when its ringing was lost, which shows that
+  the worker had taken it;
+- `count`: those of them answered whose caller never heard the ringing;
 - `allowed`: `LOST_RINGING_PCT` % of `calls`, `LOST_RINGING_FLOOR` at least; more is
   a finding;
-- `unread`: the calls in setup whose owner was not read. They add nothing to
-  `calls`, and a ringing lost among them counts.
+- `unread`: the calls whose owner was not read. They add nothing to `calls`, and a
+  ringing lost among them counts.
 
-A shape rings with a status where most of the run's answered calls of it, in setup
-at no such strike, heard that status: one the treatment never relays is not lost.
+What a caller hears: where the record counts each side's messages, each of 180 and
+183, for a call a callee rang and whose caller sent no PRACK; elsewhere, any
+provisional. A shape rings with a status where most of the run's answered calls of
+it that met no such kill heard it: one the treatment never relays is not lost.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from .judge import ALL_CALL_IDS, MAX_CALL_IDS, PrimaryStruck
 from .windows import Window
 
 RINGING_LOST = "ringing_lost"
+WORKER_KILLS = ("kill_worker", "kill_worker_held")
 # The load test's limit on the ringing one worker's loss costs: 2 % of the calls in
 # setup on it.
 LOST_RINGING_PCT = 2
@@ -44,9 +49,24 @@ type _Sound = tuple[str, str]
 
 
 @dataclass
-class _Tally:
-    population: list[Json] = field(default_factory=list[Json])
+class _Kill:
+    """One window's kill: the signal, the proven death, and the calls it may have
+    met, those of an unread owner apart."""
+
+    event: str
+    at_ms: float
+    dead_at_ms: float
+    met: list[Json] = field(default_factory=list[Json])
     unread: list[Json] = field(default_factory=list[Json])
+
+
+def _kill_of(w: Window) -> _Kill | None:
+    for incident in WORKER_KILLS:
+        facts = jv.opt_obj(w.facts.get(incident, {}), "inject") or {}
+        at = jv.opt_number(facts, "killed_at_ms")
+        if at is not None:
+            return _Kill(w.event, at, jv.number(facts, "dead_at_ms", at))
+    return None
 
 
 def _count(side: Json, label: str, what: str) -> int:
@@ -54,26 +74,24 @@ def _count(side: Json, label: str, what: str) -> int:
 
 
 def heard(r: Json) -> dict[str, bool]:
-    """Each ringing of the call and whether its caller heard it: the 180 and the
-    183 a callee's leg with no PRACK sent, or the one provisional a record with no
-    message counts tells of."""
+    """Each ringing the call's caller may have heard, and whether she did; none
+    where no callee rang, or where she sent a PRACK."""
     if "messages" not in r:
         return {ANY_PROVISIONAL: jv.opt_number(r, "first_provisional_at_ms") is not None}
     messages = jv.obj(r, "messages")
     roles = {jv.string(leg, "role") for leg in jv.objs(r, "legs")} if "legs" in r else set[str]()
     callees = [jv.obj(messages, side) for side in messages if side in roles]
     callers = [jv.obj(messages, side) for side in messages if side not in roles]
-    unpracked = [c for c in callees if not _count(c, "PRACK", "received")]
-    return {
-        label: any(_count(c, label, "received") for c in callers)
-        for label in RINGING
-        if any(_count(c, label, "sent") for c in unpracked)
-    }
+    rung = any(_count(c, label, "sent") for c in callees for label in RINGING)
+    if not rung or any(_count(c, "PRACK", "sent") for c in callers):
+        return {}
+    return {label: any(_count(c, label, "received") for c in callers) for label in RINGING}
 
 
-def _in_setup(r: Json, strike: int) -> bool:
+def _may_have_met(r: Json, kill: _Kill) -> bool:
+    """In setup at some instant from the signal to the proven death."""
     ended = jv.opt_number(r, "setup_ended_at_ms")
-    return jv.number(r, "started_at_ms") <= strike < (jv.number(r, "ended_at_ms") if ended is None else ended)
+    return jv.number(r, "started_at_ms") <= kill.dead_at_ms and kill.at_ms < (jv.number(r, "ended_at_ms") if ended is None else ended)
 
 
 def _answered(r: Json) -> bool:
@@ -81,39 +99,43 @@ def _answered(r: Json) -> bool:
 
 
 def ringing_rows(windows: Iterable[Window], records: Iterable[Json], primary_struck: PrimaryStruck) -> dict[str, Json]:
-    """The `ringing_lost` row of each of `windows`, the crash windows, by event."""
-    struck = [(w, at, _Tally()) for w in windows if (at := w.strike()) is not None]
+    """The `ringing_lost` row of each of `windows` that killed a worker, by event."""
+    kills = [(w, k) for w in windows if (k := _kill_of(w)) is not None]
     rang: Counter[_Sound] = Counter()
     silent: Counter[_Sound] = Counter()
     for r in records:
-        met = [(w, t) for w, at, t in struck if _in_setup(r, at)]
-        for w, t in met:
+        met = [(w, k) for w, k in kills if _may_have_met(r, k)]
+        for w, k in met:
             primary = primary_struck(w, jv.string(r, "call_id"))
             if primary is not False:
-                (t.unread if primary is None else t.population).append(r)
+                (k.unread if primary is None else k.met).append(r)
         if not met and _answered(r):
             for label, was in heard(r).items():
                 (rang if was else silent)[(jv.string(r, "shape"), label)] += 1
     rings = {sound for sound, n in rang.items() if n > silent[sound]}
+    return {k.event: _row(k, rings) for _, k in kills}
+
+
+def _row(kill: _Kill, rings: set[_Sound]) -> Json:
     shapes = {shape for shape, _ in rings}
 
     def lost(r: Json) -> bool:
         shape = jv.string(r, "shape")
         return _answered(r) and any(not was and (shape, label) in rings for label, was in heard(r).items())
 
-    return {w.event: _row(t, shapes, [jv.string(r, "call_id") for r in t.population + t.unread if lost(r)]) for w, _, t in struck}
+    def counted(calls: list[Json]) -> list[Json]:
+        return [r for r in calls if jv.string(r, "shape") in shapes and (jv.number(r, "started_at_ms") <= kill.at_ms or lost(r))]
 
-
-def _row(t: _Tally, shapes: set[str], lost: list[str]) -> Json:
-    calls = sum(1 for r in t.population if jv.string(r, "shape") in shapes)
-    allowed = max(LOST_RINGING_FLOOR, calls * LOST_RINGING_PCT // 100)
+    met, unread = counted(kill.met), counted(kill.unread)
+    ids = [jv.string(r, "call_id") for r in met + unread if lost(r)]
+    allowed = max(LOST_RINGING_FLOOR, len(met) * LOST_RINGING_PCT // 100)
     return {
         "class": RINGING_LOST,
-        "count": len(lost),
+        "count": len(ids),
         "allowed": allowed,
-        "calls": calls,
-        "unread": sum(1 for r in t.unread if jv.string(r, "shape") in shapes),
-        "finding": len(lost) > allowed,
-        "call_ids": lost[:MAX_CALL_IDS],
-        ALL_CALL_IDS: lost,
+        "calls": len(met),
+        "unread": len(unread),
+        "finding": len(ids) > allowed,
+        "call_ids": ids[:MAX_CALL_IDS],
+        ALL_CALL_IDS: ids,
     }

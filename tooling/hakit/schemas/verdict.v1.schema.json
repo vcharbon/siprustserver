@@ -426,7 +426,7 @@
         },
         "finding": { "type": "boolean" },
         "calls": {
-          "description": "`established`: the calls answered before the window's strike (its last inject) and still up at it; `quiet`: those silent around its loss; `count` is those an unallowed impact hurt. `ringing_lost`: those in setup at the strike on the struck worker, of a shape whose callers hear ringing; `count` is those answered with a 180 or 183 sent with no PRACK never heard, `allowed` 2 % of `calls`, 3 at least.",
+          "description": "`established`: the calls answered before the window's strike (its last inject) and still up at it; `quiet`: those silent around its loss; `count` is those an unallowed impact hurt. `ringing_lost`: those in setup on the killed worker as the signal left, of a shape whose callers hear ringing; `count` is those answered whose caller never heard a 180 or 183 she owed no PRACK, `allowed` 2 % of `calls`, 3 at least.",
           "type": "integer"
         },
         "late": {
@@ -438,7 +438,7 @@
           "type": "integer"
         },
         "unread": {
-          "description": "`ringing_lost`: the calls in setup at the strike whose owner was not read, out of `calls`; a ringing lost among them is in `count`.",
+          "description": "`ringing_lost`: the calls in setup at the kill whose owner was not read, out of `calls`; a ringing lost among them is in `count`.",
           "type": "integer"
         },
         "min_calls": {

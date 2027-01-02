@@ -579,10 +579,11 @@ made. A run profile joins the two.
     packets: the capture keeps no ring back to the longest call's start,
     whose copy would cost about 12 GB per window at 200 cps (4.3 MB/s
     measured over nine sources at 20 cps, scaled). One with no cookie that
-    started after was never routed, reported only. The same windows hold
-    the ringing lost with the struck worker (a 180 or 183 with no PRACK, R1
-    exception 2) to 2 % of the calls in setup on it at the strike, 3 at
-    least (`ringing_lost`, `ringing.py`).
+    started after was never routed, reported only. Those of
+    a worker's kill (`kill_worker`, `kill_worker_held`) hold the ringing lost
+    with it (a 180 or 183 the caller owed no PRACK, R1 exception 2) to 2 %
+    of the calls in setup on it as the signal left, 3 at least
+    (`ringing_lost`, `ringing.py`).
 20. **Calls born with no backup.** A profile's `backup_forget` names a
     selector and `after_s`, how long its pods' peers keep naming a gone pod
     as a call's backup. After an event whose incident holds its target away

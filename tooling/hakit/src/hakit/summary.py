@@ -46,7 +46,7 @@ def _impact(r: Json) -> str:
     if r["class"] == RINGING_LOST:
         unread = f", {r['unread']} more of an unread owner" if r["unread"] else ""
         return (
-            f"- `{r['class']}`: {r['count']} of the {r['calls']} calls in setup on the struck worker{unread} answered with "
+            f"- `{r['class']}`: {r['count']} of the {r['calls']} calls in setup on the killed worker{unread} answered with "
             f"their ringing never heard, allowed {r['allowed']} ({LOST_RINGING_PCT} %, {LOST_RINGING_FLOOR} at least) — {mark}"
         )
     key = _key(r)
