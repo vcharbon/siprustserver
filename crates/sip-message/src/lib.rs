@@ -100,6 +100,8 @@ pub mod sdp_session;
 #[cfg(feature = "sniff")]
 pub mod sdp_stream;
 pub mod sdp_text;
+#[cfg(feature = "media")]
+pub mod sdp_webrtc;
 pub mod serializer;
 pub mod sipfrag;
 pub mod site;

@@ -22,7 +22,16 @@ pub(crate) fn connection_ip(value: &str) -> Option<IpAddr> {
 /// The value of `media`'s first attribute named `name`, case-insensitive,
 /// trimmed; an attribute with no value answers `""`.
 pub(crate) fn attribute<'a>(media: &'a MediaLine, name: &str) -> Option<&'a str> {
-    media.attributes.iter().find_map(|a| {
+    attributes_of(&media.attributes, name).next()
+}
+
+/// The value of each of `attributes` named `name`, in order, as [`attribute`]
+/// reads one.
+pub(crate) fn attributes_of<'a, 'n>(
+    attributes: &'a [String],
+    name: &'n str,
+) -> impl Iterator<Item = &'a str> + use<'a, 'n> {
+    attributes.iter().filter_map(move |a| {
         let (key, value) = a.split_once(':').unwrap_or((a.as_str(), ""));
         let trim = crate::whitespace::trim;
         trim(key).eq_ignore_ascii_case(name).then(|| trim(value))

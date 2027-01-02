@@ -16,6 +16,9 @@
 //!   proptest over stacked random mutations, a fixed case count, failures
 //!   persisted under `proptest-regressions/` beside this file.
 //!
+//! [`webrtc`] holds the same of a WebRTC endpoint's description, whose reader
+//! the `media` feature compiles.
+//!
 //! The panics the lane found are the unit tests of [`regressions`], in the
 //! default lane.
 
@@ -36,6 +39,8 @@ pub(crate) mod readable;
 mod regressions;
 pub(crate) mod seeds;
 pub(crate) mod typed_read;
+#[cfg(feature = "media")]
+mod webrtc;
 
 use probe::Digest;
 use seeds::Seed;

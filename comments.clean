@@ -18,6 +18,7 @@ scan crates/rtp-rules
 scan crates/rtp-trace
 scan crates/rtp-wire
 scan crates/rtpengine-ng
+scan crates/sip-message/src/sdp_webrtc
 scan crates/sip-pcap/src/media
 scan crates/sip-proxy
 scan crates/sip-proxy-runner
