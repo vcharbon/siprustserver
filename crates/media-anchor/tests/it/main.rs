@@ -70,6 +70,7 @@ mod session_notice;
 mod session_refresh;
 mod stale_source;
 mod stopped_message;
+mod supervised;
 mod told_before_the_message;
 mod unasked;
 mod unknown_disposition;

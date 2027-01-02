@@ -6,6 +6,7 @@
 use std::future::Future;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpListener};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -146,6 +147,33 @@ async fn port_0_serves_each_at_a_port_of_the_systems_choice() {
     let (probe, operator) = served.unwrap_or_else(|refusal| panic!("{refusal}"));
     assert_eq!(answer(probe.addr(), "/healthz").await, "HTTP/1.1 200 OK");
     assert_eq!(answer(operator.addr(), "/admin/calls").await, "HTTP/1.1 200 OK");
+}
+
+/// What the runner serves its calls with fails and comes back, then the worker
+/// drains.
+#[tokio::test]
+async fn a_node_reads_not_ready_while_what_it_serves_with_does_not_serve() {
+    let any = format!("{IP}:0");
+    let env = env(&any, &any);
+    let serving = Arc::new(AtomicBool::new(true));
+    let reads = serving.clone();
+    let listeners = env.probe_listeners().unwrap_or_else(|refusal| panic!("{refusal}"));
+    let listeners = listeners.ready_while(Arc::new(move || reads.load(Ordering::SeqCst)));
+    let (base, core) = worker(env).await;
+    let served = base.spawn_probe_server_on(listeners, &core, None, None).await;
+    let (probe, _operator) = served.unwrap_or_else(|refusal| panic!("{refusal}"));
+    let at = probe.addr();
+    soon("the worker is ready", async {
+        while answer(at, "/ready").await != "HTTP/1.1 200 OK" {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    serving.store(false, Ordering::SeqCst);
+    assert_eq!(answer(at, "/ready").await, "HTTP/1.1 503 Service Unavailable");
+    assert_eq!(answer(at, "/healthz").await, "HTTP/1.1 200 OK");
+    serving.store(true, Ordering::SeqCst);
+    assert_eq!(answer(at, "/ready").await, "HTTP/1.1 200 OK");
 }
 
 #[tokio::test]
