@@ -232,6 +232,16 @@ fn each_mention_of_a_number_left_out_goes() {
     assert_eq!(without(media, &[13, 97]), whole(want));
 }
 
+/// The reader takes an `m=` line with blanks before its type: the line written
+/// has each of its fields.
+#[test]
+fn an_m_line_with_blanks_before_its_type_is_listed_whole() {
+    let media = "m= \taudio 5004 RTP/AVP 0 13\r\n";
+    assert_eq!(without(media, &[13]), whole("m=audio 5004 RTP/AVP 0\r\n"));
+    let answer = "m=audio 5004 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=ptime:20\r\n";
+    assert_eq!(answered(media, &[format(8, "PCMA", "")]), whole(answer));
+}
+
 #[test]
 fn an_answer_in_other_formats_keeps_nothing_about_its_authors_own() {
     let answer = "m=audio 5004 RTP/SAVP 9 13 101\r\ni=voice\r\nc=IN IP4 192.0.2.7\r\nb=AS:80\r\n\
