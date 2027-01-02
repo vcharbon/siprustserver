@@ -10,13 +10,14 @@ const SESSION: &str = "example-1";
 
 /// What `said` comes to in a word or two.
 fn told(said: &Said) -> String {
-    let Said { result, reason, warning, side, lists, counts } = said;
+    let Said { result, reason, warning, side, webrtc, lists, counts } = said;
     let side = side.as_ref().map(|(profile, keys)| {
         format!("{} {}", profile.map_or("?", |profile| profile.name()), keys.len())
     });
+    let webrtc = webrtc.map(|setup| setup.token().to_owned());
     let lists = lists.map(|held| if held { "held" } else { "none" }.to_owned());
     let counts = counts.then(|| "counts".to_owned());
-    let all = [reason.clone(), warning.clone(), side, lists, counts];
+    let all = [reason.clone(), warning.clone(), side, webrtc, lists, counts];
     let all: Vec<String> = all.into_iter().flatten().collect();
     match result.as_deref() {
         Some("ok") => all.join(", "),
@@ -29,13 +30,16 @@ fn the_double_answers_each_case_as_the_relay_does() {
     const GONE: &str = "Call-ID not found or tags didn't match";
     const UNKNOWN: &str = "Some(\"error\"): Unknown call-id";
     let (plain, keyed) = ("RTP/AVP 0", "RTP/SAVP 3");
-    let expected: [&[&str]; 6] = [
+    let (offered, passive, active) = ("? 0, actpass", "? 0, passive", "? 0, active");
+    let expected: [&[&str]; 8] = [
         &[plain, keyed, "held", "counts", "none", GONE],
         &[plain, "counts", plain, "none", "counts"],
         &[plain, "counts", UNKNOWN, "none"],
         &[plain, "counts", keyed, "held", GONE, "held", "counts", "none"],
         &[plain, keyed, "counts", "none"],
         &[plain, keyed, plain, keyed, keyed, "counts"],
+        &[plain, offered, plain, passive, plain, passive, plain, active, "counts"],
+        &[offered, plain, plain, passive, plain, passive, plain, active, "counts"],
     ];
     for (case, expected) in cases(SESSION).into_iter().zip(expected) {
         let mut relay = Relay::default();

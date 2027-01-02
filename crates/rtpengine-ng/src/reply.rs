@@ -27,6 +27,10 @@ pub enum ReplyError {
     Result(String),
     #[error("the description states no audio stream on a port other than 0")]
     NoStream,
+    #[error("the WebRTC side's description does not read: {0}")]
+    Webrtc(sip_message::sdp_webrtc::Refused),
+    #[error("the WebRTC side has no host candidate at its port")]
+    NoCandidate,
 }
 
 /// `text`, the relay's words, up to the key they quote (RFC 4568 §6.1).

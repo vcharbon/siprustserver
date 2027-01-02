@@ -148,11 +148,21 @@ pub fn all() -> Vec<Seed> {
     let secured = "v=0\r\no=- 1234567 0 IN  \r\ns=\r\nt=0 0\r\nm=audio 41234 RTP/SAVP 0\r\n\
                    c=IN IP4 0.0.0.0\r\n\
                    a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5QUJDREUwMTIzNDU2Nzg5QUJjZGVm\r\n";
+    let webrtc = format!(
+        "v=0\r\no=- 1234567 0 IN IP4 198.51.100.7\r\ns=-\r\nt=0 0\r\n\
+         m=audio 41234 UDP/TLS/RTP/SAVPF 0 96\r\nc=IN IP4 198.51.100.7\r\na=sendonly\r\n\
+         a=rtcp:41234\r\na=rtcp-mux\r\na=setup:actpass\r\na=fingerprint:sha-256 {}\r\n\
+         a=tls-id:0123456789abcdef0123456789abcdef\r\na=ice-ufrag:fIcT\r\n\
+         a=ice-pwd:fictitiousPassword4tests\r\n\
+         a=candidate:one 1 UDP 2130706431 198.51.100.7 41234 typ host\r\n",
+        ["1F"; 32].join(":")
+    );
     let unknown =
         format!("d{}{}{}{}e", s("result"), s("error"), s("error-reason"), s("Unknown call-id"));
     vec![
         seed("offer", "n1.1f.1", described(placeholder), Said::Ok(None), Value::Port(41234)),
         seed("offer-secured", "n1.1f.c", described(secured), Said::Ok(None), Value::Port(41234)),
+        seed("offer-webrtc", "n1.1f.e", described(&webrtc), Said::Ok(None), Value::Port(41234)),
         seed("answer", "n1.1f.2", described(stated), Said::Ok(None), Value::Port(43210)),
         seed(
             "unknown-call",

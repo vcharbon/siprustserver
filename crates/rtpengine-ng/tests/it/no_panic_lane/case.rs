@@ -9,6 +9,7 @@ use rtpengine_ng::frame::{self, FrameError};
 use rtpengine_ng::heard::{self, Heard};
 use rtpengine_ng::reply::{self, Outcome, ReplyError, Statistics};
 use rtpengine_ng::secured::{self, Described};
+use rtpengine_ng::webrtc::{self, Granted};
 
 /// A reply's outcome, owned.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +51,7 @@ pub struct Body {
     pub outcome: Result<Said, ReplyError>,
     pub port: Result<u16, ReplyError>,
     pub described: Result<Described, ReplyError>,
+    pub granted: Result<Granted, ReplyError>,
     pub names: Result<Vec<String>, ReplyError>,
     pub statistics: Result<Statistics, ReplyError>,
     pub has_statistics: bool,
@@ -63,6 +65,7 @@ pub fn case(datagram: &[u8]) -> Read {
         outcome: reply::outcome(&frame.body).map(Said::from),
         port: reply::granted_port(&frame.body),
         described: secured::described(&frame.body),
+        granted: webrtc::granted(&frame.body),
         names: reply::names(&frame.body),
         statistics: reply::statistics(&frame.body),
         has_statistics: reply::has_statistics(&frame.body),

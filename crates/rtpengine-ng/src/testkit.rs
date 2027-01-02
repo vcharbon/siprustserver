@@ -14,7 +14,15 @@
 //! - a `delete` that names a tag the call has not leaves the call held and
 //!   warns as for a call not held; one that names none ends the call;
 //! - a side keeps its port for the call, and its keys until it is asked in
-//!   another profile; told one of them, it is described under that one alone.
+//!   another profile; told one of them, it is described under that one alone;
+//! - a WebRTC side keeps its port and its ICE identity until an `offer` states
+//!   new credentials of its party, those of an `answer` being passed over. In a
+//!   session opened by an `offer` then an `answer`, it gets others once its
+//!   party is stated;
+//! - its DTLS association is begun anew where its party's fingerprint or
+//!   `tls-id` is another, or where an ICE restart states none; a handshake by a
+//!   certificate the relay was not told of fails it for good
+//!   ([`Relay::handshake`], [`Relay::is_secured`]).
 //!
 //! A call has two sides: no fork, no branch. It keeps no count, and refuses
 //! nothing a port does not send.
@@ -22,9 +30,14 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use sip_message::sdp_webrtc::Setup;
+
 use crate::bencode::{Dict, Value};
 use crate::secured::{described, Profile};
+use crate::webrtc::granted;
 use crate::{frame, Request, Side};
+
+mod webrtc;
 
 /// How long the relay keeps a turn of its cache of replies, at least.
 pub const TURN: Duration = Duration::from_secs(30);
@@ -49,6 +62,10 @@ struct Held {
     port: u16,
     profile: String,
     crypto: Vec<String>,
+    agent: Option<webrtc::Agent>,
+    /// Its party's last description.
+    told: String,
+    has_offered: bool,
 }
 
 /// The sides of a call: the sender of the offer that made it, then the other.
@@ -63,6 +80,7 @@ pub struct Relay {
     turned_at: Duration,
     made: u16,
     drawn: u8,
+    agents_drawn: u32,
     stated: Vec<Stated>,
     applied: Vec<String>,
 }
@@ -105,6 +123,47 @@ impl Relay {
         self.calls.remove(session);
     }
 
+    /// The last description given of the party of `session`'s side `side`.
+    pub fn told(&self, session: &str, side: Side) -> Option<&str> {
+        Some(self.side(session, side)?.told.as_str())
+    }
+
+    /// The party of `session`'s WebRTC side `side` starts a DTLS handshake
+    /// with the certificate of `fingerprint`, an attribute's value; whether the
+    /// relay takes it.
+    pub fn handshake(&mut self, session: &str, side: Side, fingerprint: &str) -> bool {
+        let agent = self.side_mut(session, side).and_then(|side| side.agent.as_mut());
+        agent.is_some_and(|agent| agent.handshake(fingerprint))
+    }
+
+    /// Whether the DTLS association of `session`'s side `side` stands.
+    pub fn is_secured(&self, session: &str, side: Side) -> bool {
+        let agent = self.side(session, side).and_then(|side| side.agent.as_ref());
+        agent.is_some_and(webrtc::Agent::is_up)
+    }
+
+    /// The relay gives `session`'s side `side` another port, and another ICE
+    /// identity where it is a WebRTC one.
+    pub fn renumber(&mut self, session: &str, side: Side) {
+        let [_, Held { port, .. }] = self.sides();
+        let mut drawn = self.agents_drawn;
+        if let Some(side) = self.side_mut(session, side) {
+            side.port = port;
+            side.agent = side.agent.take().map(|agent| agent.redrawn(&mut drawn));
+        }
+        self.agents_drawn = drawn;
+    }
+
+    fn side(&self, session: &str, side: Side) -> Option<&Held> {
+        let call = self.calls.get(session)?;
+        call.iter().find(|held| held.tag.as_deref() == Some(side.tag()))
+    }
+
+    fn side_mut(&mut self, session: &str, side: Side) -> Option<&mut Held> {
+        let call = self.calls.get_mut(session)?;
+        call.iter_mut().find(|held| held.tag.as_deref() == Some(side.tag()))
+    }
+
     fn apply(&mut self, request: &Dict<'_>) -> String {
         let command = text(request, "command").unwrap_or_default();
         let name = text(request, "call-id").unwrap_or_default();
@@ -144,6 +203,13 @@ impl Relay {
             return refused("Invalid dialogue association");
         };
         let sdp = text(request, "sdp").unwrap_or_default();
+        let is_placeholder = request.get("replace").is_some();
+        let drawn = &mut self.agents_drawn;
+        own.told = sdp.to_owned();
+        own.has_offered |= is_offer;
+        if sdp.contains("\r\na=ice-ufrag:") {
+            own.agent.get_or_insert_with(|| webrtc::Agent::new(drawn)).hear(sdp, is_offer, drawn);
+        }
         let told = sdp.lines().find_map(|line| line.strip_prefix("a=crypto:"));
         if let Some((tag, _)) = told.and_then(|line| line.split_once(' ')) {
             own.crypto.retain(|line| line.split_once(' ').is_some_and(|(of, _)| of == tag));
@@ -159,8 +225,21 @@ impl Relay {
                 toward.crypto.push(format!("{tag} {suite} inline:{}", key(suite, self.drawn)));
             }
         }
+        if toward.profile == crate::webrtc::PROFILE {
+            toward.agent.get_or_insert_with(|| webrtc::Agent::new(drawn));
+        }
+        if !is_offer && is_placeholder {
+            webrtc::unsettle(own, toward);
+        }
+        let is_moved = !is_placeholder && own.agent.as_ref().is_some_and(|a| a.is_unsettled);
         let reply = description(toward);
-        if !is_offer && request.get("replace").is_none() {
+        if is_moved {
+            if let Some(side) = [Side::Caller, Side::Callee].into_iter().find(|s| s.tag() == sender)
+            {
+                self.renumber(name, side);
+            }
+        }
+        if !is_offer && !is_placeholder {
             let side = sender.to_owned();
             self.stated.push(Stated { session: name.to_owned(), side, sdp: sdp.to_owned() });
         }
@@ -171,8 +250,15 @@ impl Relay {
     fn sides(&mut self) -> Call {
         let port = FIRST_PORT.saturating_add(self.made.saturating_mul(4));
         self.made = self.made.wrapping_add(1);
-        let side =
-            |port| Held { tag: None, port, profile: "RTP/AVP".to_owned(), crypto: Vec::new() };
+        let side = |port| Held {
+            tag: None,
+            port,
+            profile: "RTP/AVP".to_owned(),
+            crypto: Vec::new(),
+            agent: None,
+            told: String::new(),
+            has_offered: false,
+        };
         [side(port.saturating_add(2)), side(port)]
     }
 
@@ -239,11 +325,13 @@ fn string(text: &str) -> String {
 }
 
 fn description(side: &Held) -> String {
-    let Held { port, profile, crypto, .. } = side;
+    let Held { port, profile, crypto, agent, .. } = side;
     let crypto: String = crypto.iter().map(|line| format!("a=crypto:{line}\r\n")).collect();
+    let agent = agent.as_ref().filter(|_| profile == crate::webrtc::PROFILE);
+    let agent = agent.map(|agent| agent.attributes(*port)).unwrap_or_default();
     format!(
         "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio {port} {profile} 0 101\r\n\
-         c=IN IP4 0.0.0.0\r\na=rtpmap:0 PCMU/8000\r\na=sendonly\r\na=rtcp:{}\r\n{crypto}",
+         c=IN IP4 0.0.0.0\r\na=rtpmap:0 PCMU/8000\r\na=sendonly\r\na=rtcp:{}\r\n{crypto}{agent}",
         port.saturating_add(1)
     )
 }
@@ -331,6 +419,8 @@ pub fn cases(session: &str) -> Vec<Case> {
                 (6, &delete),
             ],
         ),
+        webrtc::case("a WebRTC side in the caller's place", session, Side::Caller),
+        webrtc::case("a WebRTC side in the callee's place", session, Side::Callee),
     ]
 }
 
@@ -350,6 +440,8 @@ pub struct Said {
     pub reason: Option<String>,
     pub warning: Option<String>,
     pub side: Option<SideSaid>,
+    /// The `setup` of a WebRTC side, described whole.
+    pub webrtc: Option<Setup>,
     /// Whether the names listed hold the call's.
     pub lists: Option<bool>,
     /// Whether it carries statistics.
@@ -372,6 +464,7 @@ impl Said {
             reason: told("error-reason"),
             warning: told("warning"),
             side,
+            webrtc: granted(&reply).ok().map(|granted| granted.setup),
             lists: calls.map(|calls| calls.iter().any(|name| name.as_text() == Some(session))),
             counts: reply.get("tags").is_some(),
         })

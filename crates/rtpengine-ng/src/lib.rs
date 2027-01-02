@@ -10,6 +10,7 @@
 //! - [`heard`]: what of a session's statistics is a party's RTP;
 //! - [`description`]: the session description the port writes;
 //! - [`secured`]: what a side secured by SDES adds to both;
+//! - [`webrtc`]: what a session with a WebRTC side adds to both;
 //! - [`cookie`]: the cookie mint and the retry table;
 //! - [`callback`]: the session the relay's callback names when it lets a
 //!   session go on its own timer, read by the body's fixed frame.
@@ -23,8 +24,8 @@
 //! that names no tag, at once.
 //!
 //! A key (RFC 4568) shows in no `Debug` and no error of this crate, and what
-//! it holds of one is wiped on drop; the datagram a caller hands in or is
-//! handed is the caller's to wipe.
+//! it holds of one is wiped on drop; an ICE password shows in none either. The
+//! datagram a caller hands in or is handed is the caller's to wipe.
 
 #![cfg_attr(
     not(test),
@@ -56,6 +57,7 @@ pub mod request;
 pub mod secured;
 #[cfg(feature = "testkit")]
 pub mod testkit;
+pub mod webrtc;
 
 pub use cookie::{Cookie, CookieMint, RetryTable, Slot};
 pub use description::{Direction, Stream};

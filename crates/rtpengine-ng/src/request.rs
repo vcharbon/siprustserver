@@ -12,8 +12,9 @@
 //! message states that side.
 //!
 //! A session with a side secured by SDES states more of itself on every
-//! `offer` and `answer` ([`Request::secured`]). A request's `Debug` prints
-//! no description, which may hold a key, but its length.
+//! `offer` and `answer` ([`Request::secured`]), and so does one with a WebRTC
+//! side ([`Request::facing`]). A request's `Debug` prints no description, which
+//! may hold a key or a password, but its length.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -117,12 +118,12 @@ impl Request {
         Self { keys }
     }
 
-    fn text(mut self, key: &'static str, value: &str) -> Self {
+    pub(crate) fn text(mut self, key: &'static str, value: &str) -> Self {
         self.keys.insert(key, Field::Text(value.to_owned().into()));
         self
     }
 
-    fn texts(mut self, key: &'static str, values: &[&str]) -> Self {
+    pub(crate) fn texts(mut self, key: &'static str, values: &[&str]) -> Self {
         let values = values.iter().map(|value| (*value).to_owned()).collect();
         self.keys.insert(key, Field::Texts(values));
         self
