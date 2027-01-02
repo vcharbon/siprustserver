@@ -18,6 +18,7 @@ mod refused_far;
 mod relay;
 mod relay_lane;
 mod release;
+mod reported;
 mod reused_pair;
 mod rtcp;
 mod secured;

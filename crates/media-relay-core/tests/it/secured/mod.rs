@@ -10,6 +10,7 @@ mod party_keys;
 mod places;
 mod refused;
 mod renewed;
+mod reported;
 mod scene;
 mod shares;
 mod statements;
