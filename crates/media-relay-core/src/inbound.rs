@@ -1,21 +1,26 @@
 //! What a secured side's parties send, opened under their keys.
 //!
-//! A side keeps one context a party key for its session's life, whatever is
-//! renewed or moved meanwhile: what a key took is never taken again. A datagram
-//! is tried under the key stated last, then, for [`OVERLAP`] after another key
-//! was stated at the same address, under the one before.
+//! A side keeps the contexts of the [`HEARD_KEYS`] party keys stated last,
+//! whatever is renewed or moved meanwhile, and of each older one its identity
+//! alone: stated again, it is refused. So what a key took is never taken again.
+//! A datagram is tried under the key stated last, then, for [`OVERLAP`] after
+//! another key was stated at the same address, under the one before.
 
 use std::time::Duration;
 
 use rtp_wire::{demux, Demux};
-use srtp::{MasterKey, Refusal, Taken, Unprotector};
+use srtp::{KeyIdentity, MasterKey, Refusal, Taken, Unprotector};
 
 use crate::answers::{DropReason, ExpectFarError};
 use crate::security::MAX_SOURCES;
 
-/// The keys the parties of one side may state over its session's life:
-/// provisional. None is forgotten: what it took could be taken again.
-pub const MAX_PARTY_KEYS: usize = 32;
+/// The keys the parties of one side may state over its session's life, each
+/// known for that long: provisional. A day and a half of one each 45 s.
+pub const MAX_PARTY_KEYS: usize = 4_096;
+
+/// The party keys a side keeps a context of, and takes stated again:
+/// provisional.
+pub const HEARD_KEYS: usize = 32;
 
 /// How long what a party sent under its key before is still taken, once it
 /// stated another at the same address: provisional.
@@ -30,11 +35,22 @@ pub(crate) struct Opened {
     pub(crate) newest: bool,
 }
 
-/// The keys the parties of a side stated: `current` and `former` are places in
-/// `contexts`, `former` with the instant it is heard until.
+/// The context of a party key, and the statement that named it last.
+#[derive(Debug)]
+struct Heard {
+    key: KeyIdentity,
+    context: Unprotector,
+    stated: u64,
+}
+
+/// The keys the parties of a side stated, over `statements` statements.
+/// `current` and `former` are places in `heard`, `former` with the instant it is
+/// heard until; the two are the keys stated last, whose places no other takes.
 #[derive(Debug, Default)]
 pub(crate) struct Inbound {
-    contexts: Vec<Unprotector>,
+    heard: Vec<Heard>,
+    retired: Vec<KeyIdentity>,
+    statements: u64,
     current: Option<usize>,
     former: Option<(usize, Duration)>,
 }
@@ -48,13 +64,15 @@ impl Inbound {
         same_address: bool,
         now: Duration,
     ) -> Result<bool, ExpectFarError> {
-        let known = self.contexts.iter().position(|context| context.holds(party));
-        let place = match known {
+        let key = KeyIdentity::of(party);
+        let place = match self.heard.iter().position(|heard| heard.key == key) {
             Some(place) => place,
-            None => self.opens(party, same_address)?,
+            None => self.opens(party, key, same_address)?,
         };
-        if let Some(context) = self.contexts.get_mut(place) {
-            context.restated(party).map_err(|_| ExpectFarError::TooManyPartyKeys)?;
+        self.statements = self.statements.saturating_add(1);
+        if let Some(Heard { context, stated, .. }) = self.heard.get_mut(place) {
+            context.restated(party).map_err(|_| ExpectFarError::RetiredPartyKey)?;
+            *stated = self.statements;
         }
         let before = self.current.replace(place);
         if before == Some(place) {
@@ -65,18 +83,36 @@ impl Inbound {
         Ok(false)
     }
 
-    /// The place of a context for `party`, a key not stated before.
-    fn opens(&mut self, party: &MasterKey, same_address: bool) -> Result<usize, ExpectFarError> {
-        let place = self.contexts.len();
-        if place >= MAX_PARTY_KEYS {
+    /// The place of a context for `party`, which is `key`, not in `heard`: a new
+    /// one, or the one of the key stated longest ago, retired.
+    fn opens(
+        &mut self,
+        party: &MasterKey,
+        key: KeyIdentity,
+        same_address: bool,
+    ) -> Result<usize, ExpectFarError> {
+        if self.retired.iter().fold(false, |known, retired| known | (*retired == key)) {
+            return Err(ExpectFarError::RetiredPartyKey);
+        }
+        let place = self.heard.len();
+        if place.saturating_add(self.retired.len()) >= MAX_PARTY_KEYS {
             return Err(ExpectFarError::TooManyPartyKeys);
         }
-        let before = self.current.filter(|_| same_address).and_then(|at| self.contexts.get(at));
+        let before = self.current.filter(|_| same_address).and_then(|at| self.heard.get(at));
         let context = match before {
-            Some(before) => before.rekeyed(party).map_err(|_| ExpectFarError::TooManyPartyKeys)?,
+            Some(Heard { context, .. }) => {
+                context.succeeded(party).map_err(|_| ExpectFarError::RetiredPartyKey)?
+            }
             None => Unprotector::new(party, MAX_SOURCES),
         };
-        self.contexts.push(context);
+        let opened = Heard { key, context, stated: self.statements };
+        if place < HEARD_KEYS {
+            self.heard.push(opened);
+            return Ok(place);
+        }
+        let oldest = self.heard.iter_mut().enumerate().min_by_key(|(_, heard)| heard.stated);
+        let (place, oldest) = oldest.ok_or(ExpectFarError::TooManyPartyKeys)?;
+        self.retired.push(std::mem::replace(oldest, opened).key);
         Ok(place)
     }
 
@@ -107,8 +143,8 @@ impl Inbound {
         kind: Demux,
         datagram: &mut [u8],
     ) -> Result<Result<Taken, Refusal>, DropReason> {
-        let context = place.and_then(|place| self.contexts.get_mut(place));
-        let context = context.ok_or(DropReason::NotAuthentic)?;
+        let heard = place.and_then(|place| self.heard.get_mut(place));
+        let context = &mut heard.ok_or(DropReason::NotAuthentic)?.context;
         match kind {
             Demux::Rtp => Ok(context.take_rtp(datagram)),
             Demux::Rtcp => Ok(context.take_rtcp(datagram)),

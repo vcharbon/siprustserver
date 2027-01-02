@@ -106,6 +106,10 @@ pub enum ExpectFarError {
     /// ([`MAX_PARTY_KEYS`](crate::MAX_PARTY_KEYS)).
     #[error("the side's parties stated as many keys as a side takes")]
     TooManyPartyKeys,
+    /// The party's key was stated before, and as many others since as a side
+    /// keeps a context of ([`HEARD_KEYS`](crate::HEARD_KEYS)).
+    #[error("the party's key was given up for others since")]
+    RetiredPartyKey,
 }
 
 /// What a statement of a side's far address did.

@@ -8,7 +8,8 @@ use std::time::Duration;
 use alloc_counter::{events_on_this_thread, measure, CountingAlloc};
 use media_relay_core::{
     Component, Crossing, DropReason, FarAddress, FarKeys, MediaSessions, OurKey, Place, PortPair,
-    RelayConfig, SessionId, Side, SideSecurity, Unsealed, MAX_SOURCES, PARTY_SOURCES, SENT_SOURCES,
+    RelayConfig, SessionId, Side, SideSecurity, Unsealed, HEARD_KEYS, MAX_SOURCES, PARTY_SOURCES,
+    SENT_SOURCES,
 };
 use srtp::{MasterKey, Protector, Suite};
 
@@ -111,7 +112,7 @@ fn the_sources_of_a_key_of_ours_take_640_kib_at_most() {
     let mut room = Vec::with_capacity(1_024);
     let mut port = 6_000;
     let mut crosses = |ssrc: u32| {
-        if ssrc % PARTY_SOURCES as u32 == 0 {
+        if ssrc.is_multiple_of(PARTY_SOURCES as u32) {
             port += 2;
             let far = FarAddress::new(SocketAddr::new([192, 0, 2, 11].into(), port));
             media.expect_far(ID, Side::A, far, Duration::ZERO).unwrap();
@@ -130,4 +131,37 @@ fn the_sources_of_a_key_of_ours_take_640_kib_at_most() {
     assert!(cost.bytes < 640 * 1_024, "{} bytes", cost.bytes);
     let (sent, events) = events_on_this_thread(|| crosses(places));
     assert_eq!((sent, events), (Crossing::Unsealed(Unsealed::KeySpent), 0));
+}
+
+/// A side under as many party keys as it hears, each of as many sources as one
+/// is heard of, and a side of one source.
+#[test]
+fn the_sources_heard_at_a_side_take_3_5_mib_at_most() {
+    let suite = Suite::AeadAes256Gcm;
+    let (mut media, cost) = measure(|| sessions(Some(suite)));
+    assert!(cost.bytes < 16 * 1_024, "two sides under a key each way: {} bytes", cost.bytes);
+    let place = Place { session: ID, side: Side::A, component: Component::Rtp };
+    let [src, _] = addresses();
+    let mut room = Vec::with_capacity(1_024);
+    let mut bytes = 0;
+    for n in 0..HEARD_KEYS as u8 {
+        let party = || key(suite, 50 + n);
+        let keys = FarKeys { ours: 1, party: &party() };
+        let (stated, cost) = measure(|| {
+            media.expect_secured_far(ID, Side::A, FarAddress::new(src), keys, Duration::ZERO)
+        });
+        stated.unwrap();
+        bytes += cost.bytes;
+        let mut sends = Protector::new(party(), MAX_SOURCES);
+        for ssrc in 0..u32::from(MAX_SOURCES.get()) {
+            let mut packet = rtp(1 + u16::from(n));
+            packet[8..12].copy_from_slice(&ssrc.to_be_bytes());
+            let len = sends.protect_rtp(&mut packet, LEN).unwrap().len();
+            let (sent, cost) =
+                measure(|| media.cross(place, src, &packet[..len], &mut room, Duration::ZERO));
+            assert!(matches!(sent, Crossing::Send { .. }), "key {n}, source {ssrc}");
+            bytes += cost.bytes;
+        }
+    }
+    assert!(bytes < 3_584 * 1_024, "{bytes} bytes");
 }

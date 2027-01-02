@@ -78,21 +78,22 @@ from the stated address, or at a learned side, costs four tags a datagram at mos
 
 A datagram that leaves protected is sealed in the step that sends it, not in the one that decides
 it: what waits holds the plain bytes and the epoch of the side's keys, and is never sealed under the
-keys of another epoch. Each key of the relay's own opens one context, whatever is stated after. Under
-it a source keeps its index until the key goes. One that starts its numbers again under its SSRC goes
-on from the highest sent, in a header rewritten for that alone, once the next number confirms it and
-what it was has been silent 100 ms (provisional). Until then its datagrams are dropped, and none is
-held. Of two sources in turns under one SSRC, the first alone is sent. A source is never forgotten
-under a key, and one in the clear can be forged: each party stated for a side has places for 256
-sources under the other side's key, 4,096 a key in all (both provisional), so none spends the next
-one's. Past either a new source is dropped and counted, and those known go on.
+keys of another epoch. Each key of the relay's own opens one context, whatever is stated after.
+Under it a source keeps its index until the key goes. One that starts its numbers again under its
+SSRC goes on from the highest sent, in a header rewritten for that alone, once the next number
+confirms it and what it was has been silent 100 ms (provisional). Until then its datagrams are
+dropped. Of two sources in turns under one SSRC, the first alone is sent. A source in the clear can
+be forged, and keeps its place: each party of a side has places for 256 sources under the other
+side's key, 4,096 a key in all (provisional), so none spends the next one's. Past either a new
+source is dropped and counted, and those known go on.
 
-A party's key keeps its context for the session's life, 32 of them a side (provisional), so a
-recording is refused after any renewal or move. Stated limits:
+A side keeps the contexts of its last 32 party keys, and the identity of 4,096, the older refused if
+stated again (provisional), so a recording is refused after any renewal or move. Stated limits:
 
 - A party that moves, keeps its key and starts its rollover counters again is not heard once it was
   past its first rollover: RFC 4568 §7.1.4 has it change its key.
-- A loss of 2^15 packets of a source leaves it unheard until its counters start again under a new key.
+- A loss of 2^15 packets of a source, its side closed meanwhile or not, leaves it unheard until its
+  counters start again under a new key.
 - A learned secured side has no window: it follows each newest authentic datagram. One who delivers
   the party's datagrams before the party does receives what is sent to it, sealed, until the next.
 

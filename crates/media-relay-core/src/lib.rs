@@ -101,7 +101,7 @@ pub use counters::{Flow, RelayCounters, SideCounters, Unseals};
 pub use direction::Direction;
 pub use directory::Directory;
 pub use ids::{Component, Place, PortPair, SessionId, Side};
-pub use inbound::{MAX_PARTY_KEYS, OVERLAP};
+pub use inbound::{HEARD_KEYS, MAX_PARTY_KEYS, OVERLAP};
 pub use leaving::Leaving;
 pub use numbering::RESTART_SILENCE;
 pub use outbound::{PARTY_SOURCES, SENT_SOURCES};

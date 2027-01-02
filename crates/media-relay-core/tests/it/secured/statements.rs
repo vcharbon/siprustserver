@@ -1,6 +1,8 @@
 //! The statements a secured side takes, and those it refuses.
 
-use media_relay_core::{ExpectFarError, FarAddress, FarChange, Side, MAX_PARTY_KEYS};
+use media_relay_core::{
+    DropReason, ExpectFarError, FarAddress, FarChange, Side, HEARD_KEYS, MAX_PARTY_KEYS,
+};
 use srtp::Suite;
 
 use super::scene::{bob, key, rtp, Party, Scene, TAG};
@@ -61,17 +63,44 @@ fn a_statement_repeated_changes_nothing() {
     assert_eq!(scene.state(Side::A, alice(), TAG, &key(SUITE, 3), 40), Ok(FarChange::Changed));
 }
 
-/// The parties' keys are kept, so they are bounded; one kept is stated again
-/// past the bound.
+/// The keys a side hears under go on where they were, however they alternate;
+/// one that as many others followed is refused, whatever is stated after.
 #[test]
-fn a_party_key_past_the_bound_is_refused_and_those_known_are_taken() {
+fn a_party_key_is_taken_back_until_as_many_others_followed() {
     let (mut scene, mut party) = Scene::alice_secured(SUITE);
-    for n in 1..MAX_PARTY_KEYS as u64 {
+    let sealed = party.sealed(&rtp(1, 1, 1));
+    scene.crosses(Side::A, ALICE, &sealed, 0);
+    for n in 1..HEARD_KEYS as u64 {
         scene.state(Side::A, alice(), TAG, &key(SUITE, 100 + n), n).unwrap();
     }
-    let past = scene.state(Side::A, alice(), TAG, &key(SUITE, 500), 1_000);
+    assert_eq!(scene.state(Side::A, alice(), TAG, &key(SUITE, 2), 100), Ok(FarChange::Changed));
+    assert_eq!(scene.refusal(Side::A, ALICE, &sealed, 100), DropReason::Replayed);
+    for n in 1..=HEARD_KEYS as u64 {
+        scene.state(Side::A, alice(), TAG, &key(SUITE, 200 + n), 100 + n).unwrap();
+    }
+    for n in [2, 101, 200] {
+        let again = scene.state(Side::A, alice(), TAG, &key(SUITE, n), 200);
+        let refused =
+            if n == 200 { Ok(FarChange::Changed) } else { Err(ExpectFarError::RetiredPartyKey) };
+        assert_eq!(again, refused, "{n}");
+    }
+}
+
+/// Every key stated is known for the session's life, so they are bounded; one
+/// heard under is stated again past the bound.
+#[test]
+fn a_party_key_past_the_bound_is_refused_and_those_heard_are_taken() {
+    let (mut scene, _) = Scene::alice_secured(SUITE);
+    let last = 100 + MAX_PARTY_KEYS as u64 - 1;
+    for n in 101..=last {
+        scene.state(Side::A, alice(), TAG, &key(SUITE, n), n).unwrap();
+    }
+    let past = scene.state(Side::A, alice(), TAG, &key(SUITE, last + 1), last);
     assert_eq!(past, Err(ExpectFarError::TooManyPartyKeys));
-    assert_eq!(scene.state(Side::A, alice(), TAG, &key(SUITE, 2), 2_000), Ok(FarChange::Changed));
-    let sealed = party.sealed(&rtp(1, 1, 1));
-    assert_eq!(scene.crosses(Side::A, ALICE, &sealed, 2_020).bytes, rtp(1, 1, 1));
+    assert_eq!(
+        scene.state(Side::A, alice(), TAG, &key(SUITE, last), last),
+        Ok(FarChange::Unchanged)
+    );
+    let before = scene.state(Side::A, alice(), TAG, &key(SUITE, last - 1), last);
+    assert_eq!(before, Ok(FarChange::Changed));
 }
