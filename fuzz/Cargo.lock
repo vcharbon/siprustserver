@@ -1689,7 +1689,6 @@ dependencies = [
  "layer-harness",
  "rfc-rules",
  "rtp-trace",
- "sip-clock",
  "sip-message",
  "sip-net",
  "thiserror",

@@ -24,12 +24,15 @@ async fn loopback_send_recv() {
     let a = net.bind_udp(loopback(64)).await.unwrap();
     let b = net.bind_udp(loopback(64)).await.unwrap();
 
+    let before = tokio::time::Instant::now();
     a.send_to(b"hello over the wire", b.local_addr()).await.unwrap();
 
     let pkt = timeout(Duration::from_secs(2), b.recv())
         .await
         .expect("recv timed out")
         .expect("queue closed");
+    let arrived = pkt.arrived.expect("a socket's datagram states its arrival");
+    assert!(before <= arrived && arrived <= tokio::time::Instant::now());
     assert_eq!(pkt.raw, &b"hello over the wire"[..]);
     assert_eq!(pkt.parsed, None, "no hook made a parse");
     assert_eq!(pkt.src.ip(), a.local_addr().ip());
