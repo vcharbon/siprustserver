@@ -477,7 +477,9 @@ To keep what each relay session carried, give a sink with the relay
 (`MediaRelay::with_records`). The kit has one: `media_record_sink_from_env` opens the file that
 `B2BUA_MEDIA_RECORD_FILE` names, and appends one JSON line for each release. The line gives the
 session name (the call's incarnation, as in the CDR), the relay pair, the time, how the release
-ended, and the packets and bytes that each side received and sent. The worker writes the records
+ended, when the caller was answered, and for each side the packets and bytes received and sent, how
+its media was secured, its last direction, and what the relay knows of its RTP: loss, jitter, sources
+(ADR-0096). It leaves out what the relay does not know. The worker writes the records
 through a bounded buffer and does not wait for them. A full buffer, or a sink that refuses a
 record, drops the record, and `relay_counts` counts it (`records_dropped_full`,
 `records_dropped_refused`).
