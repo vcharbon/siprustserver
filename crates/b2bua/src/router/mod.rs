@@ -12,7 +12,8 @@
 //! peer discharged, `foreign_copy` another worker's initial INVITE re-placed
 //! here, `process` the per-call handler body,
 //! `session_gone_gate` the drop of a relay session gone that names no live
-//! call of its incarnation here,
+//! call of its incarnation here, `session_silent_gate` the release of a silent
+//! one no call owns,
 //! `commit` the tail of a turn, `record_cap` the record-size cap its write is
 //! held to, `going_away` what a message on a call going away costs the others,
 //! `turn_mark` a turn's marks at the turn-point seam, `callouts` the fire-and-forget
@@ -142,6 +143,10 @@ mod sender;
 mod session_gone_gate;
 #[cfg(all(test, feature = "media"))]
 mod session_gone_gate_tests;
+#[cfg(feature = "media")]
+mod session_silent_gate;
+#[cfg(all(test, feature = "media"))]
+mod session_silent_gate_tests;
 #[cfg(test)]
 mod slow_turn_tests;
 mod stand_down;

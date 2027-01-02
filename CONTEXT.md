@@ -341,7 +341,7 @@ Definitions: [media-relay.md](docs/glossary/media-relay.md).
 - **Far address**: the address a relay side's controller states for its far party.
 - **Strict source**: a relay port dropping, and counting, every datagram not from exactly its side's stated address of the port's component.
 - **Learning window**: the time after a relay side's addresses change in which its ports learn the source.
-- **Inactivity notice**: what a relay session raises once when the relay forwarded none of its datagrams.
+- **Inactivity notice**: what a relay session raises each inactivity time the relay forwards none of its datagrams.
 - **Session gone notice**: what a relay raises when it lets a session go with no release from its controller.
 - **Relay session gone**: what the engine learns from a far address the relay answers not held.
 - **Media record** (relay): what one relay session carried and how its release ended, keyed by the call's incarnation. Avoid: media CDR.

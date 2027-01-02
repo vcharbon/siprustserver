@@ -161,8 +161,12 @@ fn goes_to_its_turn(event: &CallEvent) -> bool {
 }
 
 /// Whether `event` is raised again, or its call does without it: a reaper's
-/// verdict, or the answer to a limiter refresh.
+/// verdict, the answer to a limiter refresh, or a relay session told silent.
 fn comes_again(event: &CallEvent) -> bool {
+    #[cfg(feature = "media")]
+    if crate::anchor::silent::is_silent(event) {
+        return true;
+    }
     matches!(event, CallEvent::InternalEvent { topic, .. }
         if topic == REAPER_TOPIC || topic == RefreshAnswered::TOPIC)
 }

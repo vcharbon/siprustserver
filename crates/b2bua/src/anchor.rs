@@ -42,6 +42,7 @@ mod queue;
 mod record;
 mod relay;
 mod renewing;
+pub(crate) mod silent;
 mod statistics;
 
 pub use b2bua_core::anchor::{
@@ -65,6 +66,7 @@ pub use record::{
 };
 pub(crate) use relay::WorkerRelay;
 pub use relay::{InvalidRelayBounds, MediaRelay, RelayBounds, GIVEN_UP_RECORDS};
+pub use silent::session_silent;
 pub use statistics::{
     Dropped, JitterMicros, Numbers, Reported, RtpStatistics, SideStatistics, SourceStatistics,
     StreamStatistics,

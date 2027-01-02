@@ -6,6 +6,12 @@
 //! answered not held: one event, its source [`GoneSource::Notice`], through
 //! the router's gate. The port is not involved: any relay's host can deliver.
 //!
+//! A host may deliver a second kind: that a session held is silent
+//! ([`NoticeSender::silent`]). The worker releases that session where no call
+//! owns it, and leaves it to its call else. It waits in a queue of its own, of
+//! the same bound, so it takes no place of a session gone; a full one drops
+//! it, uncounted, for the relay repeats it while the session is silent.
+//!
 //! A notice is trusted as much as the host that delivers it: the host
 //! delivers only a notice it has confirmed, one the relay it drives raised,
 //! by its source and, where its transport does not prove that, by asking the
@@ -33,20 +39,24 @@ use tokio::sync::{mpsc, Mutex};
 use super::gone::GoneSource;
 use super::queue::{supervised, CommandQueue};
 
-/// Make an inbox of `bound` notices and the sender that fills it.
+/// Make an inbox of `bound` notices of each kind and the sender that fills it.
 pub fn notice_channel(bound: NonZeroUsize) -> (NoticeSender, NoticeInbox) {
     #[expect(clippy::disallowed_methods, reason = "a NonZeroUsize bound is not zero")]
-    let (tx, rx) = mpsc::channel(bound.get());
+    let (gone_tx, gone) = mpsc::channel(bound.get());
+    #[expect(clippy::disallowed_methods, reason = "a NonZeroUsize bound is not zero")]
+    let (silent_tx, silent) = mpsc::channel(bound.get());
     let dropped = Arc::new(AtomicU64::new(0));
-    let inbox = NoticeInbox { rx: Arc::new(Mutex::new(rx)), dropped: dropped.clone() };
-    (NoticeSender { tx, dropped }, inbox)
+    let rx = Arc::new(Mutex::new(Waiting { gone, silent }));
+    let inbox = NoticeInbox { rx, dropped: dropped.clone() };
+    (NoticeSender { gone: gone_tx, silent: silent_tx, dropped }, inbox)
 }
 
 /// Where a host delivers the relay's notices to one worker. Clones fill the
 /// same inbox.
 #[derive(Clone, Debug)]
 pub struct NoticeSender {
-    tx: mpsc::Sender<String>,
+    gone: mpsc::Sender<String>,
+    silent: mpsc::Sender<String>,
     dropped: Arc<AtomicU64>,
 }
 
@@ -55,26 +65,34 @@ impl NoticeSender {
     /// with no release from the worker. Never waits. `Err` when the notice
     /// is dropped: the inbox full, counted, or its worker gone.
     pub fn gone(&self, session: impl Into<String>) -> Result<(), NoticeDropped> {
-        match self.tx.try_send(session.into()) {
-            Ok(()) => Ok(()),
-            Err(mpsc::error::TrySendError::Full(_)) => {
-                self.dropped.fetch_add(1, Ordering::Relaxed);
-                Err(NoticeDropped::Full)
-            }
-            Err(mpsc::error::TrySendError::Closed(_)) => Err(NoticeDropped::Closed),
+        let delivered = deliver(&self.gone, session.into());
+        if delivered == Err(NoticeDropped::Full) {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
         }
+        delivered
     }
 
-    /// Tell the worker that the session named `session` is silent.
-    pub fn silent(&self, _session: impl Into<String>) -> Result<(), NoticeDropped> {
-        Ok(())
+    /// Tell the worker that the session named `session`, which the relay
+    /// holds, forwarded nothing for the relay's inactivity time: the worker
+    /// releases it where no call owns it. Never waits. `Err` when the notice
+    /// is dropped, uncounted; a host delivers the next as it comes.
+    pub fn silent(&self, session: impl Into<String>) -> Result<(), NoticeDropped> {
+        deliver(&self.silent, session.into())
     }
+}
+
+fn deliver(to: &mpsc::Sender<String>, session: String) -> Result<(), NoticeDropped> {
+    to.try_send(session).map_err(|refused| match refused {
+        mpsc::error::TrySendError::Full(_) => NoticeDropped::Full,
+        mpsc::error::TrySendError::Closed(_) => NoticeDropped::Closed,
+    })
 }
 
 /// Why a notice delivered did not enter the worker's inbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NoticeDropped {
-    /// The inbox holds its bound of notices: dropped, and counted in
+    /// The inbox holds its bound of notices of that kind: dropped, and one of
+    /// a session gone counted in
     /// [`RelayCounts::notices_dropped`](super::RelayCounts::notices_dropped).
     #[error("the worker's notice inbox is full")]
     Full,
@@ -86,8 +104,15 @@ pub enum NoticeDropped {
 /// The inbox of one worker's relay notices, read by that worker alone.
 #[derive(Debug)]
 pub struct NoticeInbox {
-    rx: Arc<Mutex<mpsc::Receiver<String>>>,
+    rx: Arc<Mutex<Waiting>>,
     dropped: Arc<AtomicU64>,
+}
+
+/// The sessions told gone, and those told silent, not posted yet.
+#[derive(Debug)]
+struct Waiting {
+    gone: mpsc::Receiver<String>,
+    silent: mpsc::Receiver<String>,
 }
 
 impl NoticeInbox {
@@ -98,7 +123,7 @@ impl NoticeInbox {
         None => NonZeroUsize::MIN,
     };
 
-    /// The notices dropped because this inbox was full.
+    /// The notices of a session gone dropped because this inbox was full.
     pub(crate) fn dropped(&self) -> Arc<AtomicU64> {
         self.dropped.clone()
     }
@@ -115,11 +140,18 @@ impl NoticeInbox {
     }
 }
 
-/// Post each session in `rx` to `queue`'s calls, until every sender is gone.
-async fn drained(rx: Arc<Mutex<mpsc::Receiver<String>>>, queue: Arc<CommandQueue>) {
+/// Post each session in `rx` to `queue`'s calls, those gone first, until every
+/// sender is gone.
+async fn drained(rx: Arc<Mutex<Waiting>>, queue: Arc<CommandQueue>) {
     let mut rx = rx.lock().await;
-    while let Some(session) = rx.recv().await {
-        queue.post_gone(&session, GoneSource::Notice);
+    let Waiting { gone, silent } = &mut *rx;
+    loop {
+        tokio::select! {
+            biased;
+            Some(session) = gone.recv() => queue.post_gone(&session, GoneSource::Notice),
+            Some(session) = silent.recv() => queue.post_silent(&session),
+            else => return,
+        }
     }
 }
 
@@ -138,7 +170,7 @@ mod tests {
         assert_eq!(sender.clone().gone("w0|c@h|t#k2"), Err(NoticeDropped::Full));
         assert_eq!(inbox.dropped().load(Ordering::Relaxed), 1);
         let rx = Arc::get_mut(&mut inbox.rx).expect("one reader").get_mut();
-        assert_eq!(rx.recv().await.as_deref(), Some("w0|c@h|t#k1"));
+        assert_eq!(rx.gone.recv().await.as_deref(), Some("w0|c@h|t#k1"));
     }
 
     #[test]

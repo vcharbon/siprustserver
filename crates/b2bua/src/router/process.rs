@@ -1,6 +1,6 @@
 //! The per-call handler body: runs on the per-call FIFO with the state lock
-//! held — reaper verdict gate, the gate of a relay session gone
-//! (`session_gone_gate`), the initial-INVITE turn, the incarnation gate,
+//! held — reaper verdict gate, the gates of a relay session told silent
+//! (`session_silent_gate`) and of one gone (`session_gone_gate`), the initial-INVITE turn, the incarnation gate,
 //! the one-owner gate ([`super::one_owner`]: a routed message takes another
 //! live worker's call nowhere), the in-dialog lookup (resident, or
 //! materialised as a takeover / on-demand
@@ -35,6 +35,8 @@ use super::resolve::Resolution;
 use super::runaway::{commit_counted, count_dropped};
 #[cfg(feature = "media")]
 use super::session_gone_gate::gate as session_gone_gate;
+#[cfg(feature = "media")]
+use super::session_silent_gate::gate as session_silent_gate;
 use super::stray_cancel::reject_stray_cancel;
 use super::unrecoverable::discharge_after_turn;
 use super::unrestored::left_for_the_restore;
@@ -92,6 +94,10 @@ pub(super) async fn process(
     let mut turn = TurnScope::of(ctx.id_gen.turn()).with_faults(ctx.wire_faults.snapshot());
 
     let gate = match reaper_verdict_gate(ctx, event, &guard, now_ms).await {
+        Gate::Pass => session_silent_gate(ctx, event, &call_ref).await,
+        decided => decided,
+    };
+    let gate = match gate {
         Gate::Pass => session_gone_gate(ctx, event, &call_ref),
         decided => decided,
     };
@@ -480,6 +486,13 @@ async fn reaper_verdict_gate(
 /// `media` feature never meets: every event passes.
 #[cfg(not(feature = "media"))]
 fn session_gone_gate(_ctx: &RouterCtx, _event: &CallEvent, _call_ref: &str) -> Gate {
+    Gate::Pass
+}
+
+/// The gate of a relay session told silent, which a worker built without the
+/// `media` feature never meets: every event passes.
+#[cfg(not(feature = "media"))]
+async fn session_silent_gate(_ctx: &RouterCtx, _event: &CallEvent, _call_ref: &str) -> Gate {
     Gate::Pass
 }
 

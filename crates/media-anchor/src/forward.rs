@@ -3,8 +3,10 @@
 //! notice address it carries, the address last stated with one of the
 //! session's far addresses: one relay serves several workers, each named by
 //! its address. The relay is in the same process, so a notice is the relay's
-//! own and needs no confirmation. An inactivity notice is not forwarded: a
-//! call ends on proof that its session is gone, never on silence.
+//! own and needs no confirmation. An inactivity notice goes only to a worker
+//! whose host asks for it ([`NoticeForwarder::route_hearing_silences`]), which
+//! releases the session where no call owns it: a call ends on proof that its
+//! session is gone, never on silence.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -17,8 +19,7 @@ use media_relay::RelayNotice;
 use media_relay_core::Notice;
 use tokio::sync::mpsc::Receiver;
 
-/// Forwards a relay's notices of sessions gone to the workers routed by
-/// their notice address. Clones share the routes and the count.
+/// Forwards a relay's notices to the workers routed by their notice address. Clones share the routes and the count.
 #[derive(Clone, Debug, Default)]
 pub struct NoticeForwarder {
     routes: Arc<Routes>,
@@ -26,9 +27,15 @@ pub struct NoticeForwarder {
 
 #[derive(Debug, Default)]
 struct Routes {
-    to: Mutex<BTreeMap<Arc<str>, NoticeSender>>,
+    to: Mutex<BTreeMap<Arc<str>, Route>>,
     forwarded: AtomicU64,
     unrouted: AtomicU64,
+}
+
+#[derive(Debug)]
+struct Route {
+    sender: NoticeSender,
+    hears_silences: bool,
 }
 
 impl NoticeForwarder {
@@ -48,16 +55,16 @@ impl NoticeForwarder {
         }
     }
 
-    /// The notices addressed to `to` go to `sender` from now on, in place of
-    /// those of any worker routed under `to` before.
+    /// The notices of a session gone addressed to `to` go to `sender` from now
+    /// on, in place of any worker routed under `to` before.
     pub fn route(&self, to: &str, sender: NoticeSender) {
-        self.routes().insert(Arc::from(to), sender);
+        self.routes().insert(Arc::from(to), Route { sender, hears_silences: false });
     }
 
     /// [`route`](Self::route), the inactivity notices addressed to `to` among
     /// them.
     pub fn route_hearing_silences(&self, to: &str, sender: NoticeSender) {
-        self.route(to, sender);
+        self.routes().insert(Arc::from(to), Route { sender, hears_silences: true });
     }
 
     /// A new inbox of `bound` notices for the worker whose notice address is
@@ -84,10 +91,24 @@ impl NoticeForwarder {
     }
 
     fn forward(&self, notice: RelayNotice) {
-        let RelayNotice { notice: Notice::Gone { .. }, name, to } = notice else { return };
+        let RelayNotice { notice, name, to } = notice;
+        match notice {
+            Notice::Gone { .. } => self.forward_gone(name, to),
+            Notice::Inactive { .. } => self.forward_silent(name, to),
+        }
+    }
+
+    fn forward_silent(&self, name: Option<Arc<str>>, to: Option<Arc<str>>) {
+        let (Some(name), Some(to)) = (name, to) else { return };
+        if let Some(route) = self.routes().get(&to).filter(|route| route.hears_silences) {
+            let _ = route.sender.silent(name.as_ref());
+        }
+    }
+
+    fn forward_gone(&self, name: Option<Arc<str>>, to: Option<Arc<str>>) {
         let delivered = match (name, to) {
             (Some(name), Some(to)) => {
-                self.routes().get(&to).map(|sender| sender.gone(name.as_ref()))
+                self.routes().get(&to).map(|route| route.sender.gone(name.as_ref()))
             }
             _ => None,
         };
@@ -100,7 +121,7 @@ impl NoticeForwarder {
 
     /// The routes, taken as they stand after a panic elsewhere: each entry
     /// is written whole.
-    fn routes(&self) -> MutexGuard<'_, BTreeMap<Arc<str>, NoticeSender>> {
+    fn routes(&self) -> MutexGuard<'_, BTreeMap<Arc<str>, Route>> {
         RECOVERIES.mutex(&self.routes.to, NOTICE_ROUTES)
     }
 }

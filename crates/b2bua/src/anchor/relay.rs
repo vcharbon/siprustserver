@@ -76,7 +76,8 @@ impl MediaRelay {
 
     /// This relay, the notices the host delivers through `inbox`'s sender
     /// ([`notice_channel`](super::notice_channel)) reaching the worker: each
-    /// session gone ends the live call it names, resident on the worker.
+    /// session gone ends the live call it names, resident on the worker, and
+    /// each session told silent is released where no call owns it.
     pub fn with_notices(self, inbox: NoticeInbox) -> Self {
         Self { inbox: Some(inbox), ..self }
     }

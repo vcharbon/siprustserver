@@ -85,7 +85,8 @@ mod line;
 mod pool;
 
 /// Where the queue posts the session-gone event of a far address answered
-/// not held: the worker's re-entry into its calls.
+/// not held, and the events of the relay's notices: the worker's re-entry into
+/// its calls.
 pub(crate) type GonePost = Box<dyn Fn(CallEvent) + Send + Sync>;
 
 /// What a worker's relay command queue counted over its life: its
@@ -97,7 +98,8 @@ pub(crate) type GonePost = Box<dyn Fn(CallEvent) + Send + Sync>;
 pub struct RelayCounts {
     /// Openings the relay granted, each a session opened for a new call.
     /// The releases may count more: an opening the relay refused still
-    /// owes its release; and an opening or a renewal missed, never counted
+    /// owes its release; a release given up may be followed by that of the
+    /// session told silent; and an opening or a renewal missed, never counted
     /// here, has a release of its own beside the call's: when it lands
     /// granted, or once refused or given up if its call released it.
     pub sessions_opened: u64,
@@ -265,7 +267,7 @@ pub(crate) struct CommandQueue {
     /// reason a counter: a rising line, summaries, and the totals once the
     /// pair grants again and stays quiet.
     refusals: Arc<observe::WaveSet>,
-    /// Where a session found gone is posted.
+    /// Where a session found gone, or told silent, is posted.
     gone: GonePost,
     /// Where the media record of each release settled goes, when the host
     /// keeps them.
@@ -472,6 +474,15 @@ impl CommandQueue {
         match super::gone::session_gone(session, source) {
             Some(event) => (self.gone)(event),
             None => self.count_gone(source, GoneOutcome::NoCall),
+        }
+    }
+
+    /// The session `session`, which the relay holds, is silent: its event is
+    /// posted to the worker's calls; a name that is no call's incarnation is
+    /// dropped.
+    pub(crate) fn post_silent(&self, session: &str) {
+        if let Some(event) = super::silent::session_silent(session) {
+            (self.gone)(event);
         }
     }
 

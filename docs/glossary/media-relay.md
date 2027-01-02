@@ -213,12 +213,14 @@ it relays the answer and does not wait for the relay to take it: what she sends
 sooner than that is dropped.
 
 **Inactivity notice**:
-What a relay session raises once when the relay forwarded none of its
-datagrams, RTP or RTCP, for the configured inactivity time. A datagram
+What a relay session raises when the relay forwarded none of its
+datagrams, RTP or RTCP, for the configured inactivity time, and again each
+inactivity time it stays silent; a datagram forwarded starts it anew. A datagram
 dropped, for any reason, is no activity, so a session with a side never
 stated raises its notice while the other side's party sends. A datagram that
 arrives at the instant the notice is due may be forwarded after it: the notice
 stands. The session stays, and forwards, until its controller releases it.
+While the controller is behind, one notice a session waits at most.
 
 **Session gone notice**:
 What a relay raises when it lets a session go with no release from its
@@ -262,9 +264,17 @@ inbox fills only while the drain does not run. A full inbox drops the notice
 and counts it (`RelayCounts::notices_dropped`). A drain that panics starts
 again: the notice it was posting is lost, the rest kept. A worker given no
 inbox hears no notice.
+A host may also deliver that a session is silent (`NoticeSender::silent`), its
+relay's inactivity notice. A gate of the router, under the call's lock,
+releases that session where no call owns it: none of its incarnation is
+resident, active, ending or parked, and the node stores no record of one.
+No call ends, and none is brought in. These notices wait in a queue of their
+own; a full one drops one uncounted, and the relay repeats it. The release
+has a media record of its own, beside that of a release given up.
 In a test, and in a process that runs the simulated relay, the relay's
 notices go to the worker their notice address names
-(`media_anchor::NoticeForwarder`); an inactivity notice goes to no worker.
+(`media_anchor::NoticeForwarder`); an inactivity notice goes only to one whose
+host asks for it (`route_hearing_silences`).
 
 **Media record**:
 What one relay session carried and how its release ended
@@ -709,6 +719,7 @@ rolling restart: a terminating endpoint stays in the slice until its
 process is gone (ADR-0031). The release rule above accepts it.
 
 The call whose session was so cut ends at its next far address, answered
-not held (a relay session gone); a release sends no notice. Nothing reclaims a session so left yet: no
-one reads the relay's inactivity notice, and the reconciliation that
-releases a session no node knows is still to come.
+not held (a relay session gone); a release sends no notice. A session no call owns is
+reclaimed on a relay whose host delivers its silences (Notice inbox), by the
+node its notices go to; the reconciliation that releases a session no node
+knows is still to come.

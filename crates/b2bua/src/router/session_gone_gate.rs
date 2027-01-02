@@ -51,7 +51,7 @@ fn outcome(ctx: &RouterCtx, call_ref: &str, session: &str) -> GoneOutcome {
 
 /// An event dropped: the per-call queue its dispatch made goes when no call
 /// is resident.
-fn dropped(ctx: &RouterCtx, call_ref: &str) -> Gate {
+pub(super) fn dropped(ctx: &RouterCtx, call_ref: &str) -> Gate {
     if ctx.state.contains(call_ref) {
         Gate::Consumed
     } else {
