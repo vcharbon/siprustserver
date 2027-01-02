@@ -13,7 +13,7 @@ use b2bua::anchor::{
     AnchorCommand, AnchorPort, AnchorSideId, Answer, Direction, Far, NoticeAddress, Open, Release,
     Renew, SideSecurity,
 };
-use media_anchor::SupervisedRelay;
+use media_anchor::{Figures, SupervisedRelay};
 use media_relay::RelayClosed;
 use media_relay_core::RelayConfig;
 use sip_clock::testkit::advance_settled;
@@ -150,4 +150,33 @@ async fn a_relay_that_ends_is_started_again_its_sessions_told_gone() {
     assert_eq!(anchor.send(&facing_alice("one")).await, Ok(Answer::NotHeld));
     let release = AnchorCommand::Release(Release::new("three"));
     assert!(matches!(anchor.send(&release).await, Ok(Answer::Released(_))));
+}
+
+/// A relay's figures are read at the rate asked, those of one that ended kept until
+/// the next is read.
+#[tokio::test(start_paused = true)]
+async fn a_relays_figures_are_those_of_the_last_reading() {
+    const EVERY: Duration = Duration::from_secs(5);
+    let (relay, breaks) = supervised(8);
+    let config = RelayConfig::new(RELAY_IP, FIRST_PORT, 8, Duration::from_secs(30)).unwrap();
+    let sampled = relay.sampled(EVERY, Figures::of(&config));
+    let read = || {
+        let last = sampled.last();
+        (last.status.opened, last.interfaces.iter().map(|on| on.free_pairs).collect::<Vec<_>>())
+    };
+    assert_eq!(read(), (0, vec![8]), "before the first reading");
+    advance_settled(Duration::from_millis(1)).await;
+    relay.anchor(PAIR).open(&Open::new("one", PAIR)).await.unwrap();
+    advance_settled(EVERY - Duration::from_millis(2)).await;
+    assert_eq!(read(), (0, vec![8]), "no reading since");
+    advance_settled(Duration::from_millis(1)).await;
+    assert_eq!(read(), (1, vec![6]));
+
+    breaks.store(true, Ordering::SeqCst);
+    advance_settled(EVERY).await;
+    breaks.store(false, Ordering::SeqCst);
+    assert!(relay.running().is_none(), "the reading ended it");
+    assert_eq!(read(), (1, vec![6]), "the last it gave");
+    advance_settled(EVERY).await;
+    assert_eq!(read(), (0, vec![8]), "the next relay's");
 }

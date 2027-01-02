@@ -55,10 +55,12 @@
 
 mod commands;
 mod forward;
+mod sampled;
 mod session_id;
 mod supervised;
 
 pub use forward::NoticeForwarder;
+pub use sampled::{Figures, Sampled};
 pub use supervised::{Started, SupervisedRelay};
 
 use std::collections::BTreeSet;

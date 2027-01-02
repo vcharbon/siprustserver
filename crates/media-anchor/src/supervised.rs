@@ -71,6 +71,11 @@ impl SupervisedRelay {
         &self.forwarder
     }
 
+    /// The run that serves, as it changes.
+    pub(crate) fn runs(&self) -> Running {
+        self.running.clone()
+    }
+
     /// The relay that runs; `None` between two.
     pub fn running(&self) -> Option<RelayHandle> {
         self.running.borrow().clone()
