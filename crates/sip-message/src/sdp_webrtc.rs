@@ -14,7 +14,7 @@
 //!   any other hash function is passed over (RFC 8122 §5).
 //!
 //! The `c=` line is not read: an endpoint that trickles states the unspecified
-//! address (RFC 8840 §4.1.1), and no hold. The ICE password shows in no `Debug`
+//! address (RFC 8839 §4.3.1), and no hold. The ICE password shows in no `Debug`
 //! and in no refusal.
 
 use std::fmt;
