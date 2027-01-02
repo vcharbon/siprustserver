@@ -220,6 +220,8 @@ pub struct RouterCtx {
     /// This worker as a request record names the worker that relayed it: its
     /// ordinal and its identity (ADR-0055 §6).
     pub relay_owner: call::RelayOwner,
+    /// When this process started, epoch ms.
+    pub started_at_ms: i64,
     /// The replication tunables; their defaults on an unwired node.
     pub replica: crate::node::replica::ReplicaConfig,
     pub state: CallState,
@@ -438,12 +440,18 @@ impl RouterCtx {
     /// The owners a turn on the resident call `call_ref` reads, from its
     /// store envelope (ADR-0055 §11).
     pub(crate) fn owners(&self, call_ref: &str) -> crate::owners::Owners {
-        crate::store::envelope::owners(&self.relay_owner, self.state.topology(call_ref).as_ref())
+        self.owners_under(self.state.topology(call_ref).as_ref())
     }
 
     /// The owners a turn on `copy` reads, from its own envelope.
     pub(crate) fn owners_of(&self, copy: &crate::store::Enveloped) -> crate::owners::Owners {
-        crate::store::envelope::owners(&self.relay_owner, copy.topology.as_ref())
+        self.owners_under(copy.topology.as_ref())
+    }
+
+    /// The owners of a call placed under `topology`, read on this process.
+    fn owners_under(&self, topology: Option<&crate::store::CallTopology>) -> crate::owners::Owners {
+        let owners = crate::store::envelope::owners(&self.relay_owner, topology);
+        crate::owners::Owners { started_at_ms: self.started_at_ms, ..owners }
     }
 }
 

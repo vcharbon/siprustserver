@@ -30,6 +30,10 @@
 //! which no transaction here absorbs (§17.1.1.2), while the repeat is owed it
 //! (ADR-0057 §10). Trigger 5's ACK and BYE are an unheld answer, bounded by
 //! the shell's book (ADR-0063 §2).
+//!
+//! `early-481-of-a-lost-refusal` is read here too and ends nothing: a callee's
+//! 481 on an early dialog another process dialled says his non-2xx went there,
+//! and the next copy of that final moves the call on.
 
 use call::{
     CallModelState, CdrEventType, Dialog, DialogState, Direction, Leg, LegState, TerminationCause,
@@ -40,6 +44,8 @@ use b2bua_sdk::model::{
     LegEnd, Match, RuleAction, RuleContext, RuleDefinition, RuleHandleResult, CORE_LAYER,
 };
 
+use super::method_table::row_of;
+
 /// The CDR reason of a call ended on evidence.
 const EVIDENCE: &str = "evidence";
 
@@ -49,8 +55,10 @@ const EVIDENCE: &str = "evidence";
 /// (`copy_served`); on a call one node served the callee's BYE is
 /// `relay-bye`'s and the caller's re-INVITE the chain's. An ACK of trigger 3
 /// reaches this stage only on a call another owner served: on any other the
-/// dialog gate drops it ([`crate::dialog_gate`]).
-pub fn evidence_rules(copy_served: bool) -> Vec<RuleDefinition> {
+/// dialog gate drops it ([`crate::dialog_gate`]). On a leg this process
+/// did not dial (`dialled_elsewhere`,
+/// [`crate::owners::Owners::dialled_elsewhere`]) a 481 may be a lost refusal's.
+pub fn evidence_rules(copy_served: bool, dialled_elsewhere: bool) -> Vec<RuleDefinition> {
     let mut rules = vec![
         RuleDefinition::core(
             "evidence-final",
@@ -117,7 +125,42 @@ pub fn evidence_rules(copy_served: bool) -> Vec<RuleDefinition> {
     ));
     let served_only = ["evidence-early-bye", "evidence-reinvite"];
     rules.retain(|r| copy_served || !served_only.contains(&r.id));
+    if dialled_elsewhere {
+        rules.push(early_481_of_a_lost_refusal());
+    }
     rules
+}
+
+/// `early-481-of-a-lost-refusal`: a callee's 481 to a request relayed on his
+/// early dialog, the caller's INVITE unanswered. Relayed, it would have its
+/// sender BYE (RFC 3261 §12.2.1.2) a call another callee may still answer. An
+/// UPDATE's offer draws 491, as with no callee to ride (RFC 5407 §3.1), any
+/// other request what a relay toward an ended leg does; the call stands.
+fn early_481_of_a_lost_refusal() -> RuleDefinition {
+    RuleDefinition::core(
+        "early-481-of-a-lost-refusal",
+        CORE_LAYER,
+        &["relay-non-invite-failure"],
+        Match::response()
+            .status_code(481)
+            .methods(&["OPTIONS", "INFO", "UPDATE", "REFER", "MESSAGE", "SUBSCRIBE"])
+            .call_state(CallModelState::Active)
+            .filter(|ctx| {
+                ctx.answers_relayed_request()
+                    && ctx.dialog().is_some_and(|d| d.state == DialogState::Early)
+                    && ctx.call.a_leg().invite_final_sent().is_none()
+            }),
+        |ctx| {
+            let request = ctx.answered_record()?;
+            let (status, reason) = if request.method == "UPDATE" && request.offered {
+                (491, "Request Pending")
+            } else {
+                row_of(&request.method).owed_at_leg_end
+            };
+            let reason = reason.into();
+            Some(RuleHandleResult::new(vec![RuleAction::AnswerRelayOriginator { status, reason }]))
+        },
+    )
 }
 
 /// Trigger 6, on a call another owner may have answered: the caller's

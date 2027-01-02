@@ -116,8 +116,9 @@ pub fn execute_rules(
 
 /// Run the evidence stage, then the rule chain: a message only a lost write
 /// explains is the evidence rules' alone (ADR-0055 §4), read before any rule
-/// of `rules` can see it. `copy_served` — another owner served the call — is
-/// the stage's own input; no rule of the chain reads it.
+/// of `rules` can see it. `copy_served` — another owner served the call — and
+/// whether another process dialled the source leg are the stage's own inputs;
+/// no rule of the chain reads them.
 pub fn execute_turn(
     rules: &[RuleDefinition],
     call: &Call,
@@ -126,7 +127,8 @@ pub fn execute_turn(
     exec: &mut ActionExecutor,
     obligations: &ObligationSet,
 ) -> HandlerResult {
-    let evidence = crate::rules::evidence::evidence_rules(copy_served);
+    let elsewhere = ctx.source_leg().is_some_and(|leg| exec.owners.dialled_elsewhere(leg));
+    let evidence = crate::rules::evidence::evidence_rules(copy_served, elsewhere);
     let selection = select(&evidence, call, ctx);
     if let Some(handled) = first_handling(&selection, call, ctx, exec, obligations) {
         return handled;

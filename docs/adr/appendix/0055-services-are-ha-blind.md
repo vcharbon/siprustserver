@@ -481,6 +481,13 @@ holds is answered as an unknown dialog would be, whichever node sent the
 request: a 2xx is ACKed and BYEd from its own headers on this node's Via, a
 non-2xx INVITE final is ACKed from the via-extension.
 
+Nor is a callee's 481 to a request relayed on his early dialog, the caller's
+INVITE unanswered. Where another process dialled him (the INVITE's record names
+another owner, or it left before this process started), his non-2xx may have
+died there, and a relayed 481 would have its reader BYE a call that goes on
+(§12.2.1.2): an UPDATE's offer draws 491, any other request the 487 of a relay
+toward an ended leg, and the next copy of his final moves the call on.
+
 The rule sends what RFC 3261 requires for the message (the ACK of an INVITE
 final, §13.2.2.4, §17.1.1.3) and ends the call cleanly over every dialog the
 call record or the evidence names:

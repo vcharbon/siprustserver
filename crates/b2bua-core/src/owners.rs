@@ -2,7 +2,7 @@
 //! (ADR-0052 §2). The call record holds none of it (ADR-0055 §11): the turn
 //! reads it as a plain input.
 
-use call::RelayOwner;
+use call::{Leg, RelayOwner};
 
 /// The owners of the call a turn runs on, as the shell read them at the
 /// turn's start. The default names no node and no other owner.
@@ -29,6 +29,14 @@ pub struct Owners {
 }
 
 impl Owners {
+    /// Whether another process than this node's dialled `leg`, as the record of
+    /// its INVITE says: what its callee answered may have gone there. `false`
+    /// on a leg this stack did not dial.
+    pub fn dialled_elsewhere(&self, leg: &Leg) -> bool {
+        let earlier = leg.outbound_invite().is_some_and(|i| i.sent_at_ms < self.started_at_ms);
+        earlier || leg.dialled_invite().is_some_and(|r| r.relayed_by != self.this)
+    }
+
     /// No node and no other owner, for a turn no shell states owners for.
     pub fn none() -> &'static Owners {
         static NONE: Owners = Owners {

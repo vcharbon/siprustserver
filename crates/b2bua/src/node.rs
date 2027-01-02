@@ -432,6 +432,7 @@ impl B2buaCore {
         let ctx = Arc::new(RouterCtx {
             outbound_proxy: crate::router::outbound_proxy_target(&config),
             relay_owner: call::RelayOwner::new(config.self_ordinal.clone(), identity),
+            started_at_ms: clock.now_ms(),
             config,
             replica,
             state,
