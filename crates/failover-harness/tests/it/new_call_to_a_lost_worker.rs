@@ -94,3 +94,24 @@ async fn a_preloaded_route_to_the_proxy_delays_no_answer() {
         assert_eq!(routed, plain, "the first INVITE left {before:?} before the verdict");
     }
 }
+
+/// The copy that reaches the living worker is the caller's first after the
+/// verdict, and its answer waits out the start bound from there: her silence is
+/// the sum of the two, whether the lost worker's address refuses a connection
+/// or answers nothing.
+#[tokio::test(start_paused = true)]
+async fn the_answer_comes_one_start_bound_after_the_first_copy_past_the_verdict() {
+    let bound = b2bua::B2buaConfig::default().call_start_bound();
+    for lost in [Lost::Process, Lost::Machine] {
+        for (before, copy) in [(300, 500), (1_000, 1_500), (3_000, 3_500)]
+            .map(|(before, copy)| (Duration::from_millis(before), Duration::from_millis(copy)))
+        {
+            let silence = silence_before_the_503(lost, before, Preloads::Nothing).await;
+            let due = copy + bound;
+            assert!(
+                silence >= due && silence < due + Duration::from_millis(500),
+                "{lost:?}, {before:?} before the verdict: {silence:?}, due {due:?}"
+            );
+        }
+    }
+}
