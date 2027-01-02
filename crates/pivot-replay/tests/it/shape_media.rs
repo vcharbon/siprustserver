@@ -119,7 +119,7 @@ fn stand_anchored(rt: &tokio::runtime::Runtime, withholds_callee: bool, nth: u16
         .expect("a relay configuration");
     let (relay, notices) = rt.block_on(async { media_relay::spawn(net, config) });
     let released = Arc::new(Mutex::new(Vec::new()));
-    let anchor = RelayAnchor::new(relay, RELAY_IP, "shape");
+    let anchor = RelayAnchor::new(relay, "shape");
     let port = Reporting { anchor, released: released.clone(), withholds_callee };
     let ingress = loopback_ports::free_addresses(&[Kind::Udp]).expect("a free loopback address")[0];
     let b2bua = rt.block_on(B2buaSut::route_api_call("127.0.0.1", 9).anchor(Arc::new(port)).start(

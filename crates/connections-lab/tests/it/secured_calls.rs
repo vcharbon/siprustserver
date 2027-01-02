@@ -23,7 +23,7 @@ fn relay(ip: &str) -> MediaRelay {
     let ip: IpAddr = ip.parse().expect("an address");
     let config = RelayConfig::new(ip, 30_000, 512, Duration::from_secs(30)).expect("a relay");
     let (relay, _) = media_relay::spawn(Arc::new(RealSignalingNetwork::new()), config);
-    MediaRelay::new(Arc::new(RelayAnchor::new(relay, ip, "secured")), NoticeAddress::new("nowhere"))
+    MediaRelay::new(Arc::new(RelayAnchor::new(relay, "secured")), NoticeAddress::new("nowhere"))
 }
 
 /// The parties of each call hear each other whole under `suite`, digits too, at the relay's

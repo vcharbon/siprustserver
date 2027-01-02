@@ -20,7 +20,7 @@ use media_anchor::{NoticeForwarder, RelayAnchor};
 use media_harness::player::{Player, PlayerConfig};
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay::RelayHandle;
-use media_relay_core::{RelayConfig, SessionId, Side};
+use media_relay_core::{Interface, RelayConfig, SessionId, Side};
 use scenario_harness::run::RunReport;
 use scenario_harness::{Harness, MediaElement};
 use sip_net::SignalingNetwork;
@@ -29,6 +29,8 @@ pub const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
 pub const FIRST_PORT: u16 = 30000;
 pub const ALICE_MEDIA: &str = "192.0.2.10:49170";
 pub const BOB_MEDIA: &str = "198.51.100.20:5004";
+/// The relay's inactivity time.
+const INACTIVITY: Duration = Duration::from_secs(30);
 /// One hop of the harness's fabric.
 pub const HOP: Duration = Duration::from_millis(100);
 /// The name of the scene's relay pair.
@@ -153,21 +155,37 @@ impl Anchored {
         build: impl FnOnce(u16) -> B2buaSutBuilder,
     ) -> Self {
         let bound = NoticeInbox::DEFAULT_BOUND;
-        Self::built_on(Harness::new(name), pairs, bound, network, port, build).await
+        Self::built_on(Harness::new(name), one_address(pairs), bound, network, port, build).await
     }
 
     /// [`new`](Self::new), the B2BUA's notice inbox holding `bound` notices.
     pub async fn with_notice_bound(name: &str, pairs: u16, bound: NonZeroUsize) -> Self {
         let route = |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port);
         let anchor = |anchor| Arc::new(anchor) as Arc<dyn AnchorPort>;
-        Self::built_on(Harness::new(name), pairs, bound, |recorded| recorded, anchor, route).await
+        Self::built_on(
+            Harness::new(name),
+            one_address(pairs),
+            bound,
+            |recorded| recorded,
+            anchor,
+            route,
+        )
+        .await
     }
 
     /// [`new`](Self::new) on the harness `h`: a fabric of the test's own.
     pub async fn on_harness(h: Harness, pairs: u16) -> Self {
         let route = |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port);
         let bound = NoticeInbox::DEFAULT_BOUND;
-        Self::built_on(h, pairs, bound, |recorded| recorded, |anchor| Arc::new(anchor), route).await
+        Self::built_on(
+            h,
+            one_address(pairs),
+            bound,
+            |recorded| recorded,
+            |anchor| Arc::new(anchor),
+            route,
+        )
+        .await
     }
 
     /// [`through`](Self::through) on the harness `h`.
@@ -178,14 +196,28 @@ impl Anchored {
         build: impl FnOnce(u16) -> B2buaSutBuilder,
     ) -> Self {
         let bound = NoticeInbox::DEFAULT_BOUND;
-        Self::built_on(h, pairs, bound, |recorded| recorded, port, build).await
+        Self::built_on(h, one_address(pairs), bound, |recorded| recorded, port, build).await
     }
 
-    /// [`on_network`](Self::on_network) on the harness `h`, the B2BUA's
+    /// [`with`](Self::with), the relay being of `interfaces`, each side on the one
+    /// its route names.
+    pub async fn on_interfaces(
+        name: &str,
+        interfaces: impl IntoIterator<Item = Interface>,
+        build: impl FnOnce(u16) -> B2buaSutBuilder,
+    ) -> Self {
+        let config = RelayConfig::on(interfaces, INACTIVITY).unwrap();
+        let (bound, relay) = (NoticeInbox::DEFAULT_BOUND, (config, true));
+        let anchor = |anchor| Arc::new(anchor) as Arc<dyn AnchorPort>;
+        Self::built_on(Harness::new(name), relay, bound, |recorded| recorded, anchor, build).await
+    }
+
+    /// [`on_network`](Self::on_network) on the harness `h`, over a relay built
+    /// with `config`, every interface its first unless `by_name`, the B2BUA's
     /// notice inbox holding `bound` notices.
     async fn built_on(
         h: Harness,
-        pairs: u16,
+        (config, by_name): (RelayConfig, bool),
         bound: NonZeroUsize,
         network: impl FnOnce(Arc<dyn SignalingNetwork>) -> Arc<dyn SignalingNetwork>,
         port: impl FnOnce(RelayAnchor) -> Arc<dyn AnchorPort>,
@@ -194,13 +226,12 @@ impl Anchored {
         h.simulated_relay();
         let element = h.media_element("relay");
         let recorded: Arc<dyn SignalingNetwork> = network(element.network());
-        let config =
-            RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, Duration::from_secs(30)).unwrap();
         let (relay, notices) = media_relay::spawn(recorded, config);
         let forwarder = NoticeForwarder::spawn(notices);
         let inbox = Arc::new(Mutex::new(None));
         let source = inbox_source(&forwarder, &inbox, bound);
-        let anchor = RelayAnchor::new(relay.clone(), RELAY_IP, PAIR).serving(["inner", "outer"]);
+        let anchor = RelayAnchor::new(relay.clone(), PAIR);
+        let anchor = if by_name { anchor } else { anchor.serving_every_interface() };
         let named = Arc::new(Named {
             port: port(anchor.clone()),
             opened: Mutex::default(),
@@ -373,6 +404,12 @@ impl Anchored {
         assert!(unaccepted.is_empty(), "layer audit: {unaccepted:?}, first {:?}", report.audit);
         report
     }
+}
+
+/// A relay of `pairs` pairs from [`FIRST_PORT`] on [`RELAY_IP`], whatever the
+/// interface a side names.
+fn one_address(pairs: u16) -> (RelayConfig, bool) {
+    (RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, INACTIVITY).unwrap(), false)
 }
 
 /// A failing finding of the layer audit: its rule, what it says, and the

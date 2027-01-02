@@ -21,6 +21,8 @@ pub(crate) enum Command {
         session: SessionId,
         name: Option<Arc<str>>,
         side: Side,
+        /// None: the first.
+        interface: Option<Arc<str>>,
         /// None: in the clear.
         suites: Vec<Suite>,
         reply: oneshot::Sender<Result<SideGrant, AllocateFailure>>,
@@ -107,14 +109,17 @@ pub struct NoKey;
 /// Why a side was not allocated.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum AllocateFailure {
-    #[error("every pair of the range is held")]
+    #[error("every pair of the interface is held")]
     Exhausted,
+    /// The relay has no interface of this name.
+    #[error("the relay has no interface {0:?}")]
+    UnknownInterface(Arc<str>),
     /// The network refused a bind: a port of every free pair is taken, this
     /// error the last pair's, or the refusal is not that the port is taken,
     /// and no other pair was tried. The relay holds nothing for the side.
     #[error("bind: {0}")]
     Bind(BindError),
-    /// As many notices wait unread as the range has pairs: the relay has no
+    /// As many notices wait unread as the ranges have pairs: the relay has no
     /// room to tell that one more session is gone.
     #[error("the relay's notices are not read")]
     NoticesUnread,
@@ -122,8 +127,9 @@ pub enum AllocateFailure {
     /// that ceased to receive; the relay holds nothing for it.
     #[error("the session ended while the side was allocated")]
     Gone,
-    /// The side is held, secured otherwise than it is asked; it stays as it is.
-    #[error("the side is held, secured otherwise")]
+    /// The side is held, on another interface or secured otherwise than it is
+    /// asked; it stays as it is.
+    #[error("the side is held, on another interface or secured otherwise")]
     HeldOtherwise,
     /// The session is held under another name; it stays as it is.
     #[error("the session is held under another name")]
@@ -218,15 +224,15 @@ impl RelayHandle {
         answer.await.map_err(|_| RelayClosed)
     }
 
-    /// Allocate `side` of `session` and bind its pair; a side already
-    /// allocated answers its pair again.
+    /// Allocate `side` of `session` on the first interface and bind its pair; a
+    /// side already allocated there answers its pair again.
     pub async fn allocate(
         &self,
         session: SessionId,
         side: Side,
     ) -> Result<PortPair, AllocateFailure> {
-        let suites = Vec::new();
-        let command = |reply| Command::Allocate { session, name: None, side, suites, reply };
+        let (name, interface, suites) = (None, None, Vec::new());
+        let command = |reply| Command::Allocate { session, name, side, interface, suites, reply };
         Ok(self.ask(command).await??.ports)
     }
 
@@ -241,10 +247,7 @@ impl RelayHandle {
         Ok(self.open_secured(session, name, side, &[]).await?.ports)
     }
 
-    /// [`open`](Self::open) `side` of `session`, secured (RFC 3711) under a key
-    /// drawn for it for each of `suites`, in that order; with none, in the clear.
-    /// A side already allocated answers the same grant again, or is refused where
-    /// it is not secured under those suites; nothing of it changes either way.
+    /// [`open_on`](Self::open_on) the first interface.
     pub async fn open_secured(
         &self,
         session: SessionId,
@@ -252,8 +255,27 @@ impl RelayHandle {
         side: Side,
         suites: &[Suite],
     ) -> Result<SideGrant, AllocateFailure> {
-        let (name, suites) = (Some(Arc::from(name)), suites.to_vec());
-        self.ask(|reply| Command::Allocate { session, name, side, suites, reply }).await?
+        self.open_on(None, session, name, side, suites).await
+    }
+
+    /// [`open`](Self::open) `side` of `session` on the interface named
+    /// `interface`, or the first, secured (RFC 3711) under a key drawn for it for
+    /// each of `suites`, in that order; with none, in the clear. A side already
+    /// allocated answers the same grant again, or is refused where it is on
+    /// another interface or not secured under those suites; nothing of it changes
+    /// either way.
+    pub async fn open_on(
+        &self,
+        interface: Option<&str>,
+        session: SessionId,
+        name: &str,
+        side: Side,
+        suites: &[Suite],
+    ) -> Result<SideGrant, AllocateFailure> {
+        let (name, interface) = (Some(Arc::from(name)), interface.map(Arc::from));
+        let suites = suites.to_vec();
+        self.ask(|reply| Command::Allocate { session, name, side, interface, suites, reply })
+            .await?
     }
 
     /// Have `side` of `session` cross secured under new keys, one for each of

@@ -26,7 +26,7 @@ fn relay() -> RelayHandle {
 }
 
 fn securing(relay: &RelayHandle) -> RelayAnchor {
-    RelayAnchor::new(relay.clone(), RELAY_IP, PAIR).securing()
+    RelayAnchor::new(relay.clone(), PAIR).securing()
 }
 
 fn every_suite() -> SideSecurity {
@@ -92,27 +92,23 @@ fn values(grant: &AnchorGrant) -> Vec<(u32, String)> {
 #[tokio::test(start_paused = true)]
 async fn what_the_relay_does_not_serve_is_refused_and_opens_nothing() {
     let relay = relay();
-    let plain = RelayAnchor::new(relay.clone(), RELAY_IP, PAIR);
+    let plain = RelayAnchor::new(relay.clone(), PAIR);
     assert!(!plain.secures_media());
     assert!(plain.open(&opening(every_suite())).await.is_err(), "a side asked secured");
-    let inside = plain.clone().serving(["inner"]);
-    for (caller, callee) in [(Some("outer"), None), (Some("inner"), Some("outer"))] {
-        let mut open = Open::new(CALL, PAIR);
-        open.caller.interface = caller.map(Into::into);
-        open.callee.interface = callee.map(Into::into);
-        assert!(plain.open(&open).await.is_err(), "{caller:?} on a relay that names none");
-        assert!(inside.open(&open).await.is_err(), "{caller:?} {callee:?}");
-    }
+    let open = opening_on(Some("inner"), None);
     assert_eq!(relay.status().await.unwrap().counters.sessions, 0);
-
-    let mut open = Open::new(CALL, PAIR);
-    open.caller.interface = Some("inner".into());
-    inside.open(&open).await.expect("the interface is served");
     let every = plain.clone().serving_every_interface();
-    every.open(&open).await.expect("as any other, where the host says so");
+    every.open(&open).await.expect("on the relay's first, where the host says so");
     let renew = Renew { session: CALL.to_owned(), side: CALLER, security: every_suite() };
     assert!(plain.renew(&renew).await.is_err(), "nor is a side secured later");
     relay.close().await.unwrap();
+}
+
+fn opening_on(caller: Option<&str>, callee: Option<&str>) -> Open {
+    let mut open = Open::new(CALL, PAIR);
+    open.caller.interface = caller.map(Into::into);
+    open.callee.interface = callee.map(Into::into);
+    open
 }
 
 #[tokio::test(start_paused = true)]

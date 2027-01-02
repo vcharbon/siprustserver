@@ -91,7 +91,7 @@ pub(crate) fn forwarding_through(
         kept.lock().unwrap().insert(address.as_str().to_owned(), sender);
         inbox
     });
-    let anchor = RelayAnchor::new(relay.clone(), RELAY_IP, PAIR);
+    let anchor = RelayAnchor::new(relay.clone(), PAIR);
     let named = Arc::new(Named { port: Arc::new(anchor.clone()), names: Mutex::default() });
     let port: Arc<dyn AnchorPort> = Arc::new(Pairing { inner: named.clone(), element });
     let sends = SendLedger::default();

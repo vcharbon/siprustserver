@@ -58,7 +58,7 @@ async fn no_key_is_granted_twice() {
         for side in [Side::A, Side::B] {
             granted.push(opened(&scene, side, &[SUITE, SUITE]).await);
             let keys = scene.relay.renew(SESSION, side, &[SUITE]).await.unwrap();
-            granted.push(SideGrant { ports: granted[0].ports, keys });
+            granted.push(SideGrant { keys, ..granted[0].clone() });
         }
         scene.relay.release(SESSION).await.unwrap();
     }
@@ -235,7 +235,7 @@ async fn a_key_is_the_sides_until_its_renewal_or_its_sessions_end() {
     let first = opened(&scene, Side::A, &[SUITE]).await;
     let former = stated(&first, 1);
     let drawn = relay.renew(SESSION, Side::A, &[Suite::AeadAes256Gcm]).await.unwrap();
-    let renewed = SideGrant { ports: first.ports, keys: drawn };
+    let renewed = SideGrant { keys: drawn, ..first.clone() };
     assert_ne!(renewed.keys[0].tag, former.tag, "a tag names one key of the session");
     assert_eq!(state(former.clone()).await, Err(ExpectFarFailure::NotGranted(former.tag)));
     assert_eq!(state(stated(&renewed, 2)).await, Ok(FarChange::Changed));

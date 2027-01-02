@@ -2,7 +2,7 @@
 //! before.
 
 use media_relay_core::{
-    Component, DropReason, ExpectFarError, FarAddress, Side, SideSecurity, Unsealed,
+    Component, DropReason, ExpectFarError, FarAddress, InterfaceId, Side, SideSecurity, Unsealed,
 };
 use srtp::Suite;
 
@@ -88,7 +88,7 @@ fn what_was_decided_before_a_release_leaves_by_no_later_session() {
     let queued = scene.decided(AT_B, BOB_STATED, &rtp(1, 1, 1), at_ms(20)).unwrap();
     scene.media.close(SESSION);
     for side in [Side::A, Side::B] {
-        scene.media.open_side(SESSION, side, pair(side), at_ms(40));
+        scene.media.open_side(SESSION, side, pair(side).on(InterfaceId::FIRST), at_ms(40));
     }
     scene.secure(Side::A, [(TAG, key(SUITE, 31))]);
     let far = FarAddress::new(addr(ALICE));

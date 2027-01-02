@@ -6,6 +6,7 @@
 //! only context takes it. A statement names ours and is compared with what was
 //! granted; the key it carries is never used.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use media_relay_core::{OurKey, PortPair, Side, SideSecurity};
@@ -29,10 +30,11 @@ pub struct GrantedKey {
     pub key: Arc<MasterKey>,
 }
 
-/// What a side is granted: its ports, and a key for each suite it was asked
-/// under, in that order; none for a side in the clear.
+/// What a side is granted: the IP of its interface, its ports there, and a key
+/// for each suite it was asked under, in that order; none for a side in the clear.
 #[derive(Debug, Clone)]
 pub struct SideGrant {
+    pub ip: IpAddr,
     pub ports: PortPair,
     pub keys: Vec<GrantedKey>,
 }

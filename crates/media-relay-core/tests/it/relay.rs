@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use media_relay_core::{
     AllocateError, Carried, Component, Crossing, Directory, DropReason, ExpectFarError, FarAddress,
-    FarChange, MediaSessions, Notice, Place, PortPair, RelayConfig, RelayCounters, Release,
-    SessionId, SessionReport, Side,
+    FarChange, InterfaceId, MediaSessions, Notice, Place, PortPair, RelayConfig, RelayCounters,
+    Release, SessionId, SessionReport, Side,
 };
 
 /// The place of a port no side was bound at: of a session never held.
@@ -40,15 +40,15 @@ impl Relay {
     }
 
     pub fn next_pair(&self) -> Option<PortPair> {
-        self.directory.next_pair()
+        self.directory.next_pair(InterfaceId::FIRST)
     }
 
     pub fn set_aside_next(&mut self) -> Option<PortPair> {
-        self.directory.set_aside_next()
+        self.directory.set_aside_next(InterfaceId::FIRST)
     }
 
     pub fn ports_of(&self, session: SessionId, side: Side) -> Option<PortPair> {
-        self.directory.ports_of(session, side)
+        self.directory.ports_of(session, side).map(|ports| ports.pair)
     }
 
     pub fn allocate(
@@ -57,13 +57,13 @@ impl Relay {
         side: Side,
         now: Duration,
     ) -> Result<PortPair, AllocateError> {
-        let ports = self.directory.allocate(session, side)?;
+        let ports = self.directory.allocate(session, side, InterfaceId::FIRST)?;
         self.media.open_side(session, side, ports, now);
         self.places.retain(|_, place| (place.session, place.side) != (session, side));
         for component in [Component::Rtp, Component::Rtcp] {
-            self.places.insert(ports.port(component), Place { session, side, component });
+            self.places.insert(ports.pair.port(component), Place { session, side, component });
         }
-        Ok(ports)
+        Ok(ports.pair)
     }
 
     pub fn expect_far(
@@ -95,7 +95,9 @@ impl Relay {
     ) -> Verdict {
         let place = self.places.get(&port).copied().unwrap_or(NOWHERE);
         match self.media.cross(place, src, &vec![0x80; len], &mut Vec::new(), now) {
-            Crossing::Send { from, to, carried: Carried::AsGiven } => Verdict::Forward { from, to },
+            Crossing::Send { from, to, carried: Carried::AsGiven } => {
+                Verdict::Forward { from: from.port, to }
+            }
             Crossing::Drop(reason) => Verdict::Drop(reason),
             other => panic!("nothing is secured here: {other:?}"),
         }

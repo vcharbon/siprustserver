@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::answers::{ExpectFarError, FarChange, Release};
 use crate::config::RelayConfig;
-use crate::ids::{Component, PortPair, SessionId, Side};
+use crate::ids::{Component, LocalPorts, SessionId, Side};
 use crate::inactivity::Deadlines;
 use crate::session::{FarAddress, Session, SessionReport, SideState};
 
@@ -49,7 +49,7 @@ impl MediaSessions {
 
     /// `side` of `session` holds `ports` from `now`, the session created then
     /// when this is its first side. A side already open keeps its ports.
-    pub fn open_side(&mut self, session: SessionId, side: Side, ports: PortPair, now: Duration) {
+    pub fn open_side(&mut self, session: SessionId, side: Side, ports: LocalPorts, now: Duration) {
         let deadlines = &mut self.deadlines;
         let deadline = now.saturating_add(self.config.inactivity());
         let held = self.sessions.entry(session).or_insert_with(|| {

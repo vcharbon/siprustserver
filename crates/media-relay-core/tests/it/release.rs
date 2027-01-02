@@ -19,8 +19,8 @@ fn a_release_answers_the_last_counters_and_a_repeat_says_nothing_was_held() {
     };
     let one = Flow { packets: 1, bytes: RTP_LEN as u64 };
     let side_a = report.side(Side::A).unwrap();
-    assert_eq!((side_a.ports, side_a.counters.received, side_a.counters.sent), (a, one, one));
-    assert_eq!(report.side(Side::B).unwrap().ports, b);
+    assert_eq!((side_a.ports.pair, side_a.counters.received, side_a.counters.sent), (a, one, one));
+    assert_eq!(report.side(Side::B).unwrap().ports.pair, b);
     assert_eq!(relay.release(SESSION), Release::NotHeld);
     assert!(relay.query(SESSION).is_none());
     let counters = relay.counters();

@@ -30,8 +30,8 @@ const COMMANDS_MAX: usize = 64;
 /// awaits each one's answer.
 const OWNER_COMMANDS_MAX: usize = 1;
 
-/// Start a relay on `net` over `config`, its ports bound at the
-/// configuration's [`ip`](RelayConfig::ip), with one media owner. The relay's
+/// Start a relay on `net` over `config`, its ports bound at the IPs of the
+/// configuration's [`interfaces`](RelayConfig::interfaces), with one media owner. The relay's
 /// clock is `tokio::time`; its origin is this call. Returns the handle its
 /// commands go through and the channel its notices come out of, each with its
 /// session's name and notice address ([`RelayNotice`]). The channel holds a
@@ -77,7 +77,7 @@ type OwnerRun = Pin<Box<dyn Future<Output = ()> + Send>>;
 /// A relay on `net` over `config`, `start` starting the own task of each of
 /// its `owners` and answering where the tasks of its ports run.
 ///
-/// The queues are bounded by the range. The owners' events have two places for
+/// The queues are bounded by the ranges. The owners' events have two places for
 /// each session held, and for the one a command opens: the control task takes
 /// every event before its next command, and a holding tells two at most.
 fn launch(
@@ -86,7 +86,7 @@ fn launch(
     owners: NonZeroUsize,
     mut start: impl FnMut(OwnerRun) -> io::Result<Handle>,
 ) -> Launched {
-    let events_max = usize::from(config.pairs()).saturating_add(1).saturating_mul(2);
+    let events_max = config.pairs().saturating_add(1).saturating_mul(2);
     #[expect(clippy::disallowed_methods, reason = "one place at least")]
     let (events_tx, events) = mpsc::channel(events_max);
     #[expect(clippy::disallowed_methods, reason = "COMMANDS_MAX is not zero")]

@@ -48,7 +48,7 @@ impl NoticeRoutes {
     }
 }
 
-/// The controller reads no notice: as many as the range has pairs wait
+/// The controller reads no notice: as many as the ranges have pairs wait
 /// unread, beside those of the sessions held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NoticesUnread;
@@ -66,8 +66,8 @@ impl GoneRoom {
     }
 }
 
-/// The notices' way out, of two places a pair of the range: one for the
-/// `Gone` of each session the range can hold, one for a notice unread. An
+/// The notices' way out, of two places a pair of the ranges: one for the
+/// `Gone` of each session they can hold, one for a notice unread. An
 /// inactivity notice takes the second kind alone, and is dropped, counted,
 /// when none is left; unread `Gone`s take from both, so a relay whose
 /// controller reads none ends by opening no session.
@@ -79,9 +79,8 @@ pub(crate) struct NoticeOutlet {
 }
 
 impl NoticeOutlet {
-    pub(crate) fn new(pairs: u16) -> (Self, mpsc::Receiver<RelayNotice>) {
-        let pairs = usize::from(pairs);
-        #[expect(clippy::disallowed_methods, reason = "a configuration's range holds a pair")]
+    pub(crate) fn new(pairs: usize) -> (Self, mpsc::Receiver<RelayNotice>) {
+        #[expect(clippy::disallowed_methods, reason = "a configuration's ranges hold a pair")]
         let (out, notices) = mpsc::channel(pairs.saturating_mul(2));
         (Self { out, pairs, dropped: 0 }, notices)
     }

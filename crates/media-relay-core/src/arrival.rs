@@ -9,7 +9,7 @@ use rtp_wire::{demux, Demux};
 use crate::answers::{DropReason, Unsealed};
 use crate::config::RelayConfig;
 use crate::datagram::dropped;
-use crate::ids::{Component, Place, Side};
+use crate::ids::{Component, LocalPort, Place, Side};
 use crate::inbound::{Inbound, Opened};
 use crate::leaving::Leaving;
 use crate::outbound::Said;
@@ -39,7 +39,7 @@ pub enum Arrival {
 /// clear: to be sealed ([`MediaSessions::seal`]) as it leaves.
 #[derive(Debug)]
 pub struct Forward {
-    pub from: u16,
+    pub from: LocalPort,
     pub to: SocketAddr,
     pub carried: Carried,
     pub leaving: Leaving,
@@ -50,7 +50,7 @@ pub struct Forward {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Crossing {
     /// Send the bytes of `carried` from local port `from` to `to`.
-    Send { from: u16, to: SocketAddr, carried: Carried },
+    Send { from: LocalPort, to: SocketAddr, carried: Carried },
     /// Drop it; the reason is counted.
     Drop(DropReason),
     /// Decided, and not to be sent; the reason is counted.

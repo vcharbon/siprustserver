@@ -323,7 +323,8 @@ async fn answered<T>(
 /// Side A of session 1 allocated by `control`, run by hand.
 async fn side_a(control: &mut Control) -> PortPair {
     let (session, side, suites) = (SessionId(1), Side::A, Vec::new());
-    let allocate = |reply| Command::Allocate { session, name: None, side, suites, reply };
+    let allocate =
+        |reply| Command::Allocate { session, name: None, side, interface: None, suites, reply };
     answered(control, allocate).await.unwrap().ports
 }
 
@@ -346,7 +347,7 @@ async fn what_an_owner_tells_of_a_holding_that_is_over_does_not_end_the_next() {
     settle().await;
 
     let held = handle.query(session).await.unwrap().and_then(|report| report.a);
-    assert_eq!(held.map(|side| side.ports), Some(a), "the second holding stays");
+    assert_eq!(held.map(|side| side.ports.pair), Some(a), "the second holding stays");
     let gone = notices.try_recv().map(|gone| gone.notice);
     assert_eq!(gone, Ok(Notice::Gone { session }), "the first one's");
     assert!(notices.try_recv().is_err());

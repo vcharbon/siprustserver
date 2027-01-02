@@ -9,7 +9,7 @@ use crate::answers::DropReason;
 use crate::counters::SideCounters;
 use crate::direction::Direction;
 use crate::facing::Facing;
-use crate::ids::{Component, PortPair, Side};
+use crate::ids::{Component, LocalPorts, Side};
 use crate::security::Security;
 use crate::source::{Held, Window};
 
@@ -79,7 +79,7 @@ impl FarAddress {
 /// learned side's (`source`); `window` is set at the side's first statement.
 #[derive(Debug)]
 pub(crate) struct SideState {
-    pub(crate) ports: PortPair,
+    pub(crate) ports: LocalPorts,
     pub(crate) stated: Option<FarAddress>,
     pub(crate) facing: Facing,
     pub(crate) held_rtp: Option<Held>,
@@ -89,7 +89,7 @@ pub(crate) struct SideState {
 }
 
 impl SideState {
-    pub(crate) fn new(ports: PortPair) -> Self {
+    pub(crate) fn new(ports: LocalPorts) -> Self {
         Self {
             ports,
             stated: None,
@@ -171,7 +171,7 @@ impl Session {
 /// What a side is at a query or a release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SideReport {
-    pub ports: PortPair,
+    pub ports: LocalPorts,
     pub stated: Option<FarAddress>,
     pub learned: Learned,
     pub counters: SideCounters,

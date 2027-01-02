@@ -105,7 +105,7 @@ fn relay(ip: IpAddr) -> MediaRelay {
     let config = RelayConfig::new(ip, 30_000, 32, Duration::from_secs(30)).expect("a relay");
     let (relay, _) = media_relay::spawn(Arc::new(RealSignalingNetwork::new()), config);
     let notices = NoticeAddress::new("nowhere");
-    MediaRelay::new(Arc::new(RelayAnchor::new(relay, ip, "secured")), notices)
+    MediaRelay::new(Arc::new(RelayAnchor::new(relay, "secured")), notices)
 }
 
 /// Under each suite the parties hear each other whole, their digits too, and

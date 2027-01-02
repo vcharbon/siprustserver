@@ -236,7 +236,7 @@ impl Run<'_> {
     fn holder(&self, port: u16) -> Option<(SessionId, Side)> {
         SESSIONS.iter().flat_map(|session| SIDES.map(|side| (*session, side))).find(|of| {
             let report = self.relay.query(of.0);
-            let held = report.as_ref().and_then(|r| r.side(of.1)).map(|s| s.ports);
+            let held = report.as_ref().and_then(|r| r.side(of.1)).map(|s| s.ports.pair);
             held.is_some_and(|ports| ports.rtp == port || ports.rtcp == port)
         })
     }
@@ -248,7 +248,7 @@ impl Run<'_> {
             let report = self.relay.query(session);
             sessions += usize::from(report.is_some());
             for side in SIDES {
-                let held = report.as_ref().and_then(|r| r.side(side)).map(|s| s.ports);
+                let held = report.as_ref().and_then(|r| r.side(side)).map(|s| s.ports.pair);
                 assert_eq!(held, self.relay.ports_of(session, side), "the two states agree");
                 assert!(held.is_none_or(|p| ports.insert(p.rtp)), "one holder of {held:?}");
             }
@@ -282,8 +282,8 @@ fn forwarded_as_stated(
     (from, to): (u16, SocketAddr),
 ) {
     let (arrival, departure) = (report.side(side).unwrap(), report.side(side.other()).unwrap());
-    let component = if port == arrival.ports.rtp { Component::Rtp } else { Component::Rtcp };
-    assert_eq!(from, departure.ports.port(component), "the other side's port");
+    let component = if port == arrival.ports.pair.rtp { Component::Rtp } else { Component::Rtcp };
+    assert_eq!(from, departure.ports.pair.port(component), "the other side's port");
     assert_eq!(Some(src), far_party(arrival, component), "a source the side hears");
     assert_eq!(Some(to), far_party(departure, component), "where the other party is");
     let refused = to.ip().is_unspecified() || to.ip().is_multicast() || to.ip() == OWN;

@@ -9,12 +9,12 @@
 //! sides of the session so named: side A faces the caller, side B every
 //! party the call dials. An `Open` repeated under one name answers the sides
 //! the relay holds for it. It answers with the relay's address of each
-//! side, its IP and the side's RTP port. A failed side B releases side A
+//! side, the IP of its interface and the side's RTP port. A failed side B releases side A
 //! first.
 //!
 //! A side is opened as it is asked or refused: secured where the port serves that
-//! ([`RelayAnchor::securing`]), on an interface it serves
-//! ([`RelayAnchor::serving`]). A secured side is granted the keys the relay drew
+//! ([`RelayAnchor::securing`]), on the interface of the relay it names, or the
+//! relay's first. A secured side is granted the keys the relay drew
 //! for it, the same to an `Open` repeated, others to a `Renew`, and is stated under
 //! the one of them the command names, by its name and its value, with its party's.
 //! One asked otherwise than it is held is refused, the session staying as it is.
@@ -57,7 +57,7 @@ mod session_id;
 pub use forward::NoticeForwarder;
 
 use std::collections::BTreeSet;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -67,37 +67,28 @@ use b2bua::anchor::{
     Probe, RelayKey, Renew, SideSecurity, Unreachable,
 };
 use commands::Counters;
-use media_relay::{AllocateFailure, GrantedKey, RelayClosed, RelayHandle};
+use media_relay::{AllocateFailure, GrantedKey, RelayClosed, RelayHandle, SideGrant};
 use media_relay_core::{SessionId, Side};
 use srtp::Suite;
 
-/// The names of interface a port takes.
-#[derive(Debug)]
-enum Interfaces {
-    Named(BTreeSet<String>),
-    Every,
-}
-
-/// A relay driven as a media port, its sides in the clear and on no interface of
-/// a name, unless it is made to serve more: what it does not serve it refuses.
+/// A relay driven as a media port, its sides in the clear unless it is made to
+/// secure them: what it does not serve it refuses.
 /// Clones share the relay and the counters.
 #[derive(Debug, Clone)]
 pub struct RelayAnchor {
     relay: RelayHandle,
-    ip: IpAddr,
     pair: Arc<str>,
     secures: bool,
-    interfaces: Arc<Interfaces>,
+    every_interface: bool,
     counters: Arc<Counters>,
 }
 
 impl RelayAnchor {
-    /// A port on `relay`, the relay pair named `pair`, whose ports are on
-    /// `ip`. Every port on one relay is given its one pair name.
-    pub fn new(relay: RelayHandle, ip: IpAddr, pair: impl Into<Arc<str>>) -> Self {
-        let interfaces = Arc::new(Interfaces::Named(BTreeSet::new()));
+    /// A port on `relay`, the relay pair named `pair`. Every port on one relay
+    /// is given its one pair name.
+    pub fn new(relay: RelayHandle, pair: impl Into<Arc<str>>) -> Self {
         let counters = Arc::default();
-        Self { relay, ip, pair: pair.into(), secures: false, interfaces, counters }
+        Self { relay, pair: pair.into(), secures: false, every_interface: false, counters }
     }
 
     /// This port, granting secured sides too
@@ -106,17 +97,10 @@ impl RelayAnchor {
         Self { secures: true, ..self }
     }
 
-    /// This port, a side named one of `interfaces` being served on the one
-    /// address it has.
-    pub fn serving<I: Into<String>>(self, interfaces: impl IntoIterator<Item = I>) -> Self {
-        let named = interfaces.into_iter().map(Into::into).collect();
-        Self { interfaces: Arc::new(Interfaces::Named(named)), ..self }
-    }
-
-    /// This port, a side of any interface being served on the one address it has:
-    /// a simulated relay's, whose host tells no interface from another.
+    /// This port, a side of any interface being on the relay's first: a simulated
+    /// relay's, whose host tells no interface from another.
     pub fn serving_every_interface(self) -> Self {
-        Self { interfaces: Arc::new(Interfaces::Every), ..self }
+        Self { every_interface: true, ..self }
     }
 
     /// The commands the relay refused or could not take: a far address on
@@ -144,24 +128,9 @@ impl RelayAnchor {
         session_id::of(name)
     }
 
-    fn at(&self, port: u16) -> SocketAddr {
-        SocketAddr::new(self.ip, port)
-    }
-
-    /// The suites a side asked as `side` is keyed under, where this port serves
-    /// what it asks.
-    fn served(&self, side: &OpenSide) -> Result<Vec<Suite>, AnchorRefused> {
-        if let Some(name) = side.interface.as_deref().filter(|name| !self.serves(name)) {
-            return Err(AnchorRefused(format!("the relay serves no interface {name:?}")));
-        }
-        self.suites(&side.security)
-    }
-
-    fn serves(&self, interface: &str) -> bool {
-        match &*self.interfaces {
-            Interfaces::Named(served) => served.contains(interface),
-            Interfaces::Every => true,
-        }
+    /// The relay's interface a side is opened on; `None`: its first.
+    fn interface<'s>(&self, side: &'s OpenSide) -> Option<&'s str> {
+        side.interface.as_deref().filter(|_| !self.every_interface)
     }
 
     fn suites(&self, security: &SideSecurity) -> Result<Vec<Suite>, AnchorRefused> {
@@ -175,7 +144,12 @@ impl RelayAnchor {
     }
 }
 
-/// What `grant` is to the B2BUA.
+/// Where the relay receives the party of a side granted `grant`.
+fn at(grant: &SideGrant) -> SocketAddr {
+    SocketAddr::new(grant.ip, grant.ports.rtp)
+}
+
+/// What `granted` is to the B2BUA.
 fn keys(granted: Vec<GrantedKey>) -> Vec<RelayKey> {
     granted.into_iter().map(|GrantedKey { tag, key }| RelayKey { tag, key }).collect()
 }
@@ -194,10 +168,13 @@ impl AnchorPort for RelayAnchor {
     async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
         let name = open.session.as_str();
         let session = session_id::of(name);
-        let (caller, callee) = (self.served(&open.caller)?, self.served(&open.callee)?);
-        let a = self.relay.open_secured(session, name, Side::A, &caller).await;
+        let suites = self.suites(&open.caller.security)?;
+        let callee_suites = self.suites(&open.callee.security)?;
+        let on = self.interface(&open.caller);
+        let a = self.relay.open_on(on, session, name, Side::A, &suites).await;
         let a = a.map_err(|e| AnchorRefused(e.to_string()))?;
-        let b = match self.relay.open_secured(session, name, Side::B, &callee).await {
+        let on = self.interface(&open.callee);
+        let b = match self.relay.open_on(on, session, name, Side::B, &callee_suites).await {
             Ok(b) => b,
             Err(held @ (AllocateFailure::HeldOtherwise | AllocateFailure::OtherName)) => {
                 return Err(AnchorRefused(held.to_string()));
@@ -207,7 +184,7 @@ impl AnchorPort for RelayAnchor {
                 return Err(AnchorRefused(e.to_string()));
             }
         };
-        let granted = AnchorGrant::plain(self.at(a.ports.rtp), self.at(b.ports.rtp));
+        let granted = AnchorGrant::plain(at(&a), at(&b));
         let keys = GrantedKeys { caller: keys(a.keys), callee: keys(b.keys) };
         Ok(AnchorGrant { keys, ..granted })
     }

@@ -4,12 +4,12 @@
 //! and asks a session's owner for what concerns its media.
 
 use std::collections::BTreeMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use media_relay_core::{
-    Component, Directory, ExpectFarError, FarAddress, FarChange, Notice, Place, PortPair,
-    RelayCounters, Release, SessionId, Side,
+    Component, Directory, ExpectFarError, FarAddress, FarChange, InterfaceId, LocalPorts, Notice,
+    Place, PortPair, RelayCounters, Release, SessionId, Side,
 };
 use sip_net::{BindError, SignalingNetwork};
 use srtp::Suite;
@@ -137,12 +137,18 @@ impl Control {
     /// as one not held.
     pub(crate) async fn command(&mut self, command: Command) -> Result<(), Ending> {
         match command {
-            Command::Allocate { session, name, side, suites, reply } => {
+            Command::Allocate { session, name, side, interface, suites, reply } => {
                 let held_as = self.ledger.name_of(session);
                 let allocated = if name.is_some() && held_as.is_some() && name != held_as {
                     Err(AllocateFailure::OtherName)
                 } else {
-                    self.allocate(session, side, &suites).await?
+                    match self.interface(interface) {
+                        Ok(on) => self.allocate(session, side, on, &suites).await?,
+                        Err(_) if self.directory.ports_of(session, side).is_some() => {
+                            Err(AllocateFailure::HeldOtherwise)
+                        }
+                        Err(unknown) => Err(unknown),
+                    }
                 };
                 if let (Ok(_), Some(name)) = (&allocated, name) {
                     self.ledger.opened(session, name);
@@ -325,8 +331,20 @@ impl Control {
         RelayNotice { notice, name: self.ledger.name_of(session), to: self.routes.to(session) }
     }
 
-    /// Bind the pair the directory hands out next and open the side on it. A
-    /// pair the network refuses is set aside; the next free pair is tried,
+    /// The interface a side is asked on by the name `asked`.
+    fn interface(&self, asked: Option<Arc<str>>) -> Result<InterfaceId, AllocateFailure> {
+        let Some(name) = asked else { return Ok(InterfaceId::FIRST) };
+        let named = self.directory.config().interface_named(&name);
+        named.ok_or(AllocateFailure::UnknownInterface(name))
+    }
+
+    /// The IP of `interface`.
+    fn ip(&self, interface: InterfaceId) -> IpAddr {
+        self.directory.config().interface(interface).ip()
+    }
+
+    /// Bind the pair the directory hands out next on `interface` and open the side
+    /// on it. A pair the network refuses is set aside; the next free pair is tried,
     /// each once, only while the refusal is that a port is taken: any other
     /// would meet every pair, and is the answer. A bind that panics sets its
     /// pair aside and ends the session.
@@ -334,12 +352,14 @@ impl Control {
         &mut self,
         session: SessionId,
         side: Side,
+        interface: InterfaceId,
         suites: &[Suite],
     ) -> Result<Result<SideGrant, AllocateFailure>, Ending> {
         let grants = self.held.get(&session).map(|held| &held.grants);
         if let (Some(ports), Some(grants)) = (self.directory.ports_of(session, side), grants) {
-            return Ok(if grants.serves(side, suites) {
-                Ok(SideGrant { ports, keys: grants.of(side).to_vec() })
+            return Ok(if ports.interface == interface && grants.serves(side, suites) {
+                let keys = grants.of(side).to_vec();
+                Ok(SideGrant { ip: self.ip(interface), ports: ports.pair, keys })
             } else {
                 Err(AllocateFailure::HeldOtherwise)
             });
@@ -359,17 +379,17 @@ impl Control {
         };
         let runtime = self.owner_of(session)?.runtime.clone();
         let mut refused = None;
-        for _ in 0..self.directory.free_pairs() {
-            let Some(pair) = self.directory.next_pair() else {
+        for _ in 0..self.directory.free_pairs_on(interface) {
+            let Some(pair) = self.directory.next_pair(interface) else {
                 break;
             };
-            match self.bind_pair(&runtime, pair).await {
+            match self.bind_pair(&runtime, pair.on(interface)).await {
                 Ok(Ok(bound)) => {
                     let Some(drawn) = drawn.take() else { break };
-                    return self.open(session, (side, drawn), room, bound).await;
+                    return self.open(session, (side, interface, drawn), room, bound).await;
                 }
                 Ok(Err(error)) => {
-                    self.directory.set_aside_next();
+                    self.directory.set_aside_next(interface);
                     let port_taken = error.is_addr_in_use();
                     refused = Some(error);
                     if !port_taken {
@@ -378,7 +398,7 @@ impl Control {
                 }
                 Err(Panicked) => {
                     self.panics = self.panics.saturating_add(1);
-                    self.directory.set_aside_next();
+                    self.directory.set_aside_next(interface);
                     self.close(session).await?;
                     if let Some(held) = self.held.remove(&session) {
                         self.gone(session, held).await;
@@ -390,19 +410,22 @@ impl Control {
         Ok(Err(refused.map_or(AllocateFailure::Exhausted, AllocateFailure::Bind)))
     }
 
-    /// Bind both ports of `pair` on `runtime`, RTP first, or neither: an RTP
+    /// Bind both of `ports` on `runtime`, RTP first, or neither: an RTP
     /// port whose RTCP port does not bind is unbound, what it received
     /// counted.
     async fn bind_pair(
         &mut self,
         runtime: &Handle,
-        pair: PortPair,
+        ports: LocalPorts,
     ) -> Result<Result<[BoundPort; 2], BindError>, Panicked> {
-        let rtp = match self.bind(runtime, pair.rtp).await? {
+        let PortPair { rtp, rtcp } = ports.pair;
+        let at = |port| SocketAddr::new(self.ip(ports.interface), port);
+        let (rtp, rtcp) = (at(rtp), at(rtcp));
+        let rtp = match self.bind(runtime, rtp).await? {
             Ok(rtp) => rtp,
             Err(refused) => return Ok(Err(refused)),
         };
-        let refused = match self.bind(runtime, pair.rtcp).await {
+        let refused = match self.bind(runtime, rtcp).await {
             Ok(Ok(rtcp)) => return Ok(Ok([rtp, rtcp])),
             Ok(Err(refused)) => Ok(Err(refused)),
             Err(Panicked) => Err(Panicked),
@@ -414,13 +437,12 @@ impl Control {
     async fn bind(
         &self,
         runtime: &Handle,
-        port: u16,
+        at: SocketAddr,
     ) -> Result<Result<BoundPort, BindError>, Panicked> {
-        let at = SocketAddr::new(self.directory.config().ip(), port);
         contained_task(BoundPort::bind(self.net.as_ref(), runtime, at)).await
     }
 
-    /// Give `side` of `session` the pair the directory hands out next, bound
+    /// Give `side` of `session` the pair `interface` hands out next, bound
     /// as `bound`, and the keys `drawn` for it, `room` being that of a session not held yet; its owner
     /// holds the side before a datagram of it is read. A side its owner does
     /// not take is of a session that ended: what the owner tells of it frees
@@ -428,12 +450,12 @@ impl Control {
     async fn open(
         &mut self,
         session: SessionId,
-        (side, drawn): (Side, Drawn),
+        (side, interface, drawn): (Side, InterfaceId, Drawn),
         room: Option<GoneRoom>,
         bound: [BoundPort; 2],
     ) -> Result<Result<SideGrant, AllocateFailure>, Ending> {
         let link = self.owner_of(session)?.clone();
-        let Ok(ports) = self.directory.allocate(session, side) else {
+        let Ok(ports) = self.directory.allocate(session, side, interface) else {
             return Ok(Err(AllocateFailure::Exhausted));
         };
         let first = room.is_some();
@@ -452,6 +474,7 @@ impl Control {
             endpoint: bound.endpoint(),
         };
         let owned = [owned(rtp_place, &rtp), owned(rtcp_place, &rtcp)];
+        let ip = self.ip(interface);
         let Some(held) = self.held.get_mut(&session) else {
             return Ok(Err(AllocateFailure::Gone));
         };
@@ -471,7 +494,7 @@ impl Control {
             return Ok(Err(AllocateFailure::Gone));
         }
         held.grants.grant(side, keys.clone());
-        Ok(Ok(SideGrant { ports, keys }))
+        Ok(Ok(SideGrant { ip, ports: ports.pair, keys }))
     }
 
     fn number(&mut self) -> u64 {

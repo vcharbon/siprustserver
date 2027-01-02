@@ -189,7 +189,7 @@ fn anchored(
     let config = RelayConfig::new(RELAY_IP, first_port, 8, Duration::from_secs(30))
         .expect("a relay configuration");
     let (relay, _notices) = rt.block_on(async { media_relay::spawn(net, config) });
-    let anchor = RelayAnchor::new(relay, RELAY_IP, "audio");
+    let anchor = RelayAnchor::new(relay, "audio");
     let port: Arc<dyn AnchorPort> = match alters {
         None => Arc::new(anchor),
         Some(alters) => {

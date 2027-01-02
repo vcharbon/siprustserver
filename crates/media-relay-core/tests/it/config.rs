@@ -5,7 +5,7 @@
 use std::net::IpAddr;
 use std::time::Duration;
 
-use media_relay_core::{ConfigError, RelayConfig};
+use media_relay_core::{ConfigError, InterfaceId, RelayConfig};
 
 use crate::support::RELAY_IP;
 
@@ -33,7 +33,7 @@ fn a_range_past_the_port_space_is_refused_and_one_that_ends_on_it_is_not() {
         Err(ConfigError::PastPortSpace { first_port: 65534, pairs: 2 })
     );
     let last = RelayConfig::new(RELAY_IP, 65534, 1, T).unwrap();
-    assert_eq!((last.first_port(), last.pairs()), (65534, 1));
+    assert_eq!((last.interface(InterfaceId::FIRST).first_port(), last.pairs()), (65534, 1));
 }
 
 #[test]

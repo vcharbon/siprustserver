@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use media_relay_core::{
     Arrival, Carried, Component, Crossing, ExpectFarError, FarAddress, FarChange, FarKeys, Forward,
-    Leaving, MediaSessions, Notice, Place, PortPair, RelayConfig, Release, SessionId,
+    Leaving, LocalPort, LocalPorts, MediaSessions, Notice, Place, RelayConfig, Release, SessionId,
     SessionReport, Side, SideSecurity,
 };
 use sip_net::{UdpEndpoint, UdpPacket};
@@ -30,7 +30,7 @@ const COMPONENTS: [Component; 2] = [Component::Rtp, Component::Rtcp];
 /// A port as its session's owner holds it.
 pub(crate) struct OwnedPort {
     pub(crate) place: Place,
-    pub(crate) port: u16,
+    pub(crate) port: LocalPort,
     pub(crate) endpoint: Arc<dyn UdpEndpoint>,
 }
 
@@ -42,7 +42,7 @@ pub(crate) struct Opening {
     /// Whether the session is new to its owner.
     pub(crate) first: bool,
     pub(crate) side: Side,
-    pub(crate) ports: PortPair,
+    pub(crate) ports: LocalPorts,
     pub(crate) security: SideSecurity,
     pub(crate) owned: [OwnedPort; 2],
 }
@@ -375,7 +375,7 @@ impl Owner {
 
     /// The endpoint of `session`'s port `port`; without one, a datagram decided
     /// from there is counted unsent.
-    fn endpoint(&mut self, session: SessionId, port: u16) -> Option<Arc<dyn UdpEndpoint>> {
+    fn endpoint(&mut self, session: SessionId, port: LocalPort) -> Option<Arc<dyn UdpEndpoint>> {
         let ports = self.hosted.get(&session).map(|hosted| hosted.ports.as_slice());
         let port = ports.unwrap_or_default().iter().find(|held| held.owned.port == port);
         let endpoint = port.map(|port| port.owned.endpoint.clone());

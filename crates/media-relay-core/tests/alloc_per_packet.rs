@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use alloc_counter::{events_on_this_thread, measure, CountingAlloc};
 use media_relay_core::{
-    Component, Crossing, DropReason, FarAddress, FarKeys, MediaSessions, OurKey, Place, PortPair,
-    RelayConfig, SessionId, Side, SideSecurity, Unsealed, HEARD_KEYS, MAX_SOURCES, PARTY_SOURCES,
-    SENT_SOURCES,
+    Component, Crossing, DropReason, FarAddress, FarKeys, InterfaceId, MediaSessions, OurKey,
+    Place, PortPair, RelayConfig, SessionId, Side, SideSecurity, Unsealed, HEARD_KEYS, MAX_SOURCES,
+    PARTY_SOURCES, SENT_SOURCES,
 };
 use srtp::{MasterKey, Protector, Suite};
 
@@ -41,7 +41,12 @@ fn sessions(secured: Option<Suite>) -> MediaSessions {
     let mut media = MediaSessions::new(config);
     let sides = [(Side::A, 30_000, 1), (Side::B, 30_002, 2)];
     for ((side, rtp, ours), at) in sides.into_iter().zip(addresses()) {
-        media.open_side(ID, side, PortPair { rtp, rtcp: rtp + 1 }, Duration::ZERO);
+        media.open_side(
+            ID,
+            side,
+            PortPair { rtp, rtcp: rtp + 1 }.on(InterfaceId::FIRST),
+            Duration::ZERO,
+        );
         let far = FarAddress::new(at);
         let Some(suite) = secured else {
             media.expect_far(ID, side, far, Duration::ZERO).unwrap();

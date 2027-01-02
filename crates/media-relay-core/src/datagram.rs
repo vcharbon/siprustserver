@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::answers::DropReason;
 use crate::config::RelayConfig;
 use crate::counters::SideCounters;
-use crate::ids::{Component, Place, Side};
+use crate::ids::{Component, LocalPort, Place, Side};
 use crate::session::Session;
 
 impl Session {
@@ -20,7 +20,7 @@ impl Session {
         len: usize,
         now: Duration,
         config: &RelayConfig,
-    ) -> Option<Result<(u16, SocketAddr), DropReason>> {
+    ) -> Option<Result<(LocalPort, SocketAddr), DropReason>> {
         let (arrival, departure) = match side {
             Side::A => (&mut self.a, &mut self.b),
             Side::B => (&mut self.b, &mut self.a),

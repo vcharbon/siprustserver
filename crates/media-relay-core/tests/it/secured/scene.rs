@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use media_relay_core::{
     Arrival, Component, Crossing, DropReason, ExpectFarError, FarAddress, FarChange, FarKeys,
-    Forward, MediaSessions, OurKey, Place, PortPair, RelayConfig, SessionReport, Side,
+    Forward, InterfaceId, MediaSessions, OurKey, Place, PortPair, RelayConfig, SessionReport, Side,
     SideSecurity, Source, Unsealed,
 };
 use srtp::{MasterKey, Protector, Suite, Unprotector};
@@ -125,8 +125,8 @@ impl Scene {
     pub fn open() -> Self {
         let config = RelayConfig::new(RELAY_IP, FIRST_PORT, 4, INACTIVITY).unwrap();
         let mut media = MediaSessions::new(config);
-        media.open_side(SESSION, Side::A, pair(Side::A), at_ms(0));
-        media.open_side(SESSION, Side::B, pair(Side::B), at_ms(0));
+        media.open_side(SESSION, Side::A, pair(Side::A).on(InterfaceId::FIRST), at_ms(0));
+        media.open_side(SESSION, Side::B, pair(Side::B).on(InterfaceId::FIRST), at_ms(0));
         Self { media }
     }
 
@@ -188,7 +188,7 @@ impl Scene {
         let Queued { forward: Forward { from, to, leaving, .. }, bytes } = queued;
         let mut room = vec![0xee; 9];
         let sealed = self.media.seal(leaving, &bytes, &mut room)?;
-        Ok(Heard { from, to, bytes: sealed.bytes(&bytes, &room).to_vec() })
+        Ok(Heard { from: from.port, to, bytes: sealed.bytes(&bytes, &room).to_vec() })
     }
 
     /// The RTP `datagram` of `src` at `side`, decided and sent at once.
@@ -197,7 +197,7 @@ impl Scene {
         let mut room = vec![0xee; 9];
         match self.media.cross(place, addr(src), datagram, &mut room, at_ms(ms)) {
             Crossing::Send { from, to, carried } => {
-                Heard { from, to, bytes: carried.bytes(datagram, &room).to_vec() }
+                Heard { from: from.port, to, bytes: carried.bytes(datagram, &room).to_vec() }
             }
             Crossing::Drop(reason) => panic!("dropped at {ms} ms: {reason:?}"),
             Crossing::Unsealed(why) => panic!("not sealed at {ms} ms: {why:?}"),

@@ -24,8 +24,8 @@ use std::num::NonZeroU16;
 use std::time::Duration;
 
 use media_relay_core::{
-    Arrival, Component, Crossing, Direction, FarAddress, FarKeys, Forward, Leaving, MediaSessions,
-    OurKey, Place, PortPair, RelayConfig, SessionId, Side, SideSecurity, Unsealed,
+    Arrival, Component, Crossing, Direction, FarAddress, FarKeys, Forward, InterfaceId, Leaving,
+    MediaSessions, OurKey, Place, PortPair, RelayConfig, SessionId, Side, SideSecurity, Unsealed,
 };
 use srtp::{Protector, Suite, Unprotector};
 
@@ -181,7 +181,7 @@ impl<'r> Case<'r> {
         for (n, side) in (0..).zip(SIDES) {
             let rtp = FIRST_PORT + 2 * n;
             let ports = PortPair { rtp, rtcp: rtp + 1 };
-            self.media.open_side(ID, side, ports, self.now);
+            self.media.open_side(ID, side, ports.on(InterfaceId::FIRST), self.now);
         }
         self.session = Met { sessions: 1, ..Met::default() };
         for end in &mut self.ends {

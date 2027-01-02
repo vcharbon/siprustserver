@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use b2bua::anchor::{AnchorCommand, AnchorGrant, AnchorPort, Answer, Open, Probe, Release};
 use media_anchor::RelayAnchor;
 
-use crate::scene::{Anchored, PAIR, RELAY_IP};
+use crate::scene::{Anchored, PAIR};
 
 /// A name a call's session could carry.
 const CALL_1: &str = "w0|call-1@192.0.2.10|tag-1#mark1";
@@ -32,7 +32,7 @@ fn names(names: &[&str]) -> BTreeSet<String> {
 #[tokio::test(start_paused = true)]
 async fn another_anchor_instance_releases_a_session_by_its_name() {
     let anchored = Anchored::new("anchor-session-names", 8).await;
-    let other = RelayAnchor::new(anchored.relay.clone(), RELAY_IP, PAIR);
+    let other = RelayAnchor::new(anchored.relay.clone(), PAIR);
     let grant = anchored.anchor.open(&Open::new(CALL_1, PAIR)).await.unwrap();
     let again = other.open(&Open::new(CALL_1, PAIR)).await.unwrap();
     assert_eq!(again, grant, "one name, the same sides");
@@ -49,7 +49,7 @@ async fn another_anchor_instance_releases_a_session_by_its_name() {
 #[tokio::test(start_paused = true)]
 async fn two_anchor_instances_on_one_relay_hold_sessions_of_their_own() {
     let anchored = Anchored::new("anchor-two-instances", 8).await;
-    let other = RelayAnchor::new(anchored.relay.clone(), RELAY_IP, PAIR);
+    let other = RelayAnchor::new(anchored.relay.clone(), PAIR);
     let mine = anchored.anchor.open(&Open::new(CALL_1, PAIR)).await.unwrap();
     let theirs = other.open(&Open::new(CALL_2, PAIR)).await.unwrap();
     let ports = |grant: &AnchorGrant| [grant.caller.port(), grant.callee.port()];
@@ -76,7 +76,7 @@ async fn two_anchor_instances_on_one_relay_hold_sessions_of_their_own() {
 #[tokio::test(start_paused = true)]
 async fn the_relay_lists_the_names_it_holds_and_probes_what_it_granted_and_released() {
     let anchored = Anchored::new("anchor-list-and-probe", 8).await;
-    let other = RelayAnchor::new(anchored.relay.clone(), RELAY_IP, PAIR);
+    let other = RelayAnchor::new(anchored.relay.clone(), PAIR);
     anchored.anchor.open(&Open::new(CALL_1, PAIR)).await.unwrap();
     other.open(&Open::new(CALL_2, PAIR)).await.unwrap();
     other.open(&Open::new(CALL_1, PAIR)).await.unwrap();

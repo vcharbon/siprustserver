@@ -1,9 +1,11 @@
 //! media-relay-core — the arithmetic of a media relay, sans-IO.
 //!
 //! A **relay session** has two **sides**. Each side holds a local **port
-//! pair** of the configured range (RTP on the even port, RTCP on the odd one,
-//! RFC 3550 §11): the lowest pair never handed out, else the pair released
-//! longest ago. A datagram that arrives on one side's port leaves from the
+//! pair** of an **interface**'s range (RTP on the even port, RTCP on the odd one,
+//! RFC 3550 §11): the lowest pair never handed out there, else the pair released
+//! longest ago. An interface is a name, an IP and a range; two may be on one IP,
+//! their ranges apart, or hold the same numbers on two IPs, of one family or both.
+//! The sides of a session are each on the one it was opened on. A datagram that arrives on one side's port leaves from the
 //! other side's port of the same component, unchanged between two sides in the
 //! clear: the relay reads no byte of it, so any codec, SRTP and RTCP pass
 //! alike.
@@ -43,7 +45,7 @@
 //! the notice stands, and the session is notified once.
 //!
 //! Two states, neither of which reads the other. The [`Directory`] holds the
-//! range: which session holds which pairs, and the pair the next side takes.
+//! ranges: which session holds which pairs, and the pair the next side takes.
 //! [`MediaSessions`] holds the media state of some sessions, and each
 //! decides its datagrams by itself: whoever owns a port states its [`Place`]
 //! with the datagram, so no port is looked up. A relay has one directory and
@@ -82,6 +84,7 @@ mod facing;
 mod ids;
 mod inactivity;
 mod inbound;
+mod interface;
 mod leaving;
 mod numbering;
 mod outbound;
@@ -100,8 +103,9 @@ pub use config::{ConfigError, RelayConfig};
 pub use counters::{Flow, RelayCounters, SideCounters, Unseals};
 pub use direction::Direction;
 pub use directory::Directory;
-pub use ids::{Component, Place, PortPair, SessionId, Side};
+pub use ids::{Component, InterfaceId, LocalPort, LocalPorts, Place, PortPair, SessionId, Side};
 pub use inbound::{HEARD_KEYS, MAX_PARTY_KEYS, OVERLAP};
+pub use interface::Interface;
 pub use leaving::Leaving;
 pub use numbering::RESTART_SILENCE;
 pub use outbound::{PARTY_SOURCES, SENT_SOURCES};
