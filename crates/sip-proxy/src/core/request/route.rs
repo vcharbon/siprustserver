@@ -300,7 +300,7 @@ impl ProxyCore {
 
         let Ok(bytes) = draft.freeze_bytes() else { return self.unforwardable(req, arrival).await };
         let invite_cookie = cancelled_invite.as_ref().and_then(|found| found.stickiness.as_ref());
-        let stated = c.cookie.as_ref().or(invite_cookie);
+        let stated = invite_cookie.or(c.cookie.as_ref());
         let whose = self.whose_request(msg, arrival, (egress, &target), stated);
         let call = call_of(c.worker_outbound.then(|| req.top_via()), call_id.as_str());
         let memo_keys = self.remember_hop(msg, req, &c, rtx_key, entry);

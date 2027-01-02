@@ -255,7 +255,8 @@ impl ProxyCore {
     /// ([`repeat_hop`]). A cookie the strategy cannot read (a Route naming this
     /// proxy with none) falls to a fresh selection, which a retransmission
     /// follows from its memo as one with no Route does ([`Self::repeated_target`]);
-    /// a verified cookie naming no alive worker drops the request. The request's ingress face decides the To-tag rule
+    /// a verified cookie naming no alive worker drops the request. The
+    /// request's ingress face decides the To-tag rule
     /// ([`ProxyCore::admits_as_new`]).
     pub(super) async fn cookie_target(
         &self,

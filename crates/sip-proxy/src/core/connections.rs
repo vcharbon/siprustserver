@@ -113,7 +113,7 @@ impl Whose {
 
 impl ProxyCore {
     /// Whom the request `msg`, forwarded to `target` on `egress`, is for or from; `stated`
-    /// is the cookie its Route carried, or the one its CANCEL goes by. One that opens a call
+    /// is the cookie its CANCEL goes by, or the one its Route carried. One that opens a call
     /// is for one worker alone: another would call a second time.
     pub(in crate::core) fn whose_request(
         &self,
