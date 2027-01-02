@@ -51,7 +51,7 @@ impl ConnectNow {
 
     /// Want a connect begun at `since` or after: one that already began then
     /// is it, else the next one, made as soon as the one in flight ended and
-    /// the pace of [`Asks::due`] allows. Its end is read on
+    /// the pace of `Asks::due` allows. Its end is read on
     /// [`PullerStatus`](super::PullerStatus).
     pub fn want(&self, since: Instant) {
         self.wanted.send_if_modified(|wanted| {
