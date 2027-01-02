@@ -135,7 +135,6 @@ impl Scene {
             outsides,
             workers: told,
             limits: LinkLimits::DEFAULT,
-            clock: Clock::test_at(0),
         };
         let links = ProxyLinks::open(streams, opts);
         advance_settled(Duration::from_millis(20)).await;

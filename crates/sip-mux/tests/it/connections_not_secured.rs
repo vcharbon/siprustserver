@@ -44,8 +44,8 @@ async fn tried(securing: Unsecured, listens: bool) -> (Vec<serde_json::Value>, u
     let party = ConnectedParty { at: called(), securing: Arc::new(securing), listens };
     let over = OverConnections::new(sim.clone(), vec![party], Clock::test_at(0)).expect("one");
     let specs = vec![EndpointSpec { addr: called(), role: Role::Callee }];
-    let (correlation, clock) = (Correlation::header("X-Corr"), Clock::test_at(0));
-    let core = MuxCore::bind_on(&over, specs, correlation, 64, 8, RECV, clock).await;
+    let correlation = Correlation::header("X-Corr");
+    let core = MuxCore::bind_on(&over, specs, correlation, 64, 8, RECV).await;
     let core = core.expect("binds");
     let from = "192.0.2.9:5071".parse().expect("an address");
     let opts = BindStreamOpts::new(BindUdpOpts::new(from, 16));

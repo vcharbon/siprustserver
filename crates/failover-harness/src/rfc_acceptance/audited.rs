@@ -46,7 +46,7 @@ pub(super) fn with_unread_sends_lost(
                     bind_key: taker,
                     disposition: RecvDisposition::LossModel,
                     wire: WireStamp::of_bytes(&e.raw),
-                    packet: UdpPacket::unparsed(e.raw, e.from, e.sent_ms),
+                    packet: UdpPacket::unparsed(e.raw, e.from, None),
                 }
             } else {
                 shared.contains(taker.as_str()).then_some(())?;

@@ -54,9 +54,8 @@ impl Mixed {
             EndpointSpec { addr: callers(), role: Role::Caller },
             EndpointSpec { addr: called(), role: Role::Callee },
         ];
-        let clock = Clock::test_at(0);
         let correlation = Correlation::header("X-Corr");
-        let core = MuxCore::bind_on(&over, specs, correlation, 64, 8, RECV, clock).await;
+        let core = MuxCore::bind_on(&over, specs, correlation, 64, 8, RECV).await;
         let core = core.expect("binds");
         over.connected(&core).await.expect("connected");
         Self { core, over, tcp, udp, sim }

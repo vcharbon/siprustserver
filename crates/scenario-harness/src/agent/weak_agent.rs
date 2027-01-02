@@ -6,7 +6,6 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use sip_clock::Clock;
 use sip_message::SipMessage;
 use sip_net::UdpEndpoint;
 
@@ -38,7 +37,6 @@ pub(crate) struct WeakAgent {
     answers_as: Party,
     serves: &'static str,
     advertised: Arc<Mutex<Option<SocketAddr>>>,
-    arrivals: Option<Clock>,
     voice: AgentVoice,
     writes: Arc<Mutex<Writes>>,
     contact_form: Arc<Mutex<crate::contact_form::ContactForm>>,
@@ -64,7 +62,6 @@ impl WeakAgent {
             answers_as: self.answers_as,
             serves: self.serves,
             advertised: self.advertised.clone(),
-            arrivals: self.arrivals.clone(),
             voice: self.voice.clone(),
             writes: self.writes.clone(),
             contact_form: self.contact_form.clone(),
@@ -92,7 +89,6 @@ impl Agent {
             answers_as: self.answers_as,
             serves: self.serves,
             advertised: self.advertised.clone(),
-            arrivals: self.arrivals.clone(),
             voice: self.voice.clone(),
             writes: self.writes.clone(),
             contact_form: self.contact_form.clone(),

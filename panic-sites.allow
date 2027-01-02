@@ -22,7 +22,6 @@ crates/metric-values/src/open.rs 7
 crates/observe/src/panic_report.rs 1
 crates/observe/src/rate_draw.rs 1
 crates/sip-net/src/capture.rs 1
-crates/sip-net/src/types.rs 1
 crates/sip-proxy/src/cancel_lru.rs 1
 crates/sip-proxy/src/core/builder.rs 1
 crates/sip-proxy/src/registry/simulated.rs 1

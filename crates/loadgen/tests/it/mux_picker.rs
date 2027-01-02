@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use b2bua_harness::settle_until;
 use loadgen::{prefix_leg_picker, CallRouting, Correlation, EndpointSpec, LegInfo, MuxCore, Role};
-use sip_clock::Clock;
 use sip_net::{BindUdpOpts, SignalingNetwork};
 use tokio::net::UdpSocket;
 
@@ -38,7 +37,6 @@ async fn loadgen_mux_picker_disambiguates_shared_socket() {
         256,
         10,
         RECV,
-        Clock::system(),
     )
     .await
     .unwrap();
@@ -99,7 +97,6 @@ async fn loadgen_mux_prefix_picker_shares_callee_port() {
         256,
         10,
         RECV,
-        Clock::system(),
     )
     .await
     .unwrap();

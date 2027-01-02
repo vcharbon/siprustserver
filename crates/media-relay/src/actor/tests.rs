@@ -74,7 +74,7 @@ async fn call_on(actor: &mut Actor, session: SessionId) -> PortPair {
 /// An RTP datagram from Alice, read on `port` by its current bind now.
 fn from_alice(actor: &Actor, port: u16) -> Arrival {
     let generation = actor.ports.get(&port).unwrap().generation;
-    let packet = UdpPacket::unparsed(vec![0x80; 172], ALICE.parse().unwrap(), 0);
+    let packet = UdpPacket::unparsed(vec![0x80; 172], ALICE.parse().unwrap(), None);
     Arrival { port, generation, read_at: Instant::now(), packet }
 }
 

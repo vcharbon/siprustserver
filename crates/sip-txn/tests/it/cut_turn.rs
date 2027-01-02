@@ -4,7 +4,6 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
 
 use async_trait::async_trait;
 use call::TxnKind;
@@ -61,10 +60,6 @@ impl UdpEndpoint for PanicsOnSend {
 
     fn queue_depth(&self) -> usize {
         self.inner.queue_depth()
-    }
-
-    fn arrival_age(&self, arrival_ms: u64) -> Duration {
-        self.inner.arrival_age(arrival_ms)
     }
 
     fn queue_max(&self) -> usize {

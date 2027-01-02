@@ -150,7 +150,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use scenario_harness::SystemSides;
-use sip_clock::Clock;
 use sip_net::queue::PacketQueue;
 use sip_net::{BindUdpOpts, RealSignalingNetwork, SignalingNetwork, UdpEndpoint};
 // Monotonic time rides `tokio::time` so the pending-slot deadlines and the reap
@@ -309,9 +308,6 @@ pub(crate) struct MuxSocket {
     pub(crate) correlation: Correlation,
     pub(crate) queue_max: usize,
     pub(crate) stats: Arc<MuxStats>,
-    /// The shared loadgen clock — stamps inbound `UdpPacket::arrival_ms` (ordering
-    /// hint only; `seq` is the authority) so the mux reads no raw `SystemTime`.
-    pub(crate) clock: Clock,
     /// What the mux does with a request that reaches no known dialog.
     pub(crate) strays: Arc<Strays>,
     /// The runtime that drives the endpoint: a connection a call opens is every call's, and
@@ -365,7 +361,6 @@ impl MuxCore {
         queue_max: usize,
         orphan_sample_cap: usize,
         pending_ttl: Duration,
-        clock: Clock,
     ) -> std::io::Result<Arc<Self>> {
         Self::bind_on(
             &RealSignalingNetwork::new(),
@@ -374,7 +369,6 @@ impl MuxCore {
             queue_max,
             orphan_sample_cap,
             pending_ttl,
-            clock,
         )
         .await
     }
@@ -397,7 +391,6 @@ impl MuxCore {
         queue_max: usize,
         orphan_sample_cap: usize,
         pending_ttl: Duration,
-        clock: Clock,
     ) -> std::io::Result<Arc<Self>> {
         let stats = Arc::new(MuxStats::new(orphan_sample_cap));
         let strays = Arc::new(Strays::default());
@@ -414,7 +407,6 @@ impl MuxCore {
                 })?);
             buffers::warn_if_clamped(endpoint.as_ref());
             let local = endpoint.local_addr();
-            let clock = clock.clone();
             let mux = Arc::new_cyclic(|weak: &std::sync::Weak<MuxSocket>| {
                 let dispatcher = tokio::spawn(demux::dispatch_loop(weak.clone(), endpoint.clone()));
                 MuxSocket {
@@ -425,7 +417,6 @@ impl MuxCore {
                     correlation: correlation.clone(),
                     queue_max,
                     stats: stats.clone(),
-                    clock,
                     strays: strays.clone(),
                     runtime: tokio::runtime::Handle::current(),
                     _dispatcher: dispatcher,

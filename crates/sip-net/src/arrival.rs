@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use sip_message::parser::Framing;
 use sip_message::{Bytes, SipParser, Transport};
+use tokio::time::Instant;
 
 use crate::parse_guard::{parse_datagram, ParseOutcome};
 use crate::stream::PeerIdentity;
@@ -83,11 +84,11 @@ impl Arrival {
         self.parsed.as_deref()
     }
 
-    /// The queued packet: the datagram from `src` stamped `arrival_ms`, with
+    /// The queued packet: the datagram from `src`, arrived at `arrived`, with
     /// its parse when one was made.
-    pub fn into_packet(self, src: SocketAddr, arrival_ms: u64) -> UdpPacket {
+    pub fn into_packet(self, src: SocketAddr, arrived: Instant) -> UdpPacket {
         let peer = self.connection.and_then(|carrier| carrier.peer);
-        UdpPacket { parsed: self.parsed, peer, ..UdpPacket::unparsed(self.raw, src, arrival_ms) }
+        UdpPacket { parsed: self.parsed, peer, ..UdpPacket::unparsed(self.raw, src, Some(arrived)) }
     }
 }
 
@@ -143,7 +144,9 @@ mod tests {
         assert!(matches!(arrival.parse(&parser), Ok(Ok(SipMessage::Request(_)))));
         assert!(matches!(arrival.parse(&parser), Ok(Ok(SipMessage::Request(_)))));
         assert_eq!(parser.0.load(Ordering::Relaxed), 1, "one parse per datagram");
-        let packet = arrival.into_packet(src(), 7);
+        let now = Instant::now();
+        let packet = arrival.into_packet(src(), now);
+        assert_eq!(packet.arrived, Some(now));
         assert_eq!(&packet.raw[..], OPTIONS);
         assert!(matches!(packet.parsed.as_deref(), Some(Ok(Ok(SipMessage::Request(_))))));
     }
@@ -163,7 +166,7 @@ mod tests {
 
     #[test]
     fn a_datagram_no_hook_parsed_is_queued_unparsed() {
-        let packet = Arrival::new(Bytes::from_static(OPTIONS)).into_packet(src(), 7);
+        let packet = Arrival::new(Bytes::from_static(OPTIONS)).into_packet(src(), Instant::now());
         assert_eq!(packet.parsed, None);
     }
 }

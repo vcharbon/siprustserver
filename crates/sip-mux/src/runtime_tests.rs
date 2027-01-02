@@ -95,7 +95,6 @@ fn cells_on_runtimes_of_their_own_share_the_batch_runtimes_sockets() {
             64,
             8,
             RECV,
-            Clock::system(),
         ))
         .unwrap();
     let caller = core.local_addr(callers).unwrap();

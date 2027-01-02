@@ -212,10 +212,6 @@ impl UdpEndpoint for SubEndpoint {
         own + self.shared.queue_depth()
     }
 
-    fn arrival_age(&self, arrival_ms: u64) -> std::time::Duration {
-        self.shared.arrival_age(arrival_ms)
-    }
-
     fn queue_max(&self) -> usize {
         self.shared.queue_max()
     }
@@ -361,13 +357,12 @@ impl<'h> CalleeGroupBuilder<'h> {
         // as one peer, exactly as they land on the wire.
         self.harness.register_lane(self.addr, lane_name.clone(), NetworkTag::Ext);
 
-        let arrivals = sip_clock::Clock::system();
         let opts = BindUdpOpts::new(self.addr, self.queue_max).with_roles(self.roles);
         let opts = BindUdpOpts { pre_ingress: self.pre_ingress, ..opts };
         let ep = self
             .harness
             .network()
-            .bind_udp(opts.with_clock(arrivals.clone()))
+            .bind_udp(opts)
             .await
             .unwrap_or_else(|e| panic!("callee-group bind {} failed: {e}", self.addr));
         let shared: Arc<dyn UdpEndpoint> = Arc::from(ep);
@@ -419,7 +414,6 @@ impl<'h> CalleeGroupBuilder<'h> {
                 answers_as: crate::Party::Callee,
                 serves: sip_message::generators::B2BUA_ALLOW,
                 advertised: std::sync::Arc::default(),
-                arrivals: Some(arrivals.clone()),
                 voice: self.harness.agent_voice(),
                 writes: Default::default(),
                 contact_form: Default::default(),
@@ -458,9 +452,6 @@ mod tests {
         }
         fn queue_depth(&self) -> usize {
             0
-        }
-        fn arrival_age(&self, _: u64) -> Duration {
-            Duration::ZERO
         }
         fn queue_max(&self) -> usize {
             0

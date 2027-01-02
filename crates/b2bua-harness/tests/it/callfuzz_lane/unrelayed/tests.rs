@@ -55,7 +55,7 @@ fn answered() -> Vec<Step> {
 /// The events of one datagram: it leaves its sender and reaches its taker.
 fn recorded(at_ms: u64, (src, to, raw): Step) -> [Stamped<SignalingNetworkEvent>; 2] {
     let raw = raw.into_bytes();
-    let packet = UdpPacket::unparsed(raw.clone(), src.parse().unwrap(), 0);
+    let packet = UdpPacket::unparsed(raw.clone(), src.parse().unwrap(), None);
     let wire = WireStamp::of_bytes(&raw);
     let received = SignalingNetworkEvent::RecvItem {
         bind_key: to.to_string(),

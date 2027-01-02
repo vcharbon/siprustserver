@@ -53,9 +53,6 @@ impl UdpEndpoint for Sent {
     fn queue_depth(&self) -> usize {
         0
     }
-    fn arrival_age(&self, _: u64) -> std::time::Duration {
-        std::time::Duration::ZERO
-    }
     fn queue_max(&self) -> usize {
         0
     }
@@ -84,9 +81,6 @@ impl UdpEndpoint for SentHandle {
     }
     fn queue_depth(&self) -> usize {
         self.0.queue_depth()
-    }
-    fn arrival_age(&self, arrival_ms: u64) -> std::time::Duration {
-        self.0.arrival_age(arrival_ms)
     }
     fn queue_max(&self) -> usize {
         self.0.queue_max()

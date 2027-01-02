@@ -127,7 +127,6 @@ async fn setup_fake_on(
         256,
         8,
         RECV,
-        clock.clone(),
     )
     .await
     .unwrap();

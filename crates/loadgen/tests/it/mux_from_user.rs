@@ -12,7 +12,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use loadgen::{CallRouting, Correlation, EndpointSpec, MuxCore, Role};
-use sip_clock::Clock;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 
@@ -72,7 +71,6 @@ async fn setup(
         64,
         8,
         RECV,
-        Clock::test_at(0),
     )
     .await
     .unwrap();
@@ -108,7 +106,6 @@ async fn a_layout_with_every_role_on_one_address_opens_one_endpoint() {
         64,
         8,
         RECV,
-        Clock::test_at(0),
     )
     .await;
     assert!(core.is_ok(), "a shared layout must open, got {:?}", core.err());
@@ -392,7 +389,6 @@ async fn the_first_spec_role_is_the_default_for_undeclared_binds() {
         64,
         8,
         RECV,
-        Clock::test_at(0),
     )
     .await
     .unwrap();
@@ -420,7 +416,6 @@ async fn port_zero_specs_on_one_requested_address_open_one_socket() {
         64,
         8,
         RECV,
-        Clock::system(),
     )
     .await
     .unwrap();

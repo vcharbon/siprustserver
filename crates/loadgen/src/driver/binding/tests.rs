@@ -87,7 +87,6 @@ async fn a_2xx_to_an_early_request_that_left_behind_the_uas_final_is_a_finding()
         64,
         0,
         RECV,
-        clock.clone(),
     )
     .await
     .unwrap();
@@ -155,7 +154,6 @@ async fn a_leg_told_apart_by_its_address_waits_out_another_that_rings() {
         64,
         0,
         RECV,
-        clock.clone(),
     )
     .await
     .unwrap();

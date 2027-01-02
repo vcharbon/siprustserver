@@ -6,7 +6,6 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use sip_clock::Clock;
 use sip_message::sniff::header_value;
 use sip_mux::{Correlation, EndpointSpec, MuxCore, Role};
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
@@ -47,7 +46,6 @@ impl Scene {
             64,
             8,
             RECV,
-            Clock::test_at(0),
         )
         .await
         .unwrap();

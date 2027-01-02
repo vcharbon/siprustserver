@@ -40,7 +40,7 @@ fn lost(msg: &[u8]) -> SignalingNetworkEvent {
 fn delivered(msg: &[u8]) -> SignalingNetworkEvent {
     SignalingNetworkEvent::RecvItem {
         bind_key: PARTY.to_string(),
-        packet: UdpPacket::unparsed(msg.to_vec(), addr(PEER), 0),
+        packet: UdpPacket::unparsed(msg.to_vec(), addr(PEER), None),
         disposition: RecvDisposition::Delivered,
         wire: WireStamp::of_bytes(msg),
     }

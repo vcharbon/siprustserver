@@ -75,8 +75,8 @@ impl Connected {
         let over = OverConnections::new(sim.clone(), vec![party], Clock::test_at(0));
         let over = over.expect("apart");
         let specs = vec![EndpointSpec { addr: called(), role: Role::Callee }];
-        let (correlation, clock) = (Correlation::header("X-Corr"), Clock::test_at(0));
-        let core = MuxCore::bind_on(&over, specs, correlation, 64, 8, RECV, clock).await;
+        let correlation = Correlation::header("X-Corr");
+        let core = MuxCore::bind_on(&over, specs, correlation, 64, 8, RECV).await;
         let core = core.expect("binds");
         over.connected(&core).await.expect("connected");
         Self { sim, system, core, over }

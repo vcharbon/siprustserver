@@ -64,7 +64,6 @@ async fn setup(base: u16) -> (Harness, B2buaSut, Arc<MuxCore>, Arc<MuxTransport>
         256,
         1,
         RECV,
-        clock.clone(),
     )
     .await
     .unwrap();

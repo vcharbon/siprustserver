@@ -77,7 +77,7 @@ fn dials(call: &str) -> UdpPacket {
          To: <sip:bob@example.com>\r\nCall-ID: {call}\r\nCSeq: 1 INVITE\r\n\
          Contact: <sip:svc@192.0.2.99>\r\nContent-Length: 0\r\n\r\n"
     );
-    UdpPacket::unparsed(invite.into_bytes(), at(WORKER), 0)
+    UdpPacket::unparsed(invite.into_bytes(), at(WORKER), None)
 }
 
 /// The registry panics as a request is routed and again as its call is read: the request is

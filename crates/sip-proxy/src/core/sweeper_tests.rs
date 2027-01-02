@@ -30,9 +30,6 @@ impl UdpEndpoint for PendingEndpoint {
     fn queue_depth(&self) -> usize {
         0
     }
-    fn arrival_age(&self, _: u64) -> std::time::Duration {
-        std::time::Duration::ZERO
-    }
     fn queue_max(&self) -> usize {
         0
     }
@@ -117,9 +114,6 @@ impl UdpEndpoint for DrainOnceEndpoint {
     fn queue_depth(&self) -> usize {
         0
     }
-    fn arrival_age(&self, _: u64) -> std::time::Duration {
-        std::time::Duration::ZERO
-    }
     fn queue_max(&self) -> usize {
         0
     }
@@ -128,20 +122,21 @@ impl UdpEndpoint for DrainOnceEndpoint {
     }
 }
 
-/// The recv loop records every dequeued packet's age (`now_ms −
-/// arrival_ms`) into the shared [`IntakeAgeRecorder`] — the max wins, and a
-/// malformed (dropped-silently) datagram still counts: the signal measures
-/// intake queueing, not parse outcomes. `Clock::test_at(0)` rides the
-/// paused tokio timeline, so the advance below IS the packets' age.
+/// The recv loop records every dequeued packet's age into the shared
+/// [`IntakeAgeRecorder`] — the max wins, and a malformed (dropped-silently)
+/// datagram still counts: the signal measures intake queueing, not parse
+/// outcomes. A packet that states no arrival has no age.
 #[tokio::test(start_paused = true)]
 async fn run_records_packet_age_at_dequeue() {
-    let clock = Clock::test_at(0);
-    for _ in 0..7 {
-        tokio::time::advance(Duration::from_millis(100)).await;
-    }
+    let start = tokio::time::Instant::now();
+    tokio::time::advance(Duration::from_millis(700)).await;
+    let malformed =
+        |arrived| UdpPacket::unparsed(&b"not-sip"[..], "127.0.0.1:9999".parse().unwrap(), arrived);
+    let after = |ms| Some(start + Duration::from_millis(ms));
     let ep = DrainOnceEndpoint(Mutex::new(vec![
-        UdpPacket::unparsed(&b"not-sip"[..], "127.0.0.1:9999".parse().unwrap(), 200),
-        UdpPacket::unparsed(&b"not-sip"[..], "127.0.0.1:9999".parse().unwrap(), 500),
+        malformed(after(200)),
+        malformed(after(500)),
+        malformed(None),
     ]));
     let recorder = IntakeAgeRecorder::default();
 
@@ -149,7 +144,6 @@ async fn run_records_packet_age_at_dequeue() {
         Arc::new(ForwardAllStrategy::new(ProxyAddr::new("10.0.0.2", 5070)));
     let registry: Arc<dyn WorkerRegistry> = Arc::new(StaticWorkerRegistry::from_entries(vec![]));
     let core = ProxyCoreBuilder::for_test(ProxyAddr::new("127.0.0.1", 5060), strategy, registry)
-        .clock(clock)
         .intake_age(recorder.clone())
         .build(Box::new(ep));
 
@@ -157,48 +151,6 @@ async fn run_records_packet_age_at_dequeue() {
 
     assert_eq!(recorder.drain_max(), 500, "the window max is the OLDEST packet's dequeue age");
     assert_eq!(recorder.drain_max(), 0, "drained — no new traffic reads 0");
-}
-
-/// The arrival stamp and the dequeue reading are ONE timeline. A `Clock`
-/// anchored far from raw wall time — the wall-vs-monotonic divergence a
-/// long-lived host accumulates — must not surface as intake age, or an
-/// idle proxy reads critically overloaded and sheds every new call.
-#[tokio::test(start_paused = true)]
-async fn intake_age_is_immune_to_wall_versus_monotonic_divergence() {
-    use sip_net::types::BindUdpOpts;
-    use sip_net::SignalingNetwork;
-    use sip_net_testkit::SimulatedSignalingNetwork;
-
-    use crate::self_gate::AGE_CRITICAL_MS;
-
-    let clock = Clock::test_at(sip_clock::raw_system_wall_ms() + 20 * AGE_CRITICAL_MS as i64);
-
-    let net = SimulatedSignalingNetwork::new(1);
-    let uas: SocketAddr = "127.0.0.1:5061".parse().unwrap();
-    let uac = net
-        .bind_udp(BindUdpOpts::new("127.0.0.1:5062".parse().unwrap(), 8).with_clock(clock.clone()))
-        .await
-        .unwrap();
-    let ingress = net.bind_udp(BindUdpOpts::new(uas, 8).with_clock(clock.clone())).await.unwrap();
-    uac.send_to(b"not-sip", uas).await.unwrap();
-    let pkt = ingress.recv().await.expect("the fabric delivers one datagram");
-
-    let recorder = IntakeAgeRecorder::default();
-    let strategy: Arc<dyn RoutingStrategy> =
-        Arc::new(ForwardAllStrategy::new(ProxyAddr::new("10.0.0.2", 5070)));
-    let registry: Arc<dyn WorkerRegistry> = Arc::new(StaticWorkerRegistry::from_entries(vec![]));
-    ProxyCoreBuilder::for_test(ProxyAddr::new("127.0.0.1", 5060), strategy, registry)
-        .clock(clock)
-        .intake_age(recorder.clone())
-        .build(Box::new(DrainOnceEndpoint(Mutex::new(vec![pkt]))))
-        .run()
-        .await;
-
-    let age = recorder.drain_max();
-    assert!(
-        age < AGE_CRITICAL_MS,
-        "an unqueued packet must age well under {AGE_CRITICAL_MS} ms whatever the wall/monotonic divergence, got {age} ms",
-    );
 }
 
 /// Per-peer metric classification: a destination that resolves to a known

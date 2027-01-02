@@ -7,7 +7,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sip_clock::Clock;
 use sip_message::{Bytes, Transport};
 use tokio::runtime::Handle;
 use tokio::sync::Semaphore;
@@ -54,7 +53,6 @@ pub(super) struct Shared {
     pub pre_ingress: Option<PreIngressHook>,
     unreached: OnceLock<UnreachedTap>,
     signs: OnceLock<PeerTap>,
-    pub clock: Clock,
     pub securing: Option<Arc<dyn Securing>>,
     zone_of: Option<TrustZoneOf>,
     securing_on: Handle,
@@ -519,7 +517,6 @@ impl StreamEndpoint {
             pre_ingress: bind.pre_ingress,
             unreached: OnceLock::new(),
             signs: OnceLock::new(),
-            clock: bind.clock,
             securing,
             zone_of,
             securing_on: securing_on.unwrap_or_else(Handle::current),
@@ -697,10 +694,6 @@ impl UdpEndpoint for StreamEndpoint {
 
     fn queue_wait(&self) -> Duration {
         self.shared.inbound.load().wait
-    }
-
-    fn arrival_age(&self, arrival_ms: u64) -> Duration {
-        crate::types::arrival_age(arrival_ms, &self.shared.clock)
     }
 
     fn queue_max(&self) -> usize {

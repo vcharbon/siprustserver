@@ -294,7 +294,6 @@ impl OutsideFaces {
             outsides: self.faces.iter().map(OutsideFace::outside).collect(),
             workers: shared.registry.places(),
             limits: links.limits,
-            clock: shared.clock.clone(),
         };
         let links = ProxyLinks::open(Arc::new(links.limits.sockets()), opts);
         for (face, (name, listener)) in self.faces.iter().zip(&listeners) {
@@ -342,9 +341,7 @@ impl OutsideFaces {
                 shared.parser.clone(),
             ),
         };
-        let bind = BindUdpOpts::new(face.address, face.queue_max)
-            .with_pre_ingress(hook)
-            .with_clock(shared.clock.clone());
+        let bind = BindUdpOpts::new(face.address, face.queue_max).with_pre_ingress(hook);
         let opts =
             BindStreamOpts::new(bind).with_limits(face.limits).counted_in(self.traffic.clone());
         let securing_on = face.securing.as_ref().map(|_| runtime::securing()).transpose()?;

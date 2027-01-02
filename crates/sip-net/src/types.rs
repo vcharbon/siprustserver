@@ -8,10 +8,9 @@
 use std::collections::HashSet;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::Duration;
 
-use sip_clock::Clock;
 use sip_message::Bytes;
+use tokio::time::Instant;
 
 use crate::arrival::Arrival;
 use crate::parse_guard::ParseOutcome;
@@ -145,15 +144,9 @@ impl From<PeerName> for PeerAt {
 pub struct UdpPacket {
     pub raw: Bytes,
     pub src: SocketAddr,
-    /// Arrival timestamp (ms) on the binding endpoint's [`BindUdpOpts::clock`]
-    /// timeline. Behavioural input — the proxy ages dequeued packets off it to
-    /// drive the self-gate's ELU arm — so an age MUST be taken against that
-    /// same monotonic-anchored `Clock`: differencing it against a raw
-    /// `SystemTime` reading folds unbounded wall-vs-monotonic drift into it.
-    /// The endpoint reads it so
-    /// ([`UdpEndpoint::arrival_age`](crate::UdpEndpoint::arrival_age)). `0`
-    /// states no arrival.
-    pub arrival_ms: u64,
+    /// The instant the endpoint read it off the network, on the runtime's clock:
+    /// its age is what elapsed since. `None` states no arrival.
+    pub arrived: Option<Instant>,
     /// The parse of `raw` a pre-ingress hook made on the receive path
     /// ([`Arrival::parse`]). The consumer takes it and parses `raw` itself
     /// only when it is `None`, so a datagram is parsed once.
@@ -190,13 +183,13 @@ pub struct UdpPacket {
 }
 
 impl UdpPacket {
-    /// The datagram `raw` from `src` stamped `arrival_ms`, with no parse,
+    /// The datagram `raw` from `src` that arrived at `arrived`, with no parse,
     /// no place and no connection.
-    pub fn unparsed(raw: impl Into<Bytes>, src: SocketAddr, arrival_ms: u64) -> Self {
+    pub fn unparsed(raw: impl Into<Bytes>, src: SocketAddr, arrived: Option<Instant>) -> Self {
         Self {
             raw: raw.into(),
             src,
-            arrival_ms,
+            arrived,
             parsed: None,
             place: None,
             connection: None,
@@ -209,18 +202,6 @@ impl UdpPacket {
             queued: QueuePlace::default(),
         }
     }
-}
-
-/// How long before `clock`'s reading now a datagram stamped `arrival_ms` on it
-/// ([`UdpPacket::arrival_ms`]) arrived. Zero for `0`, which states no arrival,
-/// and for a stamp ahead of the reading. The stamp and the reading are whole
-/// milliseconds, so the age is within 1 ms of the time passed, over or under.
-pub fn arrival_age(arrival_ms: u64, clock: &Clock) -> Duration {
-    if arrival_ms == 0 {
-        return Duration::ZERO;
-    }
-    let now_ms = u64::try_from(clock.now_ms()).unwrap_or(0);
-    Duration::from_millis(now_ms.saturating_sub(arrival_ms))
 }
 
 /// How an inbound datagram fared at the receiving endpoint's inbox, recorded on
@@ -467,15 +448,11 @@ pub struct BindUdpOpts {
     /// [`UdpEndpointCounters::kernel_rx_dropped`]. Honored by the real impl
     /// only.
     pub recv_buffer_bytes: Option<usize>,
-    /// Timeline this endpoint stamps [`UdpPacket::arrival_ms`] on. Share the
-    /// process `Clock` with whoever ages those packets: two `Clock`s differ by
-    /// a constant, a raw wall reading diverges from one without bound.
-    pub clock: Clock,
 }
 
 impl BindUdpOpts {
     /// Minimal opts: an address and a bounded inbound queue, no pre-ingress
-    /// hook, default roles, own arrival clock.
+    /// hook, default roles.
     pub fn new(addr: SocketAddr, queue_max: usize) -> Self {
         Self {
             addr,
@@ -486,7 +463,6 @@ impl BindUdpOpts {
             lane_label: None,
             send_buffer_bytes: None,
             recv_buffer_bytes: None,
-            clock: Clock::system(),
         }
     }
 
@@ -499,13 +475,6 @@ impl BindUdpOpts {
     /// Request `SO_RCVBUF` of `bytes` (see the `recv_buffer_bytes` field).
     pub fn with_recv_buffer(mut self, bytes: usize) -> Self {
         self.recv_buffer_bytes = Some(bytes);
-        self
-    }
-
-    /// Stamp arrivals on `clock` (see the `clock` field) — the bind seam a
-    /// consumer that ages packets uses to sit on one timeline with them.
-    pub fn with_clock(mut self, clock: Clock) -> Self {
-        self.clock = clock;
         self
     }
 
@@ -726,19 +695,5 @@ mod send_error_tests {
             SendErrorKind::Other.label(),
         ];
         assert_eq!(labels.len(), std::collections::HashSet::from(labels).len());
-    }
-}
-
-#[cfg(test)]
-mod arrival_age_tests {
-    use super::*;
-
-    #[test]
-    fn a_stamp_ages_on_its_clock_and_none_or_one_ahead_of_it_ages_nothing() {
-        let clock = Clock::test_at(10_000);
-        let past = arrival_age(7_000, &clock);
-        assert!((3_000..4_000).contains(&past.as_millis()), "{past:?}");
-        assert_eq!(arrival_age(0, &clock), Duration::ZERO, "no stamp");
-        assert_eq!(arrival_age(3_600_000, &clock), Duration::ZERO, "ahead of the clock");
     }
 }

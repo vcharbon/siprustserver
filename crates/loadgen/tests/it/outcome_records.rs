@@ -193,7 +193,6 @@ async fn against_a_peer_silent_after_its_100(
         64,
         8,
         RECV,
-        clock.clone(),
     )
     .await
     .unwrap();

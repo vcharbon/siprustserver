@@ -84,8 +84,10 @@ impl ProxyCore {
                 return Handled::Taken;
             }
         };
-        let now_ms = self.now_ms();
-        self.intake_age.record(now_ms.saturating_sub(pkt.arrival_ms));
+        if let Some(arrived) = pkt.arrived {
+            let waited_ms = arrived.elapsed().as_millis();
+            self.intake_age.record(u64::try_from(waited_ms).unwrap_or(u64::MAX));
+        }
         self.metrics.record_face_ingress(face);
         let UdpPacket { raw, src, parsed, unreached: is_given_back, handed, .. } = pkt;
         if let Some(handed) = handed {
@@ -105,7 +107,7 @@ impl ProxyCore {
         let msg = match parsed {
             Ok(Ok(msg)) => msg,
             Ok(Err(error)) => {
-                crate::refused_sample::sample(src, &error, &raw, now_ms);
+                crate::refused_sample::sample(src, &error, &raw, self.now_ms());
                 self.refuse_unparsed(&error, arrival).await;
                 return Handled::Taken;
             }

@@ -68,9 +68,8 @@ impl Owner {
     /// nothing: still `Trying`, or seeded `Proceeding` with no provisional
     /// cached. It then stands `Proceeding` with the 100 cached for a
     /// retransmitted INVITE (§17.2.1). A 100 whose delay reads under 1 ms
-    /// echoes the INVITE's `Timestamp` as it is; any other states the delay,
-    /// good to 1 ms ([`arrival_age`](sip_net::types::arrival_age)). `true` when
-    /// the 100 left.
+    /// echoes the INVITE's `Timestamp` as it is; any other states the whole
+    /// milliseconds passed. `true` when the 100 left.
     pub(super) async fn send_first_trying(&mut self, homes: &Homes, id: ServerTxnId<'_>) -> bool {
         let Some(txn) = self.server(id) else { return false };
         let silent = match txn.state {

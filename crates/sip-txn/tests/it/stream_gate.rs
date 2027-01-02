@@ -163,7 +163,7 @@ async fn the_link_of_a_front_proxy_is_read_past_the_share_of_connections() {
             .expect("the home is served");
 
     let (_told, workers) = watch::channel(Arc::from([addr(B2BUA)]));
-    let opts = ProxyLinksOpts { local: addr(PEER), outsides, workers, limits, clock };
+    let opts = ProxyLinksOpts { local: addr(PEER), outsides, workers, limits };
     let link = ProxyLinks::open(streams(), opts).endpoints().remove(0);
     elapse_ms(50).await;
     send_infos(&*link, &names("linked", QUEUE - 1)).await;

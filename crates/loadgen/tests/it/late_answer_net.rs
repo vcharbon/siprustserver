@@ -109,7 +109,6 @@ async fn a_retransmitted_rejected_invite_draws_its_486_and_its_ack_is_absorbed()
         64,
         8,
         RECV,
-        sip_clock::Clock::test_at(0),
     )
     .await
     .unwrap();
@@ -166,7 +165,6 @@ async fn a_rejected_invite_acked_during_the_call_is_not_answered_again() {
         64,
         8,
         RECV,
-        sip_clock::Clock::test_at(0),
     )
     .await
     .unwrap();

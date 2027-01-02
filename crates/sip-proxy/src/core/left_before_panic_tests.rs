@@ -97,7 +97,7 @@ fn asks(transport: Transport, method: &str, route: &str) -> UdpPacket {
          Content-Length: 0\r\n\r\n"
     );
     let connection = (transport != Transport::Udp).then(|| ConnectionId::new(41));
-    UdpPacket { connection, ..UdpPacket::unparsed(request.into_bytes(), at(CALLER), 0) }
+    UdpPacket { connection, ..UdpPacket::unparsed(request.into_bytes(), at(CALLER), None) }
 }
 
 /// The Route by which a request names its worker to the proxy.
@@ -192,7 +192,7 @@ async fn a_panic_behind_a_message_given_to_another_proxy_draws_no_refusal() {
     let info = UdpPacket {
         connection: Some(ConnectionId::new(900)),
         meant_for: Some(Box::new(PeerAt { name, last_at: None, or_on: Vec::new() })),
-        ..UdpPacket::unparsed(info.into_bytes(), at(WORKER), 0)
+        ..UdpPacket::unparsed(info.into_bytes(), at(WORKER), None)
     };
     let sent = proxy.reads_inside(vec![info]).await;
     assert_eq!(metrics.handling_panics(), 1);

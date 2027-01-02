@@ -79,7 +79,6 @@ async fn rig(drop_rate: f64, watched: bool) -> Rig {
         64,
         0,
         RECV,
-        clock.clone(),
     )
     .await
     .unwrap();

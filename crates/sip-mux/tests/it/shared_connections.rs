@@ -62,7 +62,7 @@ fn party(batch: &tokio::runtime::Runtime, system: SocketAddr) -> (Arc<MuxCore>, 
     let over = OverConnections::new(fabric, parties, Clock::system()).expect("apart");
     let specs = vec![EndpointSpec { addr: at, role: Role::Callee }];
     let correlation = Correlation::header("X-Corr");
-    let bound = MuxCore::bind_on(&over, specs, correlation, 64, 8, OWED, Clock::system());
+    let bound = MuxCore::bind_on(&over, specs, correlation, 64, 8, OWED);
     (batch.block_on(bound).expect("binds"), at)
 }
 

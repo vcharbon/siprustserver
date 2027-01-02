@@ -70,7 +70,6 @@ async fn bind() -> (Arc<SimulatedSignalingNetwork>, Arc<MuxCore>, Box<dyn UdpEnd
         64,
         8,
         RECV,
-        sip_clock::Clock::test_at(0),
     )
     .await
     .unwrap();

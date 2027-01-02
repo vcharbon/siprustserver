@@ -42,7 +42,7 @@ fn proxy() -> Proxy {
 }
 
 fn read_from(source: &str, text: String) -> UdpPacket {
-    UdpPacket::unparsed(text.into_bytes(), at(source), 0)
+    UdpPacket::unparsed(text.into_bytes(), at(source), None)
 }
 
 /// The Via of the worker on a request of the leg `leg` of the call `call`.

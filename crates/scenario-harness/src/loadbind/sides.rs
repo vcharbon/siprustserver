@@ -53,7 +53,7 @@ mod tests {
             Arc::new(move |to, from| (to == party && from == own).then_some(side));
         let came = |to: SocketAddr, from: SocketAddr| SignalingNetworkEvent::RecvItem {
             bind_key: format!("{to}#bob"),
-            packet: UdpPacket::unparsed(b"INVITE".to_vec(), from, 0),
+            packet: UdpPacket::unparsed(b"INVITE".to_vec(), from, None),
             disposition: sip_net::RecvDisposition::Delivered,
             wire: WireStamp::of_bytes(b"INVITE"),
         };

@@ -70,7 +70,7 @@ fn taken_at(bind: &str, raw: String, src: &str, seq: u64) -> Stamped<SignalingNe
         bind_key: bind.to_string(),
         disposition: sip_net::types::RecvDisposition::Delivered,
         wire: sip_net_testkit::WireStamp::of_bytes(raw.as_bytes()),
-        packet: sip_net::types::UdpPacket::unparsed(raw.into_bytes(), src.parse().unwrap(), seq),
+        packet: sip_net::types::UdpPacket::unparsed(raw.into_bytes(), src.parse().unwrap(), None),
     };
     Stamped { event, seq, at_ms: seq }
 }

@@ -463,7 +463,7 @@ async fn the_sip_watch_is_handed_each_send_and_each_delivery() {
 fn audit_view_hides_consumption_markers_and_modeled_loss() {
     use sip_net::{RecvDisposition, UdpPacket};
     let pkt =
-        UdpPacket::unparsed(&b"BYE sip:x SIP/2.0\r\n"[..], "10.0.0.1:5060".parse().unwrap(), 7);
+        UdpPacket::unparsed(&b"BYE sip:x SIP/2.0\r\n"[..], "10.0.0.1:5060".parse().unwrap(), None);
     let item = |disposition| SignalingNetworkEvent::RecvItem {
         bind_key: "10.0.0.2:5060".to_string(),
         packet: pkt.clone(),

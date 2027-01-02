@@ -43,7 +43,6 @@ async fn a_send_the_loss_model_drops_is_recorded_lost() {
         64,
         4,
         Duration::from_secs(5),
-        Clock::test_at(0),
     )
     .await
     .unwrap();
@@ -147,7 +146,6 @@ async fn a_dropped_send_never_departs_and_its_resend_does() {
         64,
         4,
         Duration::from_secs(5),
-        Clock::test_at(0),
     )
     .await
     .unwrap();
@@ -174,7 +172,6 @@ async fn a_held_send_departs_when_its_hold_ends() {
         64,
         4,
         Duration::from_secs(5),
-        Clock::test_at(0),
     )
     .await
     .unwrap();
@@ -221,7 +218,6 @@ async fn a_stray_on_a_fresh_call_id_draws_its_answer_back() {
         64,
         4,
         Duration::from_secs(5),
-        Clock::test_at(0),
     )
     .await
     .unwrap();
@@ -264,7 +260,6 @@ async fn a_request_on_a_call_id_another_endpoint_holds_leaves_it_with_the_holder
         64,
         4,
         Duration::from_secs(5),
-        Clock::test_at(0),
     )
     .await
     .unwrap();
@@ -298,7 +293,6 @@ async fn a_uas_2xx_to_an_invite_is_held() {
         64,
         4,
         Duration::from_secs(5),
-        Clock::test_at(0),
     )
     .await
     .unwrap();

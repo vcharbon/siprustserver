@@ -144,7 +144,7 @@ async fn generated(fault: Fault, args: &[String], dir: &Path) {
     let callee = |port| EndpointSpec { addr: at(port), role: Role::Callee };
     let specs =
         vec![EndpointSpec { addr: at(6000), role: Role::Caller }, callee(6001), callee(6002)];
-    let core = MuxCore::bind_on(&*fabric, specs, correlation.clone(), 256, 8, RECV, clock.clone());
+    let core = MuxCore::bind_on(&*fabric, specs, correlation.clone(), 256, 8, RECV);
     let transport = MuxTransport {
         core: core.await.unwrap(),
         uac_addr: at(6000),

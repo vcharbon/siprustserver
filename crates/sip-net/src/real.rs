@@ -15,10 +15,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sip_clock::Clock;
 use sip_message::Bytes;
 use tokio::net::UdpSocket;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use crate::arrival::Arrival;
 use crate::fragmentation::pin_fragmentation;
@@ -111,7 +111,6 @@ impl SignalingNetwork for RealSignalingNetwork {
             queue.clone(),
             counters.clone(),
             opts.pre_ingress.clone(),
-            opts.clock.clone(),
         )));
 
         Ok(Box::new(RealEndpoint {
@@ -120,7 +119,6 @@ impl SignalingNetwork for RealSignalingNetwork {
             counters,
             local,
             queue_max: opts.queue_max,
-            clock: opts.clock,
             task,
         }))
     }
@@ -196,7 +194,6 @@ async fn recv_loop(
     queue: Arc<PacketQueue>,
     counters: Arc<Counters>,
     pre_ingress: Option<PreIngressHook>,
-    clock: Clock,
 ) {
     // However the pump ends — an abort, a panic — the queue closes, so the
     // endpoint's `recv()` resolves to None and the owner task can wind down. Without it the layer goes permanently DEAF — sends
@@ -235,8 +232,7 @@ async fn recv_loop(
                 }
             }
             action @ (PreIngressAction::Accept | PreIngressAction::AcceptAhead) => {
-                let arrival_ms = u64::try_from(clock.now_ms()).unwrap_or(0);
-                if queue.offer_as(&action, arrival.into_packet(src, arrival_ms)) {
+                if queue.offer_as(&action, arrival.into_packet(src, Instant::now())) {
                     counters.enqueued.fetch_add(1, Ordering::Relaxed);
                 } else {
                     counters.tail_dropped.fetch_add(1, Ordering::Relaxed);
@@ -275,8 +271,6 @@ struct RealEndpoint {
     counters: Arc<Counters>,
     local: SocketAddr,
     queue_max: usize,
-    /// The clock the pump stamps arrivals on.
-    clock: Clock,
     task: JoinHandle<()>,
 }
 
@@ -304,10 +298,6 @@ impl UdpEndpoint for RealEndpoint {
 
     fn queue_wait(&self) -> Duration {
         self.queue.wait()
-    }
-
-    fn arrival_age(&self, arrival_ms: u64) -> Duration {
-        crate::types::arrival_age(arrival_ms, &self.clock)
     }
 
     fn queue_max(&self) -> usize {

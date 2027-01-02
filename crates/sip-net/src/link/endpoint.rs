@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sip_clock::Clock;
 use sip_message::Transport;
 
 use super::end::Inlet;
@@ -29,8 +28,6 @@ pub(super) enum Whose<'a> {
 #[async_trait]
 pub(super) trait Way: Send + Sync {
     fn local(&self) -> SocketAddr;
-
-    fn clock(&self) -> &Clock;
 
     fn send(
         &self,
@@ -119,10 +116,6 @@ impl UdpEndpoint for LinkEndpoint {
 
     fn queue_wait(&self) -> Duration {
         self.inlet.queue.wait()
-    }
-
-    fn arrival_age(&self, arrival_ms: u64) -> Duration {
-        crate::types::arrival_age(arrival_ms, self.way.clock())
     }
 
     fn queue_max(&self) -> usize {
