@@ -52,7 +52,8 @@ fn a_taken_port_is_skipped_for_the_next_candidate() {
     let (busy, _tcp, _udp) = taken();
     let free = free_addresses(&[Kind::Tcp, Kind::Tcp]).expect("two free ports");
     let candidates = [busy, free[0].port(), busy, free[1].port()];
-    let picked = pick(&[Kind::Udp, Kind::Tcp], sequence(&candidates)).expect("the free ports");
+    let picked =
+        pick(&[Kind::Udp, Kind::Tcp], sequence(&candidates), |_| true).expect("the free ports");
     assert_eq!(
         picked.iter().map(SocketAddr::port).collect::<Vec<_>>(),
         [free[0].port(), free[1].port()]
@@ -64,8 +65,8 @@ fn a_taken_port_is_skipped_for_the_next_candidate() {
 fn a_port_an_earlier_address_took_is_not_picked_again() {
     let free = free_addresses(&[Kind::Tcp, Kind::Tcp]).expect("two free ports");
     let (first, second) = (free[0].port(), free[1].port());
-    let picked =
-        pick(&[Kind::Udp, Kind::Tcp], sequence(&[first, first, second])).expect("two ports");
+    let picked = pick(&[Kind::Udp, Kind::Tcp], sequence(&[first, first, second]), |_| true)
+        .expect("two ports");
     assert_eq!(picked.iter().map(SocketAddr::port).collect::<Vec<_>>(), [first, second]);
 }
 
@@ -75,15 +76,15 @@ fn a_picked_port_stays_held_until_the_last_address_is_picked() {
     let free = free_addresses(&[Kind::Udp, Kind::Udp]).expect("two free ports");
     let (first, second) = (free[0], free[1]);
     let mut drawn = 0;
-    let picked = pick(&[Kind::Udp, Kind::Udp], || {
+    let candidate = || {
         drawn += 1;
         if drawn == 1 {
             return first.port();
         }
         assert!(UdpSocket::bind(first).is_err(), "{first} is held while the pick runs");
         second.port()
-    })
-    .expect("two ports");
+    };
+    let picked = pick(&[Kind::Udp, Kind::Udp], candidate, |_| true).expect("two ports");
     assert_eq!(picked, [first, second]);
     UdpSocket::bind(first).expect("released once the pick returns");
 }
@@ -91,7 +92,7 @@ fn a_picked_port_stays_held_until_the_last_address_is_picked() {
 #[test]
 fn a_pick_finding_no_free_port_fails_naming_its_kind() {
     let (busy, _tcp, _udp) = taken();
-    let error = pick(&[Kind::Tcp], || busy).expect_err("the only candidate is taken");
+    let error = pick(&[Kind::Tcp], || busy, |_| true).expect_err("the only candidate is taken");
     assert_eq!(error.kind(), io::ErrorKind::AddrNotAvailable);
     assert!(error.to_string().contains("Tcp"), "{error}");
 }
