@@ -33,11 +33,14 @@ pub enum ReplyError {
     NoCandidate,
 }
 
-/// `text`, the relay's words, up to the key they quote (RFC 4568 §6.1).
+/// `text`, the relay's words, up to the key (RFC 4568 §6.1) or the ICE
+/// password (RFC 8839 §5.4) they quote.
 fn quoting_no_key(text: &str) -> &str {
-    const METHOD: &[u8] = b"inline:";
-    let quoted = text.as_bytes().windows(METHOD.len());
-    let key = quoted.into_iter().position(|at| at.eq_ignore_ascii_case(METHOD));
+    let quoted = |name: &[u8]| {
+        let mut at = text.as_bytes().windows(name.len());
+        at.position(|at| at.eq_ignore_ascii_case(name))
+    };
+    let key = [b"inline:".as_slice(), b"ice-pwd:"].into_iter().filter_map(quoted).min();
     key.and_then(|at| text.get(..at)).unwrap_or(text)
 }
 

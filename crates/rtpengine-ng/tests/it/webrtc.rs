@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use rtpengine_ng::bencode::{decode, Dict, Value};
 use rtpengine_ng::frame;
-use rtpengine_ng::reply::ReplyError;
+use rtpengine_ng::reply::{outcome, Outcome, ReplyError};
 use rtpengine_ng::secured::{self, Profile};
 use rtpengine_ng::testkit::Relay;
 use rtpengine_ng::webrtc::{granted, of_nobody, of_party, Granted, Kind, Party};
@@ -123,6 +123,13 @@ fn no_request_prints_a_password() {
     let sdp = described(&party("fIcT", "2E"), "association-of-the-party", true);
     let request = Request::offer_within(SESSION, Side::Caller, &sdp, false).facing(Kind::Plain);
     assert!(!format!("{request:?}").contains(PWD), "{request:?}");
+}
+
+#[test]
+fn a_reason_is_cut_where_it_quotes_a_password() {
+    let quoting = format!("Bad line: a=ice-pwd:{PWD}");
+    let refused = format!("d12:error-reason{}:{quoting}6:result5:errore", quoting.len());
+    read(&refused, |body| assert_eq!(outcome(body), Ok(Outcome::Error("Bad line: a="))));
 }
 
 /// The double, asked under a cookie of its own each time.
