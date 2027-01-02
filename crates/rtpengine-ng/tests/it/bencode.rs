@@ -2,7 +2,8 @@
 //! bounds, and the values it passes over.
 
 use rtpengine_ng::bencode::{
-    decode, decode_passing, DecodeError, Passed, Value, MAX_DEPTH, MAX_INPUT, MAX_ITEMS,
+    decode, decode_passing, decode_passing_within, DecodeError, Passed, Value, MAX_DEPTH,
+    MAX_INPUT, MAX_ITEMS,
 };
 
 #[test]
@@ -144,4 +145,24 @@ fn only_the_outermost_dictionarys_keys_are_passed() {
     let input = format!("d5:outerd3:big{}ee", many(MAX_ITEMS));
     assert_eq!(decode_passing(input.as_bytes(), &["big"]), Err(DecodeError::TooManyItems));
     assert_eq!(decode_passing(b"l3:bige", &["big"]), decode(b"l3:bige"));
+}
+
+/// A key passed within is passed at every depth but the outermost, whose own are
+/// named apart.
+#[test]
+fn a_key_passed_within_is_passed_in_every_inner_dictionary() {
+    let big = many(MAX_ITEMS);
+    let input = format!("d3:bigi7e5:outerd3:big{big}4:restld3:big{big}eeee");
+    assert_eq!(decode(input.as_bytes()), Err(DecodeError::TooManyItems));
+    let read = decode_passing_within(input.as_bytes(), &[], &["big"]).unwrap();
+    let dict = read.as_dict().unwrap();
+    assert_eq!(dict.get("big"), Some(&Value::Int(7)));
+    let outer = dict.get("outer").and_then(Value::as_dict).unwrap();
+    assert_eq!(outer.get("big"), Some(&Value::Passed(Passed::List)));
+    let rest = outer.get("rest").and_then(Value::as_list).unwrap();
+    assert_eq!(rest[0].as_dict().unwrap().get("big"), Some(&Value::Passed(Passed::List)));
+    let odd = decode_passing_within(b"d5:outerd3:bigli1eeee", &[], &["big"]);
+    assert!(odd.is_ok(), "{odd:?}");
+    let cut = decode_passing_within(b"d5:outerd3:bigli1ee", &[], &["big"]);
+    assert_eq!(cut, Err(DecodeError::Truncated));
 }

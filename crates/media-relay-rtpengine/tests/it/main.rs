@@ -14,6 +14,7 @@ mod notices;
 mod notices_served;
 mod openings;
 mod relay;
+mod release_statistics;
 mod releases;
 mod responder;
 mod retries;

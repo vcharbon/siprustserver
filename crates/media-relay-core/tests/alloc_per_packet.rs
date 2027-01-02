@@ -8,8 +8,8 @@ use std::time::Duration;
 use alloc_counter::{events_on_this_thread, measure, CountingAlloc};
 use media_relay_core::{
     Component, Crossing, DropReason, FarAddress, FarKeys, InterfaceId, MediaSessions, OurKey,
-    Place, PortPair, RelayConfig, SessionId, Side, SideCounters, SideSecurity, Unsealed,
-    HEARD_KEYS, MAX_SOURCES, PARTY_SOURCES, SENT_SOURCES,
+    Place, PortPair, RelayConfig, SessionId, Side, SideCounters, SideSecurity, SideStatistics,
+    Unsealed, FOLLOWED_SOURCES, HEARD_KEYS, MAX_SOURCES, PARTY_SOURCES, SENT_SOURCES,
 };
 use srtp::{MasterKey, Protector, Suite};
 
@@ -101,6 +101,25 @@ fn a_packet_of_a_known_source_allocates_nothing() {
     }
 }
 
+/// The first packet of each of more sources than a side follows, and the next.
+#[test]
+fn a_new_source_in_the_clear_allocates_nothing() {
+    let (mut media, mut room) = (sessions(None), Vec::new());
+    let place = Place { session: ID, side: Side::A, component: Component::Rtp };
+    let [src, _] = addresses();
+    let ((), events) = events_on_this_thread(|| {
+        for ssrc in 0..2 * FOLLOWED_SOURCES as u8 {
+            for seq in 0..2 {
+                let mut packet = rtp(seq);
+                packet[11] = ssrc;
+                let sent = media.cross(place, src, &packet[..LEN], &mut room, Duration::ZERO);
+                assert!(matches!(sent, Crossing::Send { .. }));
+            }
+        }
+    });
+    assert_eq!(events, 0);
+}
+
 /// As many sources as a key of ours seals for, of parties one after the other:
 /// what they take, and that one more takes nothing.
 #[test]
@@ -144,7 +163,8 @@ fn the_sources_of_a_key_of_ours_take_640_kib_at_most() {
 fn the_sources_heard_at_a_side_take_3_5_mib_at_most() {
     let suite = Suite::AeadAes256Gcm;
     let (mut media, cost) = measure(|| sessions(Some(suite)));
-    let session = cost.bytes - std::mem::size_of::<SideCounters>();
+    let counted = std::mem::size_of::<SideCounters>() + 2 * std::mem::size_of::<SideStatistics>();
+    let session = cost.bytes - counted;
     assert!(session < 16 * 1_024, "two sides under a key each way: {session} bytes");
     let place = Place { session: ID, side: Side::A, component: Component::Rtp };
     let [src, _] = addresses();

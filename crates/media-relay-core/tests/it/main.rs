@@ -22,5 +22,6 @@ mod reused_pair;
 mod rtcp;
 mod secured;
 mod source;
+mod statistics;
 mod support;
 mod unusable_address;

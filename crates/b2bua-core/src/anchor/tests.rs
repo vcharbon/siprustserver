@@ -1,6 +1,6 @@
 use std::net::SocketAddr;
 
-use call::Call;
+use call::{Call, CdrEvent, CdrEventType};
 
 use super::*;
 use crate::effects::{FireAndForgetEffect, HandlerEffects};
@@ -146,6 +146,38 @@ fn an_anchored_call_owes_its_release_once() {
     AnchorObligation.settle(&call, &mut effects);
     assert_eq!(commands(&effects), vec![AnchorCommand::Release(Release::new(session()))]);
     assert_eq!(AnchorObligation.owed(&call).len(), 1);
+}
+
+/// The release tells the shell when the call was first answered, the interface each
+/// side was asked on and the direction each party last stated, which a party that
+/// stated no stream has not.
+#[test]
+fn a_release_tells_the_answer_the_interfaces_and_the_directions() {
+    let mut call = owed();
+    let granted = CallAnchor::granted(addr("203.0.113.1:30000"), addr("203.0.113.1:30002"));
+    let on = MediaInterfaces { caller: Some("inner".into()), callee: None };
+    let mut granted = granted.on(on.clone());
+    granted.caller.far = Some(PartyAddress::Named);
+    granted.caller.direction = Direction::SendOnly;
+    grant_session(&mut call, PAIR, &granted);
+    let caller = SideMedia { direction: Some(Direction::SendOnly), ..SideMedia::default() };
+    let unanswered = Release { caller, interfaces: on, ..Release::new(session()) };
+    assert_eq!(Release::of(&call), unanswered);
+
+    let event = |event_type, timestamp| CdrEvent {
+        event_type,
+        timestamp,
+        leg_id: "b-1".into(),
+        status_code: None,
+        reason: None,
+        decision_ordinal: 0,
+    };
+    call.cdr_events.extend([
+        event(CdrEventType::InviteSent, 10),
+        event(CdrEventType::Answer, 70),
+        event(CdrEventType::Answer, 95),
+    ]);
+    assert_eq!(Release::of(&call), Release { answered_at: Some(70), ..unanswered });
 }
 
 /// The creation write's slot, holding no grant, owes the release by the

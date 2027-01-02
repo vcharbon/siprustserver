@@ -8,6 +8,7 @@ mod cookies;
 mod description;
 mod double;
 mod frame;
+mod heard;
 mod no_panic_lane;
 mod replies;
 mod requests;

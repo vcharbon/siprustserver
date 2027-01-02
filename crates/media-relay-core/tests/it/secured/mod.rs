@@ -13,6 +13,7 @@ mod renewed;
 mod scene;
 mod shares;
 mod statements;
+mod statistics;
 mod withheld;
 
 pub use scene::{key, keystream, payload, rtcp, rtp, sealed_by};

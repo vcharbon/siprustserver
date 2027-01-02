@@ -9,10 +9,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use b2bua::anchor::{MediaInterfaces, Open};
+use b2bua::anchor::{AnchorCommand, MediaInterfaces, Open};
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{CallTreatment, NewCallResponse, ScriptedDecisionEngine};
-use b2bua_harness::{B2buaSut, B2buaSutBuilder};
+use b2bua_harness::{settle_until, B2buaSut, B2buaSutBuilder};
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay_core::{Interface, Side};
 use scenario_harness::callflow;
@@ -154,6 +154,12 @@ async fn a_failover_keeps_the_interfaces_the_session_opened_on() {
 
     let openings = anchored.openings();
     assert_eq!(sides(&openings), [(Some("inner"), Some("outer"))], "one opening, the first's");
+    settle_until(|| anchored.scene.b2bua.is_reaped()).await;
+    let released = anchored.commands().into_iter().find_map(|command| match command {
+        AnchorCommand::Release(release) => Some(release.interfaces),
+        _ => None,
+    });
+    assert_eq!(released, Some(interfaces(Some("inner"), Some("outer"))), "as it was opened");
     anchored.finish().await;
 }
 

@@ -6,6 +6,7 @@
 
 use rtpengine_ng::bencode::{self, DecodeError};
 use rtpengine_ng::frame::{self, FrameError};
+use rtpengine_ng::heard::{self, Heard};
 use rtpengine_ng::reply::{self, Outcome, ReplyError, Statistics};
 use rtpengine_ng::secured::{self, Described};
 
@@ -52,6 +53,7 @@ pub struct Body {
     pub names: Result<Vec<String>, ReplyError>,
     pub statistics: Result<Statistics, ReplyError>,
     pub has_statistics: bool,
+    pub heard: (Option<Heard>, Option<Heard>),
 }
 
 /// `datagram` through every reader the port has.
@@ -64,8 +66,9 @@ pub fn case(datagram: &[u8]) -> Read {
         names: reply::names(&frame.body),
         statistics: reply::statistics(&frame.body),
         has_statistics: reply::has_statistics(&frame.body),
+        heard: heard::heard(&frame.body),
     });
-    let passed = frame::read_passing(datagram, reply::STATISTICS_PASSED)
+    let passed = reply::read_passing(datagram, reply::STATISTICS_PASSED)
         .map(|frame| reply::statistics_passed(&frame.body));
     let start = datagram.iter().position(|b| *b == b'd').unwrap_or(0);
     let bare = bencode::decode(datagram.get(start..).unwrap_or_default()).map(|_| ());

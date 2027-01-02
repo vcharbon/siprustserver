@@ -40,5 +40,7 @@ async fn a_burst_of_large_datagrams_finds_a_room_bounded_in_bytes(media: Media) 
     let taken = report.side(Side::A).unwrap().counters.received.packets;
     let counted = taken + status.overflowed + status.stale_arrivals;
     assert_eq!(counted, u64::from(SENT));
+    let of = |side| report.side(side).unwrap().overflowed;
+    assert_eq!((of(Side::A), of(Side::B)), (Some(status.overflowed), Some(0)));
     scene.relay.close().await.unwrap();
 }

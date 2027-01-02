@@ -31,6 +31,7 @@ mod interfaces;
 mod kept_packet;
 mod learned_source;
 mod media_record;
+mod media_statistics;
 mod media_variant;
 mod open_bound;
 mod origin_property;
