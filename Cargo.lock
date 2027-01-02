@@ -3032,6 +3032,7 @@ dependencies = [
  "media-harness",
  "media-relay",
  "media-relay-core",
+ "observe-testkit",
  "poll-watchdog",
  "rtp-rules",
  "rtp-trace",
@@ -3045,6 +3046,7 @@ dependencies = [
  "srtp",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "zeroize",
 ]
 

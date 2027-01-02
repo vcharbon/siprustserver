@@ -66,6 +66,33 @@ async fn an_owner_that_does_not_start_is_told_at_the_first_command() {
     assert!(notices.recv().await.is_none(), "no session was held");
 }
 
+/// The one owner the system refuses is named, of how many, and why.
+#[tokio::test(start_paused = true)]
+async fn an_owner_that_does_not_start_is_logged_with_the_systems_error() {
+    let (_guard, log) = observe_testkit::test_buffer();
+    let mut asked = 0;
+    let second = |_: OwnerRun| {
+        asked += 1;
+        if asked == 2 {
+            Err(io::Error::other("no thread is left"))
+        } else {
+            Ok(Handle::current())
+        }
+    };
+    let _launched = launch(fabric(), config(), TWO, second);
+    let logged = log.matching("a media owner did not start");
+    let fields = |of: &str| {
+        let value = |event: &observe_testkit::CapturedEvent| {
+            event.fields.iter().find(|(name, _)| name == of).map(|(_, value)| value.clone())
+        };
+        logged.iter().map(value).collect::<Vec<_>>()
+    };
+    assert_eq!(logged.iter().map(|event| event.level.as_str()).collect::<Vec<_>>(), ["ERROR"]);
+    assert_eq!(fields("owner"), [Some("1".to_owned())]);
+    assert_eq!(fields("owners"), [Some("2".to_owned())]);
+    assert_eq!(fields("error"), [Some("no thread is left".to_owned())]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_owner_of_its_own_thread_is_read_by_the_processes_watchdog() {
     let (_serving, served) = tokio::sync::oneshot::channel::<()>();

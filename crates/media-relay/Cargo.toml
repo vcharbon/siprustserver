@@ -31,12 +31,14 @@ shared-loop = { path = "../shared-loop" }
 srtp = { path = "../srtp" }
 thiserror = { workspace = true }
 tokio = { workspace = true }
+tracing = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
 async-trait = { workspace = true }
 media-harness = { path = "../media-harness" }
 media-relay = { path = ".", features = ["testkit"] }
+observe-testkit = { path = "../observe-testkit" }
 rtp-rules = { path = "../rtp-rules" }
 rtp-trace = { path = "../rtp-trace" }
 rtp-wire = { path = "../rtp-wire" }
