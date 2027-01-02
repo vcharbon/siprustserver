@@ -1,8 +1,10 @@
 //! The message layer's no-panic lane: every entry point that takes bytes
-//! ([`probe`]) and its synthetic seeds ([`seeds`]).
+//! ([`probe`]), the payload format edits ([`codecs`]) and its synthetic seeds ([`seeds`]).
 
 #[path = "../../../crates/sip-message/tests/it/no_panic_lane/break_rule.rs"]
 mod break_rule;
+#[path = "../../../crates/sip-message/tests/it/no_panic_lane/codecs.rs"]
+pub mod codecs;
 #[path = "../../../crates/sip-message/tests/it/no_panic_lane/echo.rs"]
 mod echo;
 #[path = "../../../crates/sip-message/tests/it/no_panic_lane/probe.rs"]

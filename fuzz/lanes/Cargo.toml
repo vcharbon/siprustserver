@@ -17,7 +17,7 @@ rtpengine-ng = { path = "../../crates/rtpengine-ng" }
 serde_json = "1"
 sip-clock = { path = "../../crates/sip-clock" }
 sip-ids = { path = "../../crates/sip-ids", features = ["testkit"] }
-sip-message = { path = "../../crates/sip-message", features = ["sniff"] }
+sip-message = { path = "../../crates/sip-message", features = ["media", "sniff"] }
 sip-net = { path = "../../crates/sip-net" }
 sip-net-testkit = { path = "../../crates/sip-net-testkit" }
 sip-proxy = { path = "../../crates/sip-proxy" }

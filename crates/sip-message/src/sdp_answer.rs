@@ -26,6 +26,8 @@ mod reject;
 mod standing;
 
 pub use formats::payload_formats;
+#[cfg(feature = "media")]
+pub(crate) use formats::static_encoding;
 pub use reject::reject_offer;
 pub use standing::answers_as_it_stands;
 

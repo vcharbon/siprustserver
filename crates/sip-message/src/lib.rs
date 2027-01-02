@@ -86,6 +86,8 @@ mod sdp_address;
 pub mod sdp_anchor;
 pub mod sdp_answer;
 mod sdp_bound;
+#[cfg(feature = "media")]
+pub mod sdp_codecs;
 mod sdp_connection;
 pub mod sdp_diff;
 pub mod sdp_doc;

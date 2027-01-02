@@ -14,7 +14,11 @@
 //!   intended change, `SIP_MESSAGE_LANE_DIGEST=write` rewrites the file;
 //! - [`random_mutations_never_panic`] and [`random_descriptions_never_panic`]:
 //!   proptest over stacked random mutations, a fixed case count, failures
-//!   persisted under `proptest-regressions/` beside this file.
+//!   persisted under `proptest-regressions/` beside this file;
+//!
+//! and with the feature `media`, `random_descriptions_read_back_their_format_edits`,
+//! the same over the payload format edits ([`probe`] leaves them out, so the
+//! digests are one file under either build).
 //!
 //! [`webrtc`] holds the same of a WebRTC endpoint's description, whose reader
 //! the `media` feature compiles.
@@ -33,6 +37,8 @@ use wire_mutations::lane::{on_lane_stack, LANE_STACK};
 use wire_mutations::{mutate, Mutation};
 
 mod break_rule;
+#[cfg(feature = "media")]
+mod codecs;
 mod echo;
 mod probe;
 pub(crate) mod readable;
@@ -296,6 +302,28 @@ fn random_descriptions_never_panic() {
             let mut d = Digest::new();
             probe::description(&a, &b, &mut d);
             probe::description(&b, &a, &mut d);
+            Ok(())
+        });
+        if let Err(e) = result {
+            panic!("{e}");
+        }
+    });
+}
+
+/// Up to four stacked mutations of two description seeds: every payload format
+/// edit of one reads back as what was asked of it.
+#[cfg(feature = "media")]
+#[test]
+#[ignore = "slow lane: no-panic property lane"]
+fn random_descriptions_read_back_their_format_edits() {
+    on_lane_stack(|| {
+        let descriptions: Vec<Vec<u8>> =
+            seeds::descriptions().into_iter().map(|s| s.bytes).collect();
+        let n = descriptions.len();
+        let side = || (0..n, vec(mutate::mutation(), 0..=4));
+        let mut runner = runner("tests/it/no_panic_lane/proptest-regressions/codecs.txt");
+        let result = runner.run(&(side(), side()), |((a, ma), (b, mb))| {
+            codecs::edits(&stack(&descriptions[a], &ma), &stack(&descriptions[b], &mb));
             Ok(())
         });
         if let Err(e) = result {

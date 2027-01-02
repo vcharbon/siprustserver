@@ -653,7 +653,7 @@ The cargo feature `media` of `sip-message`, `b2bua-core`, `b2bua` and
 tests of `failover-harness` and of `b2bua-runner-kit`, whose own `media`
 features forward it. A build
 without it compiles none of the anchored call: `sip_message::sdp_anchor`,
-the `anchor` modules of `b2bua-core` and `b2bua`, the `Anchor` effect, the
+`sip_message::sdp_codecs`, the `anchor` modules of `b2bua-core` and `b2bua`, the `Anchor` effect, the
 anchor's obligation kind, `RouterCtx::anchor`, the relay parameter of
 `handle_initial_invite`, `B2buaCore::spawn_anchored`, the harness's
 `anchor` builder and `spawn_anchored_b2bua_core`, the failover

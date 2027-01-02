@@ -258,7 +258,7 @@ fn amr_alignment(params: Option<&str>, enc: &str) -> Option<String> {
 }
 
 /// The encoding RFC 3551 §6 (tables 4 and 5) assigns a static payload type.
-fn static_encoding(format: &str) -> Option<&'static str> {
+pub(crate) fn static_encoding(format: &str) -> Option<&'static str> {
     Some(match payload_type(format)? {
         0 => "PCMU/8000",
         3 => "GSM/8000",
