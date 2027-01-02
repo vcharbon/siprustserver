@@ -57,7 +57,7 @@ export interface Call {
   readonly kind: "case" | "refused"
   /** The refusal reasons, first leading; empty for a case. */
   readonly reasons: ReadonlyArray<string>
-  /** Whether the capture's standing cut (its newest prep) still names the call. */
+  /** Whether the capture's standing cut (its newest prep) still reads the call as `kind` does. */
   readonly standing: boolean
 }
 
@@ -168,9 +168,12 @@ interface CallRow {
   readonly prep_id: string | null
   readonly kind: "case" | "refused"
   readonly reasons: ReadonlyArray<string> | null
-  /** The newest prep naming the case, `prep_id` itself but where a run's pinned cut is read. */
+  /** The newest reading naming the case: the row's own but where a run's pinned cut is read. */
   readonly last_prep_id: string | null
-  readonly standing: boolean
+  readonly last_kind: "case" | "refused"
+  readonly last_reasons: ReadonlyArray<string> | null
+  /** Whether that newest reading is the capture's standing cut. */
+  readonly last_stands: boolean
   readonly total: string
 }
 
@@ -181,8 +184,18 @@ const callOf = (row: CallRow): Call => ({
   prepId: row.prep_id === null ? null : Number(row.prep_id),
   kind: row.kind,
   reasons: row.reasons ?? [],
-  standing: row.standing === true
+  standing: row.last_stands && row.last_kind === row.kind
 })
+
+/** What the standing cut makes of a call it does not read as `row` does, in parentheses; empty where it does, or where no reading names it. */
+const elsewhere = (row: CallRow): string => {
+  if (row.prep_id === null) return ""
+  if (!row.last_stands) return ` (not in the capture's standing cut; last named by prep${row.last_prep_id})`
+  if (row.last_kind === row.kind) return ""
+  return row.last_kind === "refused"
+    ? ` (refused by the standing cut prep${row.last_prep_id}: ${(row.last_reasons ?? []).join(", ")})`
+    : ` (cut as a case by the standing cut prep${row.last_prep_id})`
+}
 
 /** The resolver reading capture names by `grammar`. */
 export const layerWith = (grammar: Grammar) => Layer.effect(
@@ -227,6 +240,12 @@ export const layerWith = (grammar: Grammar) => Layer.effect(
       FROM case_ids WHERE ${matches(sql.literal("case_id"))}
     `
 
+    /** Whether a reading is its capture's standing cut; false for a frozen id, which names no prep. */
+    const stands = (alias: string) =>
+      sql.literal(
+        `coalesce(${alias}.prep_id = (SELECT max(c.prep_id) FROM capture_cuts c WHERE c.capture = ${alias}.capture), false)`
+      )
+
     /** The newest reading of each (capture, case id) among `rows`, with the standing flag and the total. */
     const newestOf = (rows: Fragment, limit: number) =>
       sql<CallRow>`
@@ -235,9 +254,9 @@ export const layerWith = (grammar: Grammar) => Layer.effect(
           SELECT DISTINCT ON (capture, case_id) * FROM named
           ORDER BY capture, case_id, prep_id DESC NULLS LAST, rank
         )
-        SELECT n.capture, n.case_id, n.call_key, n.prep_id, n.prep_id AS last_prep_id, n.kind, n.reasons,
-               n.prep_id IS NOT NULL
-                 AND n.prep_id = (SELECT max(c.prep_id) FROM capture_cuts c WHERE c.capture = n.capture) AS standing,
+        SELECT n.capture, n.case_id, n.call_key, n.prep_id, n.kind, n.reasons,
+               n.prep_id AS last_prep_id, n.kind AS last_kind, n.reasons AS last_reasons,
+               ${stands("n")} AS last_stands,
                count(*) OVER () AS total
         FROM newest n
         ORDER BY n.capture, n.case_id
@@ -251,7 +270,7 @@ export const layerWith = (grammar: Grammar) => Layer.effect(
      * The call a capture's case id named in the cut a run pinned: the
      * capture's newest reading no later than the pin, its case or its
      * refusal, off the cut rows or the case map. The newest reading naming it,
-     * whatever its prep, says whether it stands.
+     * whatever its prep, says whether it stands, and as what.
      */
     const callAsOf = (capture: string, caseId: string, pin: number) =>
       sql<CallRow>`
@@ -279,16 +298,13 @@ export const layerWith = (grammar: Grammar) => Layer.effect(
         ),
         newest AS (SELECT DISTINCT ON (capture, case_id) * FROM named ORDER BY capture, case_id, rank),
         last AS (
-          SELECT max(prep_id) AS prep_id FROM (
-            SELECT prep_id FROM cut_cases WHERE capture = ${capture} AND case_id = ${caseId}
-            UNION ALL
-            SELECT prep_id FROM cut_refusals WHERE capture = ${capture} AND case_id = ${caseId}
-            UNION ALL
-            SELECT prep_id FROM case_maps WHERE capture = ${capture} AND case_id = ${caseId}
-          ) readings
+          SELECT * FROM (${named((column) => sql`${column} = ${caseId}`)}) readings
+          WHERE capture = ${capture} AND prep_id IS NOT NULL
+          ORDER BY prep_id DESC, rank LIMIT 1
         )
-        SELECT n.capture, n.case_id, n.call_key, n.prep_id, last.prep_id AS last_prep_id, n.kind, n.reasons,
-               last.prep_id = (SELECT max(c.prep_id) FROM capture_cuts c WHERE c.capture = n.capture) AS standing,
+        SELECT n.capture, n.case_id, n.call_key, n.prep_id, n.kind, n.reasons,
+               last.prep_id AS last_prep_id, last.kind AS last_kind, last.reasons AS last_reasons,
+               ${stands("last")} AS last_stands,
                count(*) OVER () AS total
         FROM newest n, last
       `
@@ -327,9 +343,7 @@ export const layerWith = (grammar: Grammar) => Layer.effect(
         }
       }
       const only = calls[0]!
-      const where = only.prepId === null || only.standing
-        ? ""
-        : ` (not in the capture's standing cut; last named by prep${rows[0]!.last_prep_id})`
+      const where = elsewhere(rows[0]!)
       return only.kind === "refused"
         ? {
           input,
