@@ -128,7 +128,7 @@ fn ended_before_481(view: &view::BindView, request: &Msg) -> Option<usize> {
 
 /// The dialog `m` names: its Call-ID and its two tags in a fixed order, so
 /// both directions of the dialog name it alike.
-fn dialog(m: &Msg) -> (&str, [Option<&str>; 2]) {
+pub(super) fn dialog(m: &Msg) -> (&str, [Option<&str>; 2]) {
     let mut tags = [m.from_tag.as_deref(), m.to_tag.as_deref()];
     tags.sort_unstable();
     (m.call_id.as_str(), tags)

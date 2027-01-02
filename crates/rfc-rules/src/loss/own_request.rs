@@ -6,14 +6,16 @@ use super::facts::{Ident, LossFacts};
 use super::Explanation;
 
 /// **RFC 3261 §12.2.2, §17.1.2.2: a request its taker takes behind a higher
-/// CSeq of its dialog is refused 500.** `request`, as its sender sent it, was
-/// refused 500; `overtakers` are the requests of a higher CSeq on its dialog
-/// its sender sent before the refusal arrived, each with the place of its
-/// first departure. Explained where the taker took one of them before any copy
-/// of `request`: a copy of `request` was lost, and its first copy taken left
-/// after that overtaker's. Can't tell where a copy of `request` was lost, an
-/// overtaker left, and the record states no copy of `request` taken: the
-/// refusal answers one the record misses.
+/// CSeq of its dialog is refused 500, and one it takes behind the dialog's
+/// BYE 481.** `request`, as its sender sent it, was refused; `overtakers` are,
+/// of the requests its sender's record holds before the refusal arrived,
+/// those of a higher CSeq its sender sent (a 500) or the BYEs of its dialog,
+/// sent or taken (a 481), each with the place of its first copy. Explained
+/// where the taker held one of them before any copy of `request`: a copy of
+/// `request` was lost, and its first copy taken left after that overtaker's.
+/// Can't tell where a copy of `request` was lost, an overtaker left, and the
+/// record states no copy of `request` taken: the refusal answers one the
+/// record misses.
 pub fn refused_out_of_order(
     facts: &LossFacts,
     request: &Ident,

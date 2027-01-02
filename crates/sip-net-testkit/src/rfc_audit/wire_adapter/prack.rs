@@ -222,17 +222,20 @@ fn no_reliable_1xx_on_non_invite(f: &rfc_rules::Finding, cid: &str) -> String {
     )
 }
 
-/// A 500 to a PRACK the loss facts explain
+/// A refusal of a PRACK the loss facts explain
 /// ([`rfc_rules::loss::refused_out_of_order`]): the PRACK the lane sent, and
-/// the requests of a higher CSeq on its dialog the lane sent before the 500
-/// arrived, any of which the emitter may have taken first (RFC 3261 §12.2.2).
+/// the requests it holds before the refusal arrived, any of which the emitter
+/// may have held first. For a 500, those of a higher CSeq the lane sent on the
+/// dialog (RFC 3261 §12.2.2); for a 481 or a 487 to a PRACK whose `RAck` names
+/// a provisional, the BYEs of the dialog, sent or taken (§15.1.2).
 fn prack_held_behind_by_loss(
     facts: &LossFacts,
     view: &view::BindView,
     f: &rfc_rules::Finding,
 ) -> Explanation {
     let Decision::Violated(rfc_rules::Evidence::PrackAnsweredWrongly {
-        status: 500,
+        status,
+        rack_matched,
         answered_prack_msg,
         prack_answer_ts_us,
         ..
@@ -243,22 +246,35 @@ fn prack_held_behind_by_loss(
     let Some(prack) = view.msgs.get(*answered_prack_msg) else {
         return Explanation::NotExplained;
     };
-    let numbered = |m: &Msg| matches!(&m.kind, rfc_rules::Kind::Request { method } if method != "ACK" && method != "CANCEL");
+    let overtakes: fn(&Msg, &Msg) -> bool = match (status, rack_matched) {
+        (500, _) => sent_of_a_higher_cseq,
+        (481 | 487, true) => ends_the_dialog,
+        _ => return Explanation::NotExplained,
+    };
     let overtakers: Vec<_> = (0..view.msgs.len())
         .filter(|&at| {
-            view.msgs.get(at).is_some_and(|m| {
-                numbered(m)
-                    && !m.repeat
-                    && (&m.src, &m.dst) == (&prack.src, &prack.dst)
-                    && m.call_id == prack.call_id
-                    && m.to_tag == prack.to_tag
-                    && m.cseq > prack.cseq
-                    && m.at_us < *prack_answer_ts_us
-            })
+            view.msgs
+                .get(at)
+                .is_some_and(|m| !m.repeat && m.at_us < *prack_answer_ts_us && overtakes(m, prack))
         })
         .filter_map(|at| Some((view.ident(at)?, view.order(at)?)))
         .collect();
     rfc_rules::loss::refused_out_of_order(facts, &rfc_rules::loss::Ident::of(prack), &overtakers)
+}
+
+/// Whether `m` is a request of a higher CSeq than `prack` on its dialog, from
+/// the same side.
+fn sent_of_a_higher_cseq(m: &Msg, prack: &Msg) -> bool {
+    matches!(&m.kind, rfc_rules::Kind::Request { method } if method != "ACK" && method != "CANCEL")
+        && (&m.src, &m.dst) == (&prack.src, &prack.dst)
+        && m.call_id == prack.call_id
+        && m.to_tag == prack.to_tag
+        && m.cseq > prack.cseq
+}
+
+/// Whether `m` is a BYE of `prack`'s dialog, from either side.
+fn ends_the_dialog(m: &Msg, prack: &Msg) -> bool {
+    m.is_request("BYE") && capability::dialog(m) == capability::dialog(prack)
 }
 
 fn prack_2xx_or_481(f: &rfc_rules::Finding, cid: &str) -> String {
