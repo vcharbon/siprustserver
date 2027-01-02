@@ -181,7 +181,7 @@ pub enum ExpectFarFailure {
 /// relay's life. Each datagram that reached a port is counted once: on its
 /// session's side ([`SessionReport`]), or here. In no count are those of a port
 /// whose own endpoint panicked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RelayStatus {
     pub counters: RelayCounters,
     /// Datagrams decided and not sent: refused by the network; waiting to be
