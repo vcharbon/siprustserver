@@ -6,13 +6,15 @@ use std::sync::Arc;
 use b2bua::admission::Refusals;
 use b2bua::config::B2buaConfig;
 use b2bua::metrics::{B2buaMetrics, UdpTransportMetrics};
+use repl_net::transport::ReplicationListener;
 use sip_clock::Clock;
 use sip_message::Transport;
 use sip_net::link::WorkerLinks;
 use sip_net::listeners::Listener;
 use sip_net::UdpEndpoint;
+use tokio::sync::Mutex;
 
-use crate::RunnerEnv;
+use crate::{ReplicationSettings, RunnerEnv};
 
 /// Everything a bound runner shares between its assembly steps: the endpoint,
 /// the validated config, and the process-wide metrics/clock. All fields pub so
@@ -59,6 +61,27 @@ pub struct RunnerBase {
     pub clock: Clock,
     /// Resolved probe/metrics HTTP listen address.
     pub metrics_sa: SocketAddr,
+    pub(crate) replication_listener: BoundListener,
+}
+
+/// The replication listener [`RunnerEnv::bind`] bound, until the replication
+/// is set up on it.
+pub(crate) struct BoundListener(Mutex<Option<Box<dyn ReplicationListener>>>);
+
+impl BoundListener {
+    /// The listener `settings` name, bound; none with replication off.
+    pub(crate) async fn bind(settings: Option<&ReplicationSettings>) -> Result<Self, String> {
+        let listener = match settings {
+            Some(settings) => Some(settings.listen().await?),
+            None => None,
+        };
+        Ok(Self(Mutex::new(listener)))
+    }
+
+    /// The listener bound, once.
+    pub(crate) async fn take(&self) -> Option<Box<dyn ReplicationListener>> {
+        self.0.lock().await.take()
+    }
 }
 
 impl RunnerBase {
