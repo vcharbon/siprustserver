@@ -15,6 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use fuzz_lanes::codec_lane::seeds as codec_seeds;
 use fuzz_lanes::conformance_lane::generated;
 use fuzz_lanes::frame_lane::seeds as frame_seeds;
 use fuzz_lanes::input::{
@@ -167,6 +168,9 @@ fn lane_seeds() -> Corpus {
     }
     for seed in rtpengine_callback::seeds() {
         add(&mut corpus, "rtpengine_callback", seed.body);
+    }
+    for seed in codec_seeds::streams() {
+        add(&mut corpus, "codec_decode", seed);
     }
     for seed in srtp_seeds::sessions() {
         add(&mut corpus, "srtp_unprotect", seed.input);

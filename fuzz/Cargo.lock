@@ -659,6 +659,7 @@ dependencies = [
  "b2bua-core",
  "b2bua-sdk",
  "call",
+ "media-codec",
  "media-relay-core",
  "repl-net",
  "rtpengine-ng",

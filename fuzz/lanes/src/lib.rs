@@ -4,6 +4,7 @@
 //! allocation cap every target runs under; and the lane's small stack.
 
 pub mod alloc_cap;
+pub mod codec_lane;
 pub mod conformance_lane;
 pub mod frame_lane;
 pub mod input;

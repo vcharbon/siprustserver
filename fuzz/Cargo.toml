@@ -129,6 +129,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "codec_decode"
+path = "fuzz_targets/codec_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "sdes_key"
 path = "fuzz_targets/sdes_key.rs"
 test = false
