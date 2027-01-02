@@ -12,6 +12,7 @@ mod absorb_100;
 mod accepted;
 mod accepted_client;
 mod arrival_behind_the_queue;
+mod arrival_to_the_nanosecond;
 mod attach;
 mod bounded_queue;
 mod branch_case;

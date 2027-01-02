@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use sip_clock::Clock;
-use sip_message::{CustomParser, SipMessage};
+use sip_message::CustomParser;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 use sip_txn::timers::TRYING_BOUND;
@@ -61,26 +61,6 @@ impl Queued {
             other => panic!("the request's event: {other:?}"),
         }
     }
-
-    /// The `Timestamp` of each 100 the peer has received.
-    fn trying_timestamps(&self) -> Vec<String> {
-        std::iter::from_fn(|| self.peer.try_recv())
-            .filter_map(|p| match sip_message::SipParser::parse(&CustomParser::new(), &p.raw) {
-                Ok(SipMessage::Response(r)) if r.status() == 100 => Some(
-                    r.raw(sip_message::header::HeaderName::Timestamp).collect::<Vec<_>>().join(","),
-                ),
-                _ => None,
-            })
-            .collect()
-    }
-}
-
-/// An INVITE stating `Timestamp: 54.25`, in a dialog when `to_tag` names it.
-fn stamped_invite(call_id: &str, to_tag: Option<&str>) -> Vec<u8> {
-    String::from_utf8(inbound_request("INVITE", &format!("z9hG4bK-{call_id}"), call_id, to_tag))
-        .expect("utf-8")
-        .replace("Content-Length: 0", "Timestamp: 54.25\r\nContent-Length: 0")
-        .into_bytes()
 }
 
 /// `a` and `b` are the same instant, the stamp's millisecond aside.
@@ -104,7 +84,7 @@ async fn a_100_states_the_delay_since_the_arrival() {
     let _ = layer.stated().await;
     assert!(layer.txn.release_trying(&request_of(&invite)).await.unwrap(), "the 100 leaves");
     elapse_ms(TRANSIT + 1).await;
-    assert_eq!(layer.trying_timestamps(), ["54.25 3.000"]);
+    assert_eq!(trying_timestamps(&*layer.peer), ["54.25 3.000"]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -113,9 +93,9 @@ async fn a_queued_reinvites_100_leaves_at_the_bound_from_its_opening() {
     let mut layer = queued(&reinvite, Clock::test_at(1_000_000)).await;
     let _ = layer.stated().await;
     elapse_ms(TRANSIT + TRYING_BOUND - 10).await;
-    assert!(layer.trying_timestamps().is_empty(), "no 100 before the bound");
+    assert!(trying_timestamps(&*layer.peer).is_empty(), "no 100 before the bound");
     elapse_ms(20).await;
-    assert_eq!(layer.trying_timestamps(), ["54.25 3.200"], "the wait and the bound");
+    assert_eq!(trying_timestamps(&*layer.peer), ["54.25 3.200"], "the wait and the bound");
 }
 
 /// The endpoint's clock reads before the epoch as the datagram arrives, so
