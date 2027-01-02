@@ -287,3 +287,53 @@ fn a_line_full_of_formats_is_read_once_each_and_never_grown_past_the_bound() {
         None
     );
 }
+
+/// An `rtpmap` that names a number and does not read binds it to nothing known,
+/// its static assignment included.
+#[test]
+fn an_rtpmap_with_nothing_after_its_number_hides_the_static_assignment() {
+    for rtpmap in ["0", "0 ", "0\t", "00 ?"] {
+        let media = format!("m=audio 5004 RTP/AVP 0\r\na=rtpmap:{rtpmap}\r\n");
+        assert_eq!(listed(&media), Some(vec![unnamed(0)]), "{rtpmap:?}");
+    }
+}
+
+#[test]
+fn a_space_or_a_tab_parts_a_number_from_what_is_said_of_it() {
+    let want = Some(vec![format(97, "G722", "a=1; b=2")]);
+    for gap in [" ", "\t", " \t "] {
+        let media = format!(
+            "m=audio 5004 RTP/AVP 97\r\na=rtpmap:{gap}97{gap}G722/8000{gap}\r\na=fmtp:97{gap}a=1; b=2\r\n"
+        );
+        assert_eq!(listed(&media), want, "{gap:?}");
+    }
+}
+
+/// RFC 8866 §9: a name is a `token`, a clock and a channel count are digits.
+#[test]
+fn an_encoding_off_its_grammar_is_read_as_none_and_not_written() {
+    for rtpmap in ["a(b/8000", "a:b/8000", "a\"b/8000", "X/+8000", "X/8000/+1", "X/8000/", "X/"] {
+        let media = format!("m=audio 5004 RTP/AVP 97\r\na=rtpmap:97 {rtpmap}\r\n");
+        assert_eq!(listed(&media), Some(vec![unnamed(97)]), "{rtpmap:?}");
+    }
+    for name in ["a(b", "a:b", "a\"b"] {
+        assert_eq!(added("m=audio 5004 RTP/AVP 0\r\n", &[format(97, name, "")]), None, "{name:?}");
+    }
+}
+
+/// An edit with nothing to change holds its result to the bound as any other.
+#[test]
+fn a_description_past_the_bound_is_given_back_by_no_edit() {
+    let lines = "a=x\r\n".repeat(DescriptionBound::DEFAULT.lines);
+    let media = format!("m=audio 5004 RTP/AVP 0\r\n{lines}");
+    assert_eq!((without(&media, &[40]), added(&media, &[])), (None, None));
+}
+
+/// The sources an author names are not those of a stream made in its place.
+#[test]
+fn an_answer_in_other_formats_names_no_source() {
+    let answer =
+        "m=audio 5004 RTP/AVP 9\r\na=ssrc:1 cname:x\r\na=SSRC-group:FID 1 2\r\na=ssrc-x:1\r\n";
+    let want = "m=audio 5004 RTP/AVP 8\r\na=ssrc-x:1\r\na=rtpmap:8 PCMA/8000\r\na=ptime:20\r\n";
+    assert_eq!(answered(answer, &[format(8, "PCMA", "")]), whole(want));
+}
