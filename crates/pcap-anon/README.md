@@ -79,24 +79,21 @@ Kept on purpose:
 
 The tool does not handle these. Read the output before it leaves your hands:
 
-- **A User-to-User payload with no `encoding` parameter, or one other than
-  `hex`, `ascii`, `text` and `base64`.** It stays in clear, and `--verify`
-  does not search it. Where the run reports `UUI skipped` above 0, read those
-  headers before you share the file.
-- **The SDP lines that set up the media**: `k=` and the attributes listed as
-  `MEDIA_ATTRIBUTES` in [src/rewrite/fields.rs](src/rewrite/fields.rs). Only
-  the IP addresses in them become fakes, as elsewhere. These stay in clear,
-  and `--verify` does not report them: the media keys (`k=`, `a=crypto`), the
-  ICE credentials (`a=ice-ufrag`, `a=ice-pwd`), the certificate fingerprint
-  (`a=fingerprint`), the stream names (`a=msid`, `a=mid`), the codec
-  parameters (`a=fmtp`), the URL of an `a=extmap`, and the SSRC with its CNAME
-  (`a=ssrc`). Any of them can hold a name or a phone number. A host name stays
-  too, but elsewhere than in `a=extmap` `--verify` refuses the document for it.
+- **The media keys of an SDP body**: `k=` (but for `k=uri:`), `a=crypto`, the
+  ICE credentials (`a=ice-ufrag`, `a=ice-pwd`) and the certificate fingerprint
+  (`a=fingerprint`). They stay as captured, and `--verify` does not report
+  them.
+- In SDP, a plain word as a media id or a group member (`a=mid`, `a=group`),
+  the foundation and the extensions of a candidate, the URL of an `a=extmap`,
+  and the value of an `a=fmtp` parameter that a payload format defines, or of
+  the `sprop-` and `x-google-` families. `--verify` does not report them, but
+  for a host name with a dot, and that not in an `a=extmap`.
+- A one-word `encoding`, `purpose` or `content` of a User-to-User value.
 - A user part under four digits, such as a short code (`sip:118@...`).
 - An identity that a peer typed into protocol text, for example a name in a
   reason phrase.
-- A value that is hex-encoded outside a User-to-User payload, and the
-  letters of a text User-to-User payload.
+- A value that is hex-encoded outside a User-to-User value, one quoted in a
+  Reason text included.
 - The shape of each line of a redacted body part: its length, and where its
   spaces, digits and punctuation stand.
 - The path of a URL, and the free words of a vendor header value outside a
@@ -107,8 +104,8 @@ The tool does not handle these. Read the output before it leaves your hands:
 - The words of an identifier that are shorter than four characters.
 - A free-text word in a media type's parameter that no pass knows, and a
   digit run inside a media type.
-- A datagram that the parser refuses: only its addresses and digit runs are
-  rewritten. The leak check still reads all of it.
+- A datagram that the parser refuses: only its addresses, digit runs and
+  User-to-User values are rewritten. The leak check still reads all of it.
 
 Two different numbers can get the same fake, and a short fake can appear
 inside a long one. The run counts these cases and reports them. It does not

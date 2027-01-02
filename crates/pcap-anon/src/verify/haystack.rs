@@ -2,6 +2,8 @@
 //! comes from, and whether a run of them stands where the raw datagram holds
 //! the same bytes.
 
+use aho_corasick::{AhoCorasick, MatchKind};
+
 use crate::identities::{self, BodyTypes, UuiEncoding};
 use crate::passport;
 use crate::plan::MIN_KEY_WIDTH;
@@ -73,17 +75,16 @@ pub(super) fn haystack(raw: &[u8], types: &BodyTypes) -> Haystack {
     encoded.dedup();
     let mut hay = Haystack { bytes: Vec::new(), origins: Vec::new(), segments: Vec::new() };
     let mut last = 0;
-    loop {
-        let next = encoded
-            .iter()
-            .filter_map(|(text, decoded, passport)| {
-                Some((find(&raw[last..], text)? + last, text, decoded, *passport))
-            })
-            .min_by_key(|(at, text, _, _)| (*at, std::cmp::Reverse(text.len())));
-        let Some((at, text, decoded, passport)) = next else { break };
-        unescape_digits(raw, last, at, &mut hay);
+    let texts = encoded.iter().map(|(text, _, _)| text);
+    let automaton = AhoCorasick::builder()
+        .match_kind(MatchKind::LeftmostLongest)
+        .build(texts)
+        .expect("a datagram's segments are a bounded set of patterns");
+    for found in automaton.find_iter(raw) {
+        let (_, decoded, passport) = &encoded[found.pattern().as_usize()];
+        unescape_digits(raw, last, found.start(), &mut hay);
         let segment = hay.segments.len();
-        hay.segments.push(Segment { at, len: text.len(), passport });
+        hay.segments.push(Segment { at: found.start(), len: found.len(), passport: *passport });
         hay.bytes.push(b'.');
         hay.origins.push(Origin::Separator);
         for (index, &b) in decoded.iter().enumerate() {
@@ -92,7 +93,7 @@ pub(super) fn haystack(raw: &[u8], types: &BodyTypes) -> Haystack {
         }
         hay.bytes.push(b'.');
         hay.origins.push(Origin::Separator);
-        last = at + text.len();
+        last = found.end();
     }
     unescape_digits(raw, last, raw.len(), &mut hay);
     hay
@@ -146,8 +147,4 @@ pub(super) fn left_in_place(
         }
         _ => true,
     }
-}
-
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
 }

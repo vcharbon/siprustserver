@@ -8,6 +8,7 @@ use sip_message::sdp_doc::parse_sdp_body;
 use sip_message::sdp_stream::{first_audio_stream, StatedStream};
 use sip_message::sniff;
 
+use super::secure::exchange::negotiates;
 use super::secure::{is_secured, KeyFault};
 
 /// A description the party sent, as its leg's fold reads it.
@@ -55,6 +56,9 @@ impl Declined {
 
     /// The system sent `wire` on the leg.
     pub(super) fn heard(&mut self, wire: &[u8]) {
+        if !negotiates(wire) {
+            return;
+        }
         let Some(description) = sniff::session_description(wire) else { return };
         let Some(doc) = parse_sdp_body(description) else { return };
         let audio = doc.media.iter().find(|media| media.r#type.eq_ignore_ascii_case("audio"));
@@ -62,19 +66,24 @@ impl Declined {
         self.offered = live.map(|media| (media.transport.clone(), media.formats.join(" ")));
     }
 
-    /// The party sent `stream` in `wire`; why it refuses it, where its case
-    /// does not, is said once.
-    pub(super) fn said(&mut self, wire: &[u8], stream: StatedStream) -> Own {
-        let of_case =
-            sniff::session_description(wire).is_some_and(|own| self.of_case.contains(own));
-        let declined = stream.refused && !of_case;
-        if declined {
-            let fault = self.reason();
-            if !self.faults.contains(&fault) {
-                self.faults.push(fault);
-            }
+    /// The party sent `wire`; why it refuses a stream in it that its case does
+    /// not is said once.
+    pub(super) fn said(&mut self, wire: &[u8]) {
+        let own = sniff::session_description(wire).and_then(|own| self.own(own));
+        if !own.is_some_and(|own| own.declined) || !negotiates(wire) {
+            return;
         }
-        Own { stream, declined }
+        let fault = self.reason();
+        if !self.faults.contains(&fault) {
+            self.faults.push(fault);
+        }
+    }
+
+    /// The party's `description`; `None` where it has no audio stream.
+    pub(super) fn own(&self, description: &[u8]) -> Option<Own> {
+        let stream = first_audio_stream(description)?;
+        let declined = stream.refused && !self.of_case.contains(description);
+        Some(Own { stream, declined })
     }
 
     fn reason(&self) -> KeyFault {

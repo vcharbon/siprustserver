@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use super::{is_frozen_display, names, MappingEntry};
 use crate::encoded::{self, Context};
 use crate::fake::{fake_keeping, Seed};
-use crate::identities::{self, BodyTypes, UuiEncoding};
+use crate::identities::{self, BodyTypes, Uui};
 use crate::model::Flows;
 use crate::passport;
 use crate::plan::{NumberClass, Plan};
@@ -16,7 +16,7 @@ use crate::rewrite::DigitSubs;
 
 /// Walk every datagram in capture order and collect the mapping inputs: number
 /// keys (via the plan's total classification, the string claims of every
-/// PASSporT payload and the digit runs of every User-to-User payload that
+/// PASSporT payload, the digit runs of every User-to-User payload that
 /// reads included; keys already in the fake space are skipped — idempotence), the
 /// raw non-frozen display names (`anonymous`, `urn:` names dropped), the
 /// payloads and the trunk ids dialed over. Display masking and the payload
@@ -29,7 +29,8 @@ use crate::rewrite::DigitSubs;
 /// in clear would add, and nothing else. A shorter text adds no key — random
 /// bytes spell one by accident — and is rewritten by the keys the rest of
 /// the capture gives. A User-to-User payload is read where it is written,
-/// under its encoding.
+/// under its encoding; the numbers of one that is redacted are keys too, for
+/// their other occurrences.
 ///
 /// A key's form is decided once every occurrence is seen, so it is the same
 /// in any discovery order: a key that occurs under a recognised form anywhere
@@ -55,9 +56,8 @@ pub(super) fn discover<'a>(
     let mut separated: Vec<String> = Vec::new();
     let mut composed: Vec<(String, String)> = Vec::new();
     let mut seen_composed: HashSet<String> = HashSet::new();
-    let mut uuis: Vec<String> = Vec::new();
-    let mut seen_uuis: HashSet<String> = HashSet::new();
-    let mut skipped_uuis: HashSet<String> = HashSet::new();
+    let mut uuis: Vec<Uui> = Vec::new();
+    let mut seen_uuis: HashSet<Uui> = HashSet::new();
     let mut names = names::Found::default();
     let mut identifier_words = HashSet::new();
     let mut short_identifier_words = HashSet::new();
@@ -85,17 +85,10 @@ pub(super) fn discover<'a>(
             }
             let mut runs: Vec<String> = Vec::new();
             for u in h.uuis.iter().filter(|_| as_written) {
-                match u.digit_runs() {
-                    Some(found) => {
-                        if u.encoding == UuiEncoding::Hex && seen_uuis.insert(u.payload.clone()) {
-                            uuis.push(u.payload.clone());
-                        }
-                        runs.extend(found);
-                    }
-                    None => {
-                        skipped_uuis.insert(u.payload.clone());
-                    }
+                if seen_uuis.insert(u.clone()) {
+                    uuis.push(u.clone());
                 }
+                runs.extend(u.digit_runs());
             }
             for user in h
                 .numbers
@@ -180,7 +173,6 @@ pub(super) fn discover<'a>(
         raw_displays,
         passports,
         uuis,
-        uui_skipped: skipped_uuis.len(),
         trunks,
         separated,
         composed,
@@ -194,16 +186,15 @@ pub(super) fn discover<'a>(
 }
 
 /// What discovery collected: the mapping, the raw display names to mask,
-/// every distinct PASSporT payload segment, every distinct hex User-to-User
-/// payload (and the count of the others), every distinct trunk id, every
+/// every distinct PASSporT payload segment, every distinct User-to-User
+/// payload, every distinct trunk id, every
 /// number spelt with visual separators and every distinct composed run, all
 /// in first-occurrence order.
 pub(super) struct Discovered<'a> {
     pub(super) entries: Vec<MappingEntry>,
     pub(super) raw_displays: Vec<Vec<u8>>,
     pub(super) passports: Vec<String>,
-    pub(super) uuis: Vec<String>,
-    pub(super) uui_skipped: usize,
+    pub(super) uuis: Vec<Uui>,
     pub(super) trunks: Vec<String>,
     /// Every number-bearing user-part written with visual separators.
     pub(super) separated: Vec<String>,

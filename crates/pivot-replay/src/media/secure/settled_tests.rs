@@ -289,3 +289,63 @@ async fn a_refusal_leaves_what_an_update_settled_after_the_early_answer() {
     end.crosses(Dir::Out, &answer(488, "1 INVITE", ""));
     goes_on_under(end, 9).await;
 }
+
+/// A `method` of either side on the dialog, its number `cseq`, with `body`.
+fn request(method: &str, cseq: u32, body: &str) -> Vec<u8> {
+    message(&format!("{method} sip:x@192.0.2.1 SIP/2.0"), &format!("{cseq} {method}"), true, body)
+}
+
+/// The offer of a PRACK that `ours` sent, answered past its next PRACK (RFC 3262
+/// §5), and the party's or the system's answer to it.
+async fn answered_past_the_next_prack(ours: Dir, theirs: Dir) -> (End, String) {
+    let end = End::under(&[SUITE]).await;
+    let (own, first) = (sdp(PARTY, "0", ""), keyed(7, "30000"));
+    let second = stated(&crypto("3", &key(SUITE, 8)));
+    let says = |dir, carrier, system_s: &str| match dir {
+        Dir::Out => end.carried(carrier, &own),
+        Dir::In => system_s.to_string(),
+    };
+    let (offers, answers) = (Carrier::Request("PRACK"), Carrier::Response("PRACK"));
+    end.crosses(ours, &invite(1, false, &says(ours, Carrier::Request("INVITE"), &first)));
+    let early = says(theirs, Carrier::Response("INVITE"), &first);
+    end.crosses(theirs, &answer(183, "1 INVITE", &early));
+    end.crosses(ours, &request("PRACK", 2, &says(ours, offers, &second)));
+    end.crosses(theirs, &answer(180, "1 INVITE", ""));
+    end.crosses(ours, &request("PRACK", 3, ""));
+    let answering = says(theirs, answers, &keyed(8, "30000"));
+    end.crosses(theirs, &answer(200, "2 PRACK", &answering));
+    end.crosses(theirs, &answer(200, "3 PRACK", ""));
+    (end, answering)
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_system_s_answer_to_a_prack_settles_its_key_past_the_next_prack() {
+    let (end, _) = answered_past_the_next_prack(Dir::Out, Dir::In).await;
+    goes_on_under(end, 8).await;
+}
+
+/// The party answers under the line offered.
+#[tokio::test(start_paused = true)]
+async fn the_party_answers_a_prack_s_offer_past_the_next_prack() {
+    let (end, answering) = answered_past_the_next_prack(Dir::In, Dir::Out).await;
+    assert_eq!(read(&answering).1[0].0, "3", "the tag of the line it takes");
+    goes_on_under(end, 8).await;
+}
+
+/// The 2xx that made the offer of an INVITE with none is sent again after a
+/// re-INVITE changed the key, and its ACK with it.
+#[tokio::test(start_paused = true)]
+async fn a_2xx_that_repeats_its_late_offer_brings_no_key_back() {
+    let end = End::under(&[SUITE]).await;
+    let (own, late) = (sdp(PARTY, "0", ""), keyed(7, "30000"));
+    end.crosses(Dir::Out, &invite(1, false, ""));
+    end.answered(1, &late);
+    let acked = request("ACK", 1, &end.carried(Carrier::Request("ACK"), &own));
+    end.crosses(Dir::Out, &acked);
+    end.crosses(Dir::Out, &invite(2, true, &end.carried(Carrier::Request("INVITE"), &own)));
+    end.answered(2, &keyed(8, "30000"));
+    end.crosses(Dir::Out, &request("ACK", 2, ""));
+    end.answered(1, &late);
+    end.crosses(Dir::Out, &acked);
+    goes_on_under(end, 8).await;
+}

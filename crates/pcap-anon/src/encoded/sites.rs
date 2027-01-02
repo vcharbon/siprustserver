@@ -3,8 +3,8 @@
 //! readings ([`rewrite`]).
 //!
 //! A run that decodes to text ([`super::runs`]) is a site unless it stands
-//! where it is no text of its own: in a header's name, in a PASSporT (its
-//! own pass's), in protocol text, in a body part the anonymiser redacts
+//! where it is no text of its own: in a header's name, in a PASSporT or a
+//! User-to-User payload (their own passes'), in protocol text, in a body part the anonymiser redacts
 //! whole, or where it is or holds a dialog or transaction identifier word
 //! (the identifier pass's, wherever a copy stands).
 
@@ -17,8 +17,8 @@ use super::Text;
 use crate::identities::bodies::understood;
 use crate::identities::BodyTypes;
 use crate::model::Flows;
-use crate::rewrite::fields::{header_name, line_at};
-use crate::rewrite::identifiers::{self, is_identifier, param_name};
+use crate::rewrite::fields::header_name;
+use crate::rewrite::identifiers::{self, is_identifier};
 use crate::rewrite::protocol_spans::protocol_spans;
 
 /// What the readers of one document know of it beyond a datagram: the words
@@ -47,8 +47,7 @@ impl<'a> Context<'a> {
 }
 
 /// One site: where its run stands, the text it decodes to, and whether that
-/// text is beyond accident ([`Text::sure`], or a User-to-User payload its
-/// `encoding` parameter states base64).
+/// text is beyond accident ([`Text::sure`]).
 #[derive(Debug, Clone)]
 pub struct Site {
     pub at: Range<usize>,
@@ -63,6 +62,7 @@ pub fn sites(raw: &[u8], cx: &Context) -> Vec<Site> {
         return Vec::new();
     }
     let mut closed = protocol_spans(raw, cx.types);
+    closed.extend(crate::uui::sites::spans(raw));
     let head = sniff::head_end(raw).unwrap_or(raw.len());
     if found.iter().any(|(at, _)| at.end > head) {
         let parts = crate::identities::body_parts(raw);
@@ -77,7 +77,7 @@ pub fn sites(raw: &[u8], cx: &Context) -> Vec<Site> {
         .filter(|(at, _)| !closed.iter().any(|c| c.start < at.end && at.start < c.end))
         .filter(|(at, _)| !own_pass(raw, at, cx))
         .map(|(at, text)| {
-            let sure = text.sure() || base64_payload(raw, at.start);
+            let sure = text.sure();
             Site { at, text, sure }
         })
         .collect()
@@ -95,16 +95,6 @@ fn own_pass(raw: &[u8], at: &Range<usize>, cx: &Context) -> bool {
         .split(|b| !b.is_ascii_alphanumeric())
         .any(|piece| cx.identifiers.contains(piece));
     in_name || passport || word || is_identifier(raw, at.start, at.end)
-}
-
-/// Whether `raw[at]` stands in a User-to-User payload — the header's or an
-/// escaped URI header's — whose `encoding` parameter states base64.
-fn base64_payload(raw: &[u8], at: usize) -> bool {
-    let payload = header_name(raw, at).as_deref() == Some("user-to-user")
-        || param_name(raw, at).as_deref() == Some("user-to-user");
-    let line = line_at(raw, at).to_ascii_lowercase();
-    let states = |needle: &[u8]| line.windows(needle.len()).any(|w| w == needle);
-    payload && (states(b"encoding=base64") || states(b"encoding%3dbase64"))
 }
 
 /// A datagram with sites decoded: its bytes, where each site's text stands

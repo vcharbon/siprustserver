@@ -1,8 +1,9 @@
 //! Where protocol text stands in a datagram: each status line's reason
 //! phrase (a response's and a sipfrag's), each quoted text of a Reason or a
-//! Warning header, and each control-protocol attribute value of a control
+//! Warning header, each control-protocol attribute value of a control
 //! document part ([`is_control`]) that reads as an XML document
-//! ([`control_document`]). Protocol text is never anonymised and
+//! ([`control_document`]), and each key a line of a session description
+//! states, with the line's head ([`media_names::key_end`]). Protocol text is never anonymised and
 //! never read by the leak checks, whatever it holds: it is kept verbatim
 //! because of where it sits. A warn-agent is a field, not text, and maps.
 
@@ -10,6 +11,7 @@ use std::ops::Range;
 
 use sip_message::sniff::header_row_spans;
 
+use super::media_names;
 use crate::identities::bodies::{control_document, is_control};
 use crate::identities::BodyTypes;
 
@@ -28,6 +30,10 @@ pub fn protocol_spans(raw: &[u8], types: &BodyTypes) -> Vec<Range<usize>> {
         }
     }
     let parts = crate::identities::body_parts(raw);
+    for part in parts.iter().filter(|p| p.media_type == "application/sdp") {
+        let lines = media_names::lines(raw, part.start..part.end).into_iter();
+        out.extend(lines.filter_map(|(at, l)| media_names::key_end(l).map(|end| at..at + end)));
+    }
     for part in parts.into_iter().filter(|p| is_control(&p.media_type, types)) {
         let content = &raw[part.start..part.end];
         let Some(doc) = std::str::from_utf8(content).ok().filter(|_| control_document(content))

@@ -11,7 +11,6 @@
 //! classification/`anonymous` policy belongs to the caller.
 
 use sip_message::header::{kind, HeaderName};
-use sip_message::parser::custom::structured_headers::split_top_level_commas;
 use sip_message::{sniff, SipMessage, SipStr};
 
 use crate::reading::Reading;
@@ -20,6 +19,7 @@ pub mod bodies;
 pub mod body_types;
 mod digits;
 
+pub use crate::uui::{Uui, UuiEncoding};
 pub use body_types::BodyTypes;
 
 pub use digits::PHONE_WIDTH;
@@ -41,8 +41,8 @@ pub struct Harvested {
     /// The JWS payload segment (base64url, verbatim) of every `Identity`
     /// header carrying a compact PASSporT (`header.payload.signature`).
     pub passports: Vec<String>,
-    /// Every User-to-User payload (RFC 7433), verbatim, from the header and
-    /// from the escaped `?User-to-User=` header of any harvested URI.
+    /// Every User-to-User payload (RFC 7433), its escapes decoded, wherever
+    /// one stands ([`crate::uui`]), in a datagram that does not parse too.
     pub uuis: Vec<Uui>,
     /// Every digit run no harvest above reads as a number and no protocol
     /// counter (`digits`): the number pass maps them too.
@@ -54,63 +54,6 @@ pub struct Harvested {
     /// The names outside the numbers: every sip/sips URI host, and what
     /// `names::harvest` reads.
     pub names: names::Names,
-}
-
-/// One User-to-User payload and what its `encoding` parameter says.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Uui {
-    pub payload: String,
-    pub encoding: UuiEncoding,
-}
-
-/// How a User-to-User payload is read: `hex` decodes to bytes; `ascii` or
-/// `text` is the bytes themselves; `base64` that decodes to text
-/// ([`crate::encoded`]) is that text; anything else (absent, an unknown
-/// token) is counted by the anonymizer, not guessed at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UuiEncoding {
-    Hex,
-    Text,
-    Base64,
-    Other,
-}
-
-impl Uui {
-    /// Every maximal digit run the payload carries as text: a hex payload's
-    /// decoded, a text payload's own, those of the text a base64 payload
-    /// decodes to. `None` when the payload does not read under its encoding.
-    pub fn digit_runs(&self) -> Option<Vec<String>> {
-        match self.encoding {
-            UuiEncoding::Hex => {
-                crate::uui::decode(&self.payload).map(|_| crate::uui::digit_runs(&self.payload))
-            }
-            UuiEncoding::Text => Some(crate::uui::text_digit_runs(&self.payload)),
-            UuiEncoding::Base64 => crate::encoded::Text::of(&self.payload)
-                .map(|t| crate::uui::text_digit_runs(&String::from_utf8_lossy(&t.text))),
-            UuiEncoding::Other => None,
-        }
-    }
-}
-
-/// The payload and encoding of a User-to-User value (`payload;encoding=hex;…`,
-/// the header form or the percent-decoded URI-header form).
-fn uui_of(value: &str) -> Option<Uui> {
-    let mut items = split_top_level_commas(value).into_iter().next()?.split(';');
-    let payload = items.next()?.trim();
-    if payload.is_empty() {
-        return None;
-    }
-    let encoding = items.find_map(|param| {
-        let (key, value) = param.trim().split_once('=')?;
-        key.trim().eq_ignore_ascii_case("encoding").then(|| value.trim().to_ascii_lowercase())
-    });
-    let encoding = match encoding.as_deref() {
-        Some("hex") => UuiEncoding::Hex,
-        Some("ascii" | "text") => UuiEncoding::Text,
-        Some("base64") => UuiEncoding::Base64,
-        _ => UuiEncoding::Other,
-    };
-    Some(Uui { payload: payload.to_string(), encoding })
 }
 
 /// Harvest one datagram. A datagram that is not UTF-8 — a display name
@@ -131,7 +74,8 @@ pub fn harvest(raw: &[u8], types: &BodyTypes) -> Harvested {
 /// [`harvest`] over a datagram's text, `wire` turning a display name read
 /// off that text back into the bytes the datagram carries.
 fn harvest_text(raw: &[u8], types: &BodyTypes, wire: impl Fn(&str) -> Vec<u8>) -> Harvested {
-    let mut out = Harvested::default();
+    let uuis = crate::uui::sites::sites(raw).into_iter().filter_map(|site| site.uui).collect();
+    let mut out = Harvested { uuis, ..Harvested::default() };
     // The lenient reading: a datagram off the wire grammar still gives up its
     // identities, so a shape a gate refuses leaks none.
     let Ok(msg) = sip_message::read_stored(raw) else {
@@ -148,14 +92,9 @@ fn harvest_text(raw: &[u8], types: &BodyTypes, wire: impl Fn(&str) -> Vec<u8>) -
         .into_iter()
         .map(|d| std::str::from_utf8(&d).map_or_else(|_| d.clone(), &wire))
         .collect();
-    let payloads: Vec<&[u8]> = out
-        .uuis
-        .iter()
-        .map(|u| u.payload.as_bytes())
-        .chain(out.passports.iter().map(String::as_bytes))
-        .collect();
+    let passports: Vec<&[u8]> = out.passports.iter().map(String::as_bytes).collect();
     let displays: Vec<&[u8]> = out.displays.iter().map(Vec::as_slice).collect();
-    out.digit_runs = digits::runs(Some(&msg), raw, types, &payloads, &displays);
+    out.digit_runs = digits::runs(Some(&msg), raw, types, &passports, &displays);
     // A run a number above already starts with is that number's.
     let leading = |n: &String| {
         let n = n.strip_prefix('+').unwrap_or(n);
@@ -198,9 +137,6 @@ fn harvest_headers(headers: &[sip_message::SipHeader], out: &mut Harvested) {
                 if let Some(payload) = passport_payload(h.value.as_str()) {
                     out.passports.push(payload.to_string());
                 }
-            }
-            _ if h.name.as_str().eq_ignore_ascii_case("User-to-User") => {
-                out.uuis.extend(uui_of(h.value.as_str()));
             }
             // A Reason's or a Warning's text is protocol text, never read.
             HeaderName::Reason | HeaderName::Warning => {

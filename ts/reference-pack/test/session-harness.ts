@@ -73,6 +73,11 @@ export const CASES = `import { answered, busy, dialling, held, silent, thereAndB
 /** The answer of session `id` to `code`, waited for as long as it takes. */
 export const asked = (place: Place, id: string, code: string, wait = 50) => SessionClient.evaluate(place.root, id, code, { wait, answers: "2 minutes" })
 
+/** What session `id` prints of `code`; any other answer than `Done` fails with the whole of it. */
+export const done = (place: Place, id: string, code: string) =>
+  Effect.flatMap(asked(place, id, code), (answer) =>
+    answer._tag === "Done" ? Effect.succeed(answer.printed) : Effect.die(new Error(JSON.stringify(answer, null, 2))))
+
 /** What the call `run` of session `id` printed, once it is done, each ask waiting as long as one may. */
 const printedBy = (place: Place, id: string, run: string): Effect.Effect<string, unknown, Services> =>
   Effect.flatMap(

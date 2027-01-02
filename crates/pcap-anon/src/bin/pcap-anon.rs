@@ -50,12 +50,9 @@ Which addresses become fakes: the public ones, but for the profile's (the defaul
 peer can hold, the profile's too, for a document that leaves the network (--all-addresses); none
 (--keep-addresses).
 
-Left in clear: a User-to-User payload with no `encoding` parameter, or one the tool does not
-read. --verify does not search it. Where the run reports `UUI skipped` above 0, read those
-headers before the file is shared. Also left in clear, and not reported by --verify: the media
-keys, ICE credentials, certificate fingerprint, stream names and CNAME of an SDP body (k=,
-a=crypto, a=ice-ufrag, a=ice-pwd, a=fingerprint, a=msid, a=mid, a=ssrc). The document also keeps
-each RTP stream's SSRC, packet counts and instants. The crate's README lists what else a shared
+Left in clear, and not reported by --verify: the media keys, ICE credentials and certificate
+fingerprint of an SDP body (k=, a=crypto, a=ice-ufrag, a=ice-pwd, a=fingerprint). The document
+also keeps each RTP stream's SSRC, packet counts and instants. The crate's README lists what else a shared
 capture shows.
 
 A document already anonymised is refused: start again from the raw capture and its seed.
@@ -276,14 +273,13 @@ fn auto_cmd(
     if let Some(a) = &summary.anonymized {
         println!(
             "{capture}: {} identities rewritten ({} unrecognised, {} keys share a fake, {} fakes \
-             nest in a longer one, {} Call-IDs merged, {} UUI skipped, {} UUI redacted); {} hosts, {} charging ids, \
+             nest in a longer one, {} Call-IDs merged, {} UUI redacted); {} hosts, {} charging ids, \
              {} texts, {} addresses ({} share a fake), {} values and {} body parts redacted{}",
             a.identities,
             a.unrecognised,
             a.shared_keys,
             a.nested_fakes,
             a.merged_call_ids,
-            a.uui_skipped,
             a.uui_redacted,
             a.hosts,
             a.charging_ids,
@@ -333,7 +329,7 @@ fn anonymize_cmd(
     let names = NameCounts::of(&report.names);
     println!(
         "wrote {} ({} identities rewritten, {} unrecognised, {} keys share a fake, {} fakes nest \
-         in a longer one, {} Call-IDs merged, {} UUI skipped, {} UUI redacted; {} hosts, {} charging ids, {} texts, \
+         in a longer one, {} Call-IDs merged, {} UUI redacted; {} hosts, {} charging ids, {} texts, \
          {} addresses, {} sharing a fake, {} values and {} body parts redacted{})",
         out.display(),
         report.entries.len(),
@@ -341,7 +337,6 @@ fn anonymize_cmd(
         report.shared_keys(),
         report.nested_fakes(),
         report.merged_call_ids,
-        report.uui_skipped,
         report.uui_redacted,
         names.hosts,
         names.icids,
