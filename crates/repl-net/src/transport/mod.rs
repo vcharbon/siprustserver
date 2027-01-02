@@ -38,12 +38,13 @@ pub use socket_settings::SocketSettings;
 /// Failure opening an outbound connection.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum ConnectError {
-    /// No listener is bound at the destination (sim: nothing in the routing
-    /// table; real: connection refused).
+    /// The destination answered that no listener is bound there: whatever
+    /// process served it is gone. Nothing else reads so: neither no answer,
+    /// nor a failure of this node's own (no descriptor, no route).
     #[error("connection refused: no listener at {0}")]
     Refused(SocketAddr),
-    /// The destination is reachable but a fault (partition/cut) is blocking the
-    /// pair right now.
+    /// What this node sends the destination is dropped by a fault (sim only):
+    /// nothing answered, so nothing is known of the process there.
     #[error("connection blocked to {addr}: {reason}")]
     Blocked {
         /// The destination that could not be reached.
@@ -51,7 +52,7 @@ pub enum ConnectError {
         /// Human-readable cause (for logs/recording).
         reason: String,
     },
-    /// Underlying I/O failure (real transport only).
+    /// Any other failure, the network's or this node's own.
     #[error("connect io error: {0}")]
     Io(String),
 }
