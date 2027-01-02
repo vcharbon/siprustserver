@@ -1,5 +1,5 @@
 //! The live surfacing of the RFC 3262 family where loss explains a finding:
-//! the owed PRACK and the 500 to a PRACK, read through `rfc_rules::loss`.
+//! the owed PRACK and the refused PRACK, read through `rfc_rules::loss`.
 
 use super::*;
 
@@ -229,6 +229,110 @@ fn a_500_to_a_prack_taken_before_the_higher_cseq_is_charged_whatever_re_send_was
         .collect();
     assert_eq!(charged.len(), 1, "{charged:?}");
     assert_eq!((charged[0].lane.as_str(), charged[0].charged.as_deref()), (ALICE, Some(SUT)));
+}
+
+/// The caller's request `method` of CSeq `cseq` on the lane from `seq`, and
+/// its 200.
+fn hers(method: &str, cseq: u32, seq: u64) -> Vec<Stamped<SignalingNetworkEvent>> {
+    vec![
+        sent(ALICE, req(method, "z9hG4bK-o", cseq, Some("bt")), SUT, seq),
+        recv(ALICE, resp(200, cseq, method, "bt", "z9hG4bK-o"), SUT, seq + 1),
+    ]
+}
+
+/// The SUT's BYE on the caller's lane from `seq`, and her 200.
+fn his_bye(seq: u64) -> Vec<Stamped<SignalingNetworkEvent>> {
+    let ok = format!(
+        "SIP/2.0 200 OK\r\n\
+             Via: SIP/2.0/UDP 127.0.0.1:5070;branch=z9hG4bK-h\r\n\
+             From: <{B}>;tag=bt\r\n\
+             To: <{A}>;tag=at\r\n\
+             Call-ID: cid-1@127.0.0.1\r\n\
+             CSeq: 1 BYE\r\n\
+             Content-Length: 0\r\n\r\n"
+    );
+    vec![
+        recv(ALICE, from_callee("BYE", "z9hG4bK-h", 1), SUT, seq),
+        sent(ALICE, ok.into_bytes(), SUT, seq + 1),
+    ]
+}
+
+/// The caller's lane, the SUT no recorded bind: her PRACK (CSeq 2) to a
+/// reliable 183, lost on send when `lost`, the INVITE answered, `between`
+/// (from 6 on), the PRACK re-sent and refused `status`, then `after` (from 11
+/// on). The prack-2xx-or-481 findings.
+fn prack_refused_after(
+    status: u16,
+    lost: bool,
+    between: Vec<Stamped<SignalingNetworkEvent>>,
+    after: Vec<Stamped<SignalingNetworkEvent>>,
+) -> Vec<RfcFinding> {
+    let prack = prack_3262("z9hG4bK-p", "1 1 INVITE", false);
+    let mut evs = vec![
+        sent(ALICE, invite_3262("z9hG4bK-i", "Supported: 100rel\r\n", None, false), SUT, 0),
+        recv(ALICE, inv_resp_3262(183, "z9hG4bK-i", &reliable_rows(1), false), SUT, 1),
+        sent(ALICE, prack.clone(), SUT, 2),
+    ];
+    evs.extend(lost.then(|| lost_send(ALICE, prack.clone(), SUT, 3)));
+    evs.extend([
+        recv(ALICE, inv_resp_3262(200, "z9hG4bK-i", "", false), SUT, 4),
+        sent(ALICE, req("ACK", "z9hG4bK-a", 1, Some("bt")), SUT, 5),
+    ]);
+    evs.extend(between);
+    evs.extend([
+        re_emit(ALICE, prack, SUT, 9),
+        recv(ALICE, prack_resp_3262(status, "z9hG4bK-p"), SUT, 10),
+    ]);
+    evs.extend(after);
+    evaluate_rfc_findings(&evs)
+        .into_iter()
+        .filter(|f| f.rule == RuleId::Prack2xxOr481.token())
+        .collect()
+}
+
+/// RFC 3261 §12.2.2, §15.1.2 at the caller's lane, the SUT no recorded bind:
+/// her PRACK lost, the copy that reached the SUT left after a BYE of the
+/// dialog, hers or the SUT's: the SUT owed it the 481 of an ended dialog, or
+/// a 487, and is not charged.
+#[test]
+fn a_481_or_487_to_a_prack_the_loss_held_behind_a_bye_is_not_charged() {
+    for status in [481, 487] {
+        for (whose, bye) in [("hers", hers("BYE", 3, 7)), ("the SUT's", his_bye(7))] {
+            let charged = prack_refused_after(status, true, bye, vec![]);
+            assert!(charged.is_empty(), "{status} after a BYE, {whose}: {charged:?}");
+        }
+    }
+}
+
+/// The same 481 is charged to the SUT where no copy of the PRACK was lost,
+/// where the request that overtook it ends no dialog, where a re-send of the
+/// PRACK reached the SUT before the BYE left, and where the SUT had taken no
+/// copy of the BYE.
+#[test]
+fn a_481_to_a_prack_no_bye_overtook_over_a_loss_is_charged() {
+    let re_sent = re_emit(ALICE, prack_3262("z9hG4bK-p", "1 1 INVITE", false), SUT, 6);
+    let bye = || req("BYE", "z9hG4bK-o", 3, Some("bt"));
+    let lost_bye = vec![sent(ALICE, bye(), SUT, 7), lost_send(ALICE, bye(), SUT, 8)];
+    let bye_again = vec![
+        re_emit(ALICE, bye(), SUT, 11),
+        recv(ALICE, resp(200, 3, "BYE", "bt", "z9hG4bK-o"), SUT, 12),
+    ];
+    let taken_first = [vec![re_sent], hers("BYE", 3, 7)].concat();
+    for (case, lost, between, after) in [
+        ("no copy lost, her BYE", false, hers("BYE", 3, 7), vec![]),
+        ("no copy lost, the SUT's BYE", false, his_bye(7), vec![]),
+        ("behind her INFO", true, hers("INFO", 3, 7), hers("BYE", 4, 11)),
+        ("re-sent before her BYE", true, taken_first, vec![]),
+        ("her BYE lost", true, lost_bye, bye_again),
+    ] {
+        let charged = prack_refused_after(481, lost, between, after);
+        assert_eq!(charged.len(), 1, "{case}: {charged:?}");
+        assert_eq!(
+            (charged[0].lane.as_str(), charged[0].charged.as_deref()),
+            (ALICE, Some(SUT)),
+            "{case}"
+        );
+    }
 }
 
 /// RFC 3262 §4 at the UAS lane, the UAC no recorded bind: a drop of another
