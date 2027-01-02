@@ -265,6 +265,46 @@ fn another_party_is_believed_on_what_it_was_sent_itself() {
     assert_eq!(talk.told(Side::B), quarter_lost(2));
 }
 
+/// Bob was sent two sources, Carol one of them.
+#[test]
+fn a_source_sent_to_the_party_before_is_none_of_the_next_ones() {
+    let mut talk = Talk::heard_by_bob();
+    talk.alice(&rtp(PCMU, 1, 0xa2), 0);
+    state(&mut talk.relay, Side::B, FarAddress::new(addr(CAROL)), at_ms(20)).unwrap();
+    talk.alice(&rtp(PCMU, 2, 0xa2), 30);
+    talk.sent(Side::B, Component::Rtp, CAROL, &rr(&[block(ALICES, 1), block(0xa2, 2)]), 40);
+    assert_eq!(talk.told(Side::B), quarter_lost(1));
+}
+
+/// A report made longer by a packet of another type (RFC 3550 §6.7), to 1,500 octets and
+/// to one word more.
+#[test]
+fn a_compound_past_1500_octets_is_forwarded_and_not_read() {
+    let mut talk = Talk::heard_by_bob();
+    for (highest, len) in [(1, 1_500), (2, 1_504)] {
+        let mut compound = rr(&[block(ALICES, highest)]);
+        let words = ((len - compound.len()) / 4 - 1) as u16;
+        compound.extend([0x80, 204]);
+        compound.extend(words.to_be_bytes());
+        compound.resize(len, 0);
+        talk.bob_reports(&compound, 10);
+        assert_eq!(talk.told(Side::B), quarter_lost(1), "{len} octets");
+    }
+}
+
+/// Of nine sources, the second was sent longest ago as the ninth came.
+#[test]
+fn the_source_sent_longest_ago_gives_its_place() {
+    let mut talk = Talk { relay: call().0 };
+    for ssrc in (1..=8).chain([1, 9]) {
+        talk.alice(&rtp(PCMU, 1, ssrc), 0);
+    }
+    talk.bob_reports(&rr(&[block(2, 1)]), 10);
+    assert_eq!(talk.told(Side::B), None);
+    talk.bob_reports(&rr(&[block(1, 1), block(9, 1)]), 20);
+    assert_eq!(talk.told(Side::B), quarter_lost(2));
+}
+
 /// Of nine sources sent, the first gave its place to the last.
 #[test]
 fn the_last_8_sources_sent_are_told_of() {

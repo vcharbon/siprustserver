@@ -93,8 +93,19 @@ impl Relay {
         len: usize,
         now: Duration,
     ) -> Verdict {
+        self.on_bytes(port, src, &vec![0x80; len], now)
+    }
+
+    /// `datagram` at `port`.
+    pub fn on_bytes(
+        &mut self,
+        port: u16,
+        src: SocketAddr,
+        datagram: &[u8],
+        now: Duration,
+    ) -> Verdict {
         let place = self.places.get(&port).copied().unwrap_or(NOWHERE);
-        match self.media.cross(place, src, &vec![0x80; len], &mut Vec::new(), now) {
+        match self.media.cross(place, src, datagram, &mut Vec::new(), now) {
             Crossing::Send { from, to, carried: Carried::AsGiven } => {
                 Verdict::Forward { from: from.port, to }
             }

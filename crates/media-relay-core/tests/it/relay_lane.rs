@@ -35,7 +35,8 @@ fn no_drawn_sequence_breaks_an_invariant_of_the_core() {
         eprintln!("RELAY_LANE_SEED={seed}");
         total.add(case::case(&input(seed)));
     }
-    let Tally { forwarded, dropped, unheld, notices, exhausted } = total;
+    let Tally { forwarded, dropped, unheld, notices, exhausted, reported } = total;
     let reached = [forwarded, dropped, unheld, notices, exhausted];
-    assert!(seed.is_some() || reached.iter().all(|n| *n > 100), "{total:?}");
+    let reached = reached.iter().all(|n| *n > 100) && reported > 10;
+    assert!(seed.is_some() || reached, "{total:?}");
 }

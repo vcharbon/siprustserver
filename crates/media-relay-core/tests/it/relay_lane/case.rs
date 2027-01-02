@@ -7,15 +7,16 @@
 //! what it dropped, and what it took is what the other side sent and what
 //! was dropped for want of a destination or withheld; only a datagram
 //! forwarded is activity; an idle session raises a notice on time, and
-//! another each inactivity time it stays idle.
+//! another each inactivity time it stays idle; what a party reports in RTCP,
+//! whole or spoiled, stays within its bounds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use media_relay_core::{
-    Component, Direction, DropReason, FarAddress, Notice, RelayConfig, Release, SessionId,
-    SessionReport, Side, SideReport, Source,
+    Component, Direction, DropReason, FarAddress, Notice, RelayConfig, Release, Reported,
+    SessionId, SessionReport, Side, SideReport, Source,
 };
 
 use super::relay::{Relay, Verdict};
@@ -61,6 +62,8 @@ pub struct Tally {
     pub notices: u64,
     /// Sides refused, the range full.
     pub exhausted: u64,
+    /// Datagrams that counted as a party's reports.
+    pub reported: u64,
 }
 
 impl Tally {
@@ -70,6 +73,7 @@ impl Tally {
         self.unheld += other.unheld;
         self.notices += other.notices;
         self.exhausted += other.exhausted;
+        self.reported += other.reported;
     }
 }
 
@@ -185,11 +189,11 @@ impl Run<'_> {
     fn datagram(&mut self) -> Option<()> {
         let port = FIRST_PORT + u16::from(self.byte()?) % PORTS;
         let src = self.source()?;
-        let len = usize::from(self.byte()?);
+        let (len, drawn) = (self.byte()?, self.byte()?);
         let read = self.now.saturating_sub(Duration::from_millis(u64::from(self.byte()? % 8) * 50));
         let holder = self.holder(port);
         let before = holder.and_then(|(session, _)| self.relay.query(session));
-        let verdict = self.relay.on_datagram(port, src, len, read);
+        let verdict = self.relay.on_bytes(port, src, &written(len, drawn), read);
         let Some((session, side)) = holder else {
             assert_eq!(verdict, Verdict::Drop(DropReason::UnknownPort), "no session holds it");
             self.tally.unheld += 1;
@@ -199,6 +203,7 @@ impl Run<'_> {
         *self.given.entry((session, side)).or_default() += 1;
         let after = self.relay.query(session).unwrap();
         let before = before.unwrap();
+        self.tally.reported += reports_counted(&before, &after, side);
         match verdict {
             Verdict::Drop(_) => {
                 self.tally.dropped += 1;
@@ -275,6 +280,53 @@ impl Run<'_> {
             assert_eq!(arrived.received.packets, sent + kept, "{session:?} {side:?}");
         }
     }
+}
+
+/// A datagram: bytes of no meaning, RTP of one of two sources, or the sender report of
+/// one with a block on each, whole or with one byte of it spoiled (RFC 3550 §6.4.1).
+fn written(len: u8, drawn: u8) -> Vec<u8> {
+    let ssrc = [0, 0, 0, 1 + (drawn >> 2) % 2];
+    let (kind, types) = (drawn % 4, if drawn >> 7 == 0 { 0 } else { 101 });
+    if kind == 0 {
+        return vec![0x80; usize::from(len)];
+    }
+    if kind == 1 {
+        let mut packet = vec![0x80, types, 0, len, 0, 0, 0, 160];
+        packet.extend(ssrc);
+        packet.resize(172, 0xd5);
+        return packet;
+    }
+    let mut report = vec![0x82, 200, 0, 18];
+    report.extend(ssrc);
+    report.extend([0, 0, 0, 5, 0, 0, 0, 0]);
+    report.resize(28, 0);
+    for on in [1, 2] {
+        report.extend([0, 0, 0, on, drawn, 0, 0, 3, 0, 0, 0, len, 0, 0, drawn, 0]);
+        report.extend([0, 5, 0, 0, 0, 0, len, 0]);
+    }
+    if kind == 3 {
+        let at = usize::from(len) % report.len();
+        report[at] ^= 1 << (drawn >> 5);
+    }
+    report
+}
+
+/// 1 when the party of `side` said more in `after` than `before`, 0 when nothing of what
+/// it said moved; each figure within its bound.
+fn reports_counted(before: &SessionReport, after: &SessionReport, side: Side) -> u64 {
+    let of = |report: &SessionReport| report.side(side).unwrap().statistics;
+    let (was, is) = (of(before).reported(), of(after).reported());
+    let samples = |said: Option<Reported>| said.map_or(0, |said| said.samples);
+    let more = samples(is) - samples(was);
+    let compounds = of(after).received_rtcp.packets - of(before).received_rtcp.packets;
+    assert!(more <= 2 * compounds, "a block on each source at most, of RTCP");
+    assert!(more > 0 || was == is, "no mean moves with no report counted");
+    if let Some(said) = is {
+        assert!(said.loss_percent <= 100, "{said:?}");
+        assert!(said.jitter_ms.is_none_or(|ms| ms <= 1_000), "{said:?}");
+        assert!(said.round_trip_ms.is_none_or(|ms| ms <= 5_000), "{said:?}");
+    }
+    u64::from(more > 0)
 }
 
 /// The datagram from `src` at `port` of `side`, forwarded: from the other

@@ -8,6 +8,7 @@ use crate::reported::{block, rr, rtp, since, sr};
 use crate::support::{at_ms, ALICE, BOB_STATED};
 
 const SUITE: Suite = Suite::AeadAes256Gcm;
+const ALICES: u32 = 0xa;
 const BOBS: u32 = 0xb;
 
 /// Bob's packet and his sender report are sealed for Alice, whose reports are opened:
@@ -41,4 +42,16 @@ fn a_source_is_sent_once_it_is_sealed() {
     scene.crosses(Side::A, ALICE, &alice.sealed(&rr(&[block(BOBS, 1)])), 20);
     let told = scene.report().a.unwrap().statistics.reported();
     assert_eq!(told.map(|told| told.samples), Some(1));
+}
+
+/// Alice's packet and her sender report are opened for Bob, who reports in the clear.
+#[test]
+fn a_party_in_the_clear_reports_on_what_was_opened_for_it() {
+    let (mut scene, mut alice) = Scene::alice_secured(SUITE);
+    scene.crosses(Side::A, ALICE, &alice.sealed(&rtp(0, 1, ALICES)), 0);
+    scene.crosses(Side::A, ALICE, &alice.sealed(&sr(ALICES, 7, &[])), 1_000);
+    scene.crosses(Side::B, BOB_STATED, &rr(&[since(7, 32_768, block(ALICES, 1))]), 1_540);
+    let told =
+        Reported { loss_percent: 25, jitter_ms: Some(10), round_trip_ms: Some(40), samples: 1 };
+    assert_eq!(scene.report().b.unwrap().statistics.reported(), Some(told));
 }

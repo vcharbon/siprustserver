@@ -14,9 +14,10 @@ use crate::media_record::Kept;
 use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER, SIDE_A, SIDE_B};
 
 const EACH: Duration = Duration::from_secs(1);
+const BOB_EACH: Duration = Duration::from_millis(400);
 
-/// Alice and bob talk at once and report each second of what they heard, a [`HOP`] away
-/// from the relay each way: each one's report crosses the other's sender report.
+/// Alice and bob talk at once, a [`HOP`] away from the relay each way, and each reports
+/// what it heard at an interval of its own.
 #[tokio::test(start_paused = true)]
 async fn the_record_tells_what_each_party_reported_of_the_other_s_media() {
     let sink = Arc::new(Kept::default());
@@ -27,9 +28,11 @@ async fn the_record_tells_what_each_party_reported_of_the_other_s_media() {
     let anchored = Anchored::with("media-record-reported", 8, route).await;
     let scene = &anchored.scene;
     let reporting =
-        |at: &str| PlayerConfig::for_address(at.parse().unwrap()).with_reports(EACH, "party");
-    let alice = anchored.player_with_rtcp("alice-media", ALICE_MEDIA, reporting(ALICE_MEDIA)).await;
-    let bob = anchored.player_with_rtcp("bob-media", BOB_MEDIA, reporting(BOB_MEDIA)).await;
+        |at: &str, each| PlayerConfig::for_address(at.parse().unwrap()).with_reports(each, "party");
+    let of_alice = reporting(ALICE_MEDIA, EACH);
+    let alice = anchored.player_with_rtcp("alice-media", ALICE_MEDIA, of_alice).await;
+    let of_bob = reporting(BOB_MEDIA, BOB_EACH);
+    let bob = anchored.player_with_rtcp("bob-media", BOB_MEDIA, of_bob).await;
     let mut dialog = callflow::Call::new(&scene.alice, &scene.bob, scene.b2bua.addr)
         .offer(OFFER)
         .answer(ANSWER)
@@ -53,8 +56,9 @@ async fn the_record_tells_what_each_party_reported_of_the_other_s_media() {
     let said = |side: &Option<SideRecord>| {
         side.as_ref().unwrap().report.statistics.as_ref().unwrap().reported
     };
-    let told =
-        Reported { loss_percent: 0, jitter_ms: Some(0), round_trip_ms: Some(200), samples: 3 };
-    assert_eq!((said(&record.caller), said(&record.callee)), (Some(told), Some(told)));
+    let told = |samples| {
+        Some(Reported { loss_percent: 0, jitter_ms: Some(0), round_trip_ms: Some(200), samples })
+    };
+    assert_eq!((said(&record.caller), said(&record.callee)), (told(3), told(6)));
     anchored.finish().await;
 }

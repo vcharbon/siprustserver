@@ -101,6 +101,37 @@ fn a_packet_of_a_known_source_allocates_nothing() {
     }
 }
 
+/// Alice's reports on Bob's source, one block each.
+#[test]
+fn a_report_read_allocates_nothing() {
+    for secured in [None].into_iter().chain(Suite::ALL.map(Some)) {
+        let (mut media, mut room) = (sessions(secured), Vec::new());
+        let party = |byte| secured.map(|suite| Protector::new(key(suite, byte), MAX_SOURCES));
+        let (mut alice, mut bob) = (party(11), party(12));
+        let [at_alice, at_bob] = addresses();
+        let mut crosses = |side, src, datagram: &[u8]| {
+            let place = Place { session: ID, side, component: Component::Rtp };
+            let sent = media.cross(place, src, datagram, &mut room, Duration::ZERO);
+            assert!(matches!(sent, Crossing::Send { .. }), "{sent:?}");
+            media.query(ID).unwrap().a.unwrap().statistics.reported().map(|told| told.samples)
+        };
+        let mut packet = rtp(1);
+        let len = bob.as_mut().map_or(LEN, |bob| bob.protect_rtp(&mut packet, LEN).unwrap().len());
+        assert_eq!(crosses(Side::B, at_bob, &packet[..len]), None);
+        for highest in 0..10 {
+            let mut report = [0; 100];
+            report[..12].copy_from_slice(&[0x81, 201, 0, 7, 0, 0, 0, 9, 0x55, 0x55, 0, 1]);
+            report[19] = highest;
+            let sealed = |alice: &mut Protector| alice.protect_rtcp(&mut report, 32).unwrap().len();
+            let len = alice.as_mut().map_or(32, sealed);
+            let (counted, events) =
+                events_on_this_thread(|| crosses(Side::A, at_alice, &report[..len]));
+            assert_eq!(counted, Some(u64::from(highest) + 1), "{secured:?}");
+            assert!(highest == 0 || events == 0, "{secured:?}: {events}");
+        }
+    }
+}
+
 /// The first packet of each of more sources than a side follows, and the next.
 #[test]
 fn a_new_source_in_the_clear_allocates_nothing() {
