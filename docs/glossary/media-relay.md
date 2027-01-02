@@ -42,7 +42,7 @@ writes no interface in the call's record. A side's interface is fixed for
 the session's life: a failover route asks no second opening. A re-ask of
 an undecided call opens the session on the interfaces its own route
 states, whatever an earlier owner's opening of it named.
-The simulated relay has one address, whatever the interface.
+The in-process relay binds each interface's own IP and port range (ADR-0093 §8).
 
 **Secured side**:
 A relay side whose media is SRTP under keys exchanged by SDES, in the suites

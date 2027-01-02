@@ -97,6 +97,20 @@ impl RelayConfig {
             return Err(ConfigError::InterfaceCount);
         }
         let config = Self { first, others, own: BTreeSet::new(), inactivity };
+        for (place, interface) in config.interfaces().enumerate() {
+            let name = || interface.name().to_owned();
+            if interface.ip().to_canonical().is_unspecified() {
+                return Err(ConfigError::UnspecifiedInterface(name()));
+            }
+            for before in config.interfaces().take(place) {
+                if before.name() == interface.name() {
+                    return Err(ConfigError::NamedTwice(name()));
+                }
+                if before.shares_a_port(interface) {
+                    return Err(ConfigError::PortsShared(before.name().to_owned(), name()));
+                }
+            }
+        }
         config.checked()
     }
 
@@ -138,8 +152,9 @@ impl RelayConfig {
 
     /// The interface named `name`.
     pub fn interface_named(&self, name: &str) -> Option<InterfaceId> {
-        let _ = name;
-        Some(InterfaceId::FIRST)
+        let named = |interface: &Interface| interface.name() == name;
+        let index = self.interfaces().position(named)?;
+        u16::try_from(index).ok().map(InterfaceId)
     }
 
     /// Whether `ip`, in any spelling of it, is one of the relay's own IPs.
