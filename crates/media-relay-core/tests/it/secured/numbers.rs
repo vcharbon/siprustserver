@@ -46,6 +46,16 @@ fn a_source_that_comes_back_goes_on_where_it_was() {
     assert_eq!(number(&mut call, (1, 65_535), 420), Err(Unsealed::Repeated));
 }
 
+/// Two sources speak at once, their numbers far apart: each has its own.
+#[test]
+fn each_source_has_its_own_numbers() {
+    let mut call = Scene::alice_secured(SUITE);
+    for (ms, step) in (20..).step_by(20).zip(0..20) {
+        assert_eq!(number(&mut call, (1, 100 + step), ms), Ok(100 + step));
+        assert_eq!(number(&mut call, (2, 40_000 + step), ms), Ok(40_000 + step));
+    }
+}
+
 /// A late packet whose number was not sent is sent under it.
 #[test]
 fn a_late_packet_keeps_its_number() {

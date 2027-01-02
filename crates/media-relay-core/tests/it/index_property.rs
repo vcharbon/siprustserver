@@ -14,6 +14,8 @@
 //! source and index and for no others: none may come twice in a whole run. Each
 //! is opened too by its party, which holds the key stated to it and hears every
 //! packet sent in its order, so an index the two ends read apart is found.
+//! And none is lost: what a party sends leaves, sealed, but what a hold
+//! withholds, what a renewal withdraws and the RTP [`Model`] lets go.
 //! `INDEX_PROPERTY_SEED` replays one case, `INDEX_PROPERTY_CASES` sets how many
 //! run.
 
@@ -27,6 +29,7 @@ use media_relay_core::{
 };
 use srtp::{Protector, Suite, Unprotector};
 
+use crate::numbering_model::Model;
 use crate::secured::{key, keystream, payload, rtcp, rtp, sealed_by};
 use crate::support::{addr, FIRST_PORT, INACTIVITY, RELAY_IP};
 
@@ -111,12 +114,15 @@ struct Keys {
     opens: Unprotector,
     /// The highest number heard of each source under the relay's key.
     heard: BTreeMap<u32, u16>,
+    /// What must be heard under it.
+    model: Model,
 }
 
 struct Waiting {
     toward: usize,
     /// The secured epoch it was decided in, as the case counts them.
     epoch: u64,
+    at: Duration,
     plain: Vec<u8>,
     leaving: Leaving,
 }
@@ -219,8 +225,8 @@ impl<'r> Case<'r> {
             }
         };
         let opens = Unprotector::new(crate::secured::key(suite, ours), PLACES);
-        let heard = BTreeMap::new();
-        self.ends[side].keys = Some(Keys { suite, tag, own, sends, opens, heard });
+        let (heard, model) = (BTreeMap::new(), Model::default());
+        self.ends[side].keys = Some(Keys { suite, tag, own, sends, opens, heard, model });
         self.state(side);
     }
 
@@ -356,15 +362,15 @@ impl<'r> Case<'r> {
         let src = addr(ADDRESSES[side][self.ends[side].address]);
         let place = Place { session: ID, side: SIDES[side], component: Component::Rtp };
         let (toward, mut room) = (side ^ 1, Vec::new());
-        let epoch = self.epochs[toward];
+        let (epoch, at) = (self.epochs[toward], self.now);
         if !self.waits {
             self.leave();
             return match self.media.cross(place, src, &wire, &mut room, self.now) {
                 Crossing::Send { carried, .. } => {
                     let sent = carried.bytes(&wire, &room).to_vec();
-                    self.left(toward, epoch, &plain, Ok(sent));
+                    self.left((toward, epoch, at), &plain, Ok(sent));
                 }
-                Crossing::Unsealed(why) => self.left(toward, epoch, &plain, Err(why)),
+                Crossing::Unsealed(why) => self.left((toward, epoch, at), &plain, Err(why)),
                 Crossing::Drop(_) => self.withheld(toward),
             };
         }
@@ -373,7 +379,7 @@ impl<'r> Case<'r> {
             return self.withheld(toward);
         };
         assert_eq!(carried.bytes(&wire, &room), plain, "opened as it was sent");
-        self.waiting.push(Waiting { toward, epoch, plain, leaving });
+        self.waiting.push(Waiting { toward, epoch, at, plain, leaving });
         if self.waiting.len() >= 128 {
             self.leave();
         }
@@ -385,17 +391,28 @@ impl<'r> Case<'r> {
 
     /// What waits leaves, in its order.
     fn leave(&mut self) {
-        for Waiting { toward, epoch, plain, leaving } in std::mem::take(&mut self.waiting) {
+        for Waiting { toward, epoch, at, plain, leaving } in std::mem::take(&mut self.waiting) {
             let mut room = Vec::new();
             let sealed = self.media.seal(leaving, &plain, &mut room);
             let sent = sealed.map(|carried| carried.bytes(&plain, &room).to_vec());
-            self.left(toward, epoch, &plain, sent);
+            self.left((toward, epoch, at), &plain, sent);
         }
     }
 
-    /// `plain`, decided toward `toward` in its `epoch`, left as `sent`.
-    fn left(&mut self, toward: usize, epoch: u64, plain: &[u8], sent: Result<Vec<u8>, Unsealed>) {
+    /// `plain`, arrived at `at` and decided toward `toward` in its `epoch`, left as
+    /// `sent`.
+    fn left(
+        &mut self,
+        (toward, epoch, at): (usize, u64, Duration),
+        plain: &[u8],
+        sent: Result<Vec<u8>, Unsealed>,
+    ) {
         let Some(keys) = self.ends[toward].keys.as_mut() else { return };
+        let is_rtp = plain[1] == 0;
+        if epoch == self.epochs[toward] {
+            let must_leave = !is_rtp || keys.model.must_leave(plain, at);
+            assert!(sent.is_ok() || !must_leave, "lost for no cause: {:?}", sent.err());
+        }
         let mut buffer = match sent {
             Ok(sent) => {
                 assert_eq!(epoch, self.epochs[toward], "sealed past a renewal");
@@ -414,7 +431,6 @@ impl<'r> Case<'r> {
             Err(why) => panic!("not sealed: {why:?}"),
         };
         self.session.sealed += 1;
-        let is_rtp = plain[1] == 0;
         let clear = if is_rtp { 12 } else { 8 };
         let stream = keystream(plain, &buffer, clear);
         assert!(self.streams.insert(stream), "an index was sealed twice under one key");
