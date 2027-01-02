@@ -103,7 +103,8 @@ fn side(tag: &TagStatistics, heard: Heard) -> SideReport {
         rtp,
         reported: heard.reported.map(|said| Reported {
             loss_percent: said.loss_percent,
-            jitter_ms: said.jitter_ms,
+            jitter_ms: Some(said.jitter_ms),
+            round_trip_ms: None,
             samples: said.samples,
         }),
         ..SideStatistics::default()

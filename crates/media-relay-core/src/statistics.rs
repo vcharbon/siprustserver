@@ -8,6 +8,7 @@ use rtp_wire::{Demux, PayloadType, RtpPacket, Ssrc};
 
 use crate::counters::Flow;
 use crate::followed::Followed;
+use crate::reports::Reported;
 
 /// The sources of a side's party followed one by one: provisional. Of a later one
 /// its packets, their instants and their payload types alone are counted, in the
@@ -154,6 +155,11 @@ impl SideStatistics {
     /// The RTP of each source followed, in the order they were first heard.
     pub fn sources(&self) -> impl Iterator<Item = (Ssrc, StreamStatistics)> + '_ {
         self.followed.iter().flatten().map(Followed::figures)
+    }
+
+    /// What the party reported of the media sent to it; `None`: nothing.
+    pub fn reported(&self) -> Option<Reported> {
+        None
     }
 
     /// The RTP packets of the sources not followed.

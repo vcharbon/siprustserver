@@ -55,7 +55,12 @@ async fn a_release_reports_the_rtp_and_what_its_party_reported_where_the_relay_t
             unfollowed: None,
             sources: Some(vec![source(7, 12), source(8, 7)]),
         }),
-        reported: Some(Reported { loss_percent: 25, jitter_ms: 4, samples: 3 }),
+        reported: Some(Reported {
+            loss_percent: 25,
+            jitter_ms: Some(4),
+            round_trip_ms: None,
+            samples: 3,
+        }),
         ..SideStatistics::default()
     };
     let caller = SideReport {

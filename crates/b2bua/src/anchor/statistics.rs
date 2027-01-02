@@ -109,11 +109,16 @@ pub struct Dropped {
 }
 
 /// What the side's party said in RTCP (RFC 3550 §6.4) of the media sent to it:
-/// the other direction from `rtp`.
+/// the other direction from `rtp`. Each figure is the mean of the reports that give it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Reported {
     pub loss_percent: u64,
-    pub jitter_ms: u64,
-    /// The reports these are the mean of.
+    /// `None`: the relay knows no clock to read it by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jitter_ms: Option<u64>,
+    /// From the relay to the party and back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub round_trip_ms: Option<u64>,
+    /// The reports counted.
     pub samples: u64,
 }

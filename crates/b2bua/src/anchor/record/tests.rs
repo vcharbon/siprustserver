@@ -219,7 +219,7 @@ fn a_record_serialises_what_the_relay_knows_of_a_side_and_no_more() {
         }),
         dropped: Some(Dropped { strict_source: 1, overflowed: Some(2), ..Dropped::default() }),
         unsealed: Some(3),
-        reported: None,
+        reported: Some(Reported { round_trip_ms: Some(40), samples: 2, ..Reported::default() }),
     };
     let scarce = SideStatistics {
         rtp: Some(RtpStatistics {
@@ -230,7 +230,12 @@ fn a_record_serialises_what_the_relay_knows_of_a_side_and_no_more() {
                 stream: StreamStatistics { packets: 5, ..StreamStatistics::default() },
             }]),
         }),
-        reported: Some(Reported { loss_percent: 25, jitter_ms: 20, samples: 6 }),
+        reported: Some(Reported {
+            loss_percent: 25,
+            jitter_ms: Some(20),
+            round_trip_ms: None,
+            samples: 6,
+        }),
         ..SideStatistics::default()
     };
     let side = |statistics, direction| SideRecord {
@@ -270,6 +275,7 @@ fn a_record_serialises_what_the_relay_knows_of_a_side_and_no_more() {
                 "overflowed": 2,
             },
             "unsealed": 3,
+            "reported": { "loss_percent": 0, "round_trip_ms": 40, "samples": 2 },
         },
         "callee": {
             "received": none, "sent": none, "security": "rtp", "direction": "inactive",

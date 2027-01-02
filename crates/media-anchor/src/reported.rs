@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use b2bua::anchor::{
-    Dropped, JitterMicros, Numbers, RtpStatistics, SessionReport, SideReport, SideStatistics,
-    SourceStatistics, StreamStatistics, Tally,
+    Dropped, JitterMicros, Numbers, Reported, RtpStatistics, SessionReport, SideReport,
+    SideStatistics, SourceStatistics, StreamStatistics, Tally,
 };
 use media_relay::RelayHandle;
 use media_relay_core::{Flow, Side, SideCounters, Unseals};
@@ -57,7 +57,7 @@ fn side_report(held: &media_relay_core::SideReport, epoch: Epoch) -> SideReport 
         }),
         dropped: Some(dropped(counters, held.overflowed)),
         unsealed: Some(unsealed(&counters.unsealed)),
-        reported: None,
+        reported: counted.reported().map(said),
     };
     SideReport {
         received: tally(counters.received),
@@ -92,6 +92,12 @@ fn stream(counted: &media_relay_core::StreamStatistics, epoch: Epoch) -> StreamS
             .map(|jitter| JitterMicros { mean: jitter.mean_us, highest: jitter.highest_us }),
         payload_types: Some(counted.payload_types.iter().collect()),
     }
+}
+
+fn said(
+    media_relay_core::Reported { loss_percent, jitter_ms, round_trip_ms, samples }: media_relay_core::Reported,
+) -> Reported {
+    Reported { loss_percent, jitter_ms, round_trip_ms, samples }
 }
 
 fn dropped(counters: &SideCounters, overflowed: Option<u64>) -> Dropped {
