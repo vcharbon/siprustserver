@@ -54,6 +54,8 @@ mod cut_short;
 mod dead_verdict;
 mod deferred_parks;
 mod departure;
+#[cfg(test)]
+mod dialled_before_start_tests;
 mod dialled_peer;
 mod dialog_gate;
 #[cfg(all(test, feature = "media"))]
@@ -449,7 +451,10 @@ impl RouterCtx {
     }
 
     /// The owners of a call placed under `topology`, read on this process.
-    fn owners_under(&self, topology: Option<&crate::store::CallTopology>) -> crate::owners::Owners {
+    pub(crate) fn owners_under(
+        &self,
+        topology: Option<&crate::store::CallTopology>,
+    ) -> crate::owners::Owners {
         let owners = crate::store::envelope::owners(&self.relay_owner, topology);
         crate::owners::Owners { started_at_ms: self.started_at_ms, ..owners }
     }

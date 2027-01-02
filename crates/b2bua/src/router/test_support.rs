@@ -107,6 +107,10 @@ pub async fn node_serving(
     node_on(&SimulatedSignalingNetwork::new(1), ordinal, tune, services).await
 }
 
+/// When a test node's process starts, epoch ms: nearer 0, the instant the
+/// copies tests write state, than a re-anchor corrects (`REANCHOR_DEADBAND_MS`).
+pub const NODE_STARTED_MS: i64 = 500;
+
 /// The SIP address a test node listens on.
 pub const NODE_SIP_ADDR: ([u8; 4], u16) = ([127, 0, 0, 2], 5080);
 
@@ -262,7 +266,7 @@ async fn node_given(
     limiter: Arc<dyn CallLimiter>,
     #[cfg(feature = "media")] anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
 ) -> Node {
-    let clock = Clock::test_at(0);
+    let clock = Clock::test_at(NODE_STARTED_MS);
     let sip_addr = SocketAddr::from(NODE_SIP_ADDR);
     let store = Arc::new(ReplicatingCallStore::new(1, clock.clone()));
     // The node's own endpoint is published, so it reads itself routable.

@@ -263,7 +263,7 @@ async fn initial_invite_turn(
         Some(placed) if !placed.bak.is_empty() => Some(placed),
         unbacked => ctx.turn_probe.unplaced(&ctx.config.self_ordinal).or(unbacked),
     };
-    let owners = crate::store::envelope::owners(&ctx.relay_owner, topology.as_ref());
+    let owners = ctx.owners_under(topology.as_ref());
     if super::commit::fenced(ctx, call_ref) {
         return Turn::Consumed;
     }

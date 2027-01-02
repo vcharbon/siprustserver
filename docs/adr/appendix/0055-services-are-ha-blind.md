@@ -483,8 +483,8 @@ non-2xx INVITE final is ACKed from the via-extension.
 
 Nor is a callee's 481 to a request relayed on his early dialog, the caller's
 INVITE unanswered. Where another process dialled him (the INVITE's record names
-another owner, or it left before this process started), his non-2xx may have
-died there, and a relayed 481 would have its reader BYE a call that goes on
+another owner, or, under this one's identity, it left before this process
+started, both read on this worker's own clock), his non-2xx may have died there, and a relayed 481 would have its reader BYE a call that goes on
 (§12.2.1.2): an UPDATE's offer draws 491, any other request the 487 of a relay
 toward an ended leg, and the next copy of his final moves the call on.
 

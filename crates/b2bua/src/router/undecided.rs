@@ -274,8 +274,7 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
     let now_ms = ctx.clock.now_ms();
     let turn = crate::turn_scope::TurnScope::of(ctx.id_gen.turn());
     let mut turn = turn.with_faults(ctx.wire_faults.snapshot());
-    let topology = ctx.state.topology(call_ref);
-    let owners = crate::store::envelope::owners(&ctx.relay_owner, topology.as_ref());
+    let owners = ctx.owners(call_ref);
     // The INVITE as it arrived is in no record: a trace backfills its image.
     let wire = caller.image().to_vec();
     let (config, missing) = match ctx.config_of(&call) {
