@@ -211,6 +211,26 @@ fn an_offer_states_actpass_its_association_and_its_stream_in_a_bundle_group() {
 }
 
 #[test]
+fn a_description_with_no_candidate_says_they_trickle_and_names_no_destination() {
+    let transport = Transport { candidates: Vec::new(), ..transport() };
+    let formats = [Law::Pcmu.format()];
+    let direction = SdpDirection::SendRecv;
+    let described =
+        Described { transport: &transport, formats: &formats, direction, session: 42, version: 1 };
+    let offer = written(write_offer(&described, "0"));
+    let head = "a=group:BUNDLE 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 0\r\n";
+    let tail = "a=tls-id:relay-association-01\r\na=rtcp-mux\r\na=rtpmap:0 PCMU/8000\r\n\
+                a=sendrecv\r\n";
+    let expected = relay_side(1, head, "actpass", tail)
+        .replace("c=IN IP4 192.0.2.7", "c=IN IP4 0.0.0.0")
+        .replace(
+            "a=candidate:1 1 UDP 2130706431 192.0.2.7 30000 typ host",
+            "a=ice-options:trickle",
+        );
+    assert_eq!(offer, expected);
+}
+
+#[test]
 fn an_answer_states_the_offers_mid_and_group_and_an_association_only_where_it_does() {
     let transport = transport();
     let offer = read(OFFER).unwrap();

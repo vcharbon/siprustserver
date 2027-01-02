@@ -1,7 +1,7 @@
 //! The writer of the description a WebRTC endpoint is given of a media
 //! relay's side.
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 
 use super::read::PROFILE;
 use super::{Candidate, DtlsRole, Fingerprint, Format, IceCredentials, Setup, WebrtcStream};
@@ -10,10 +10,11 @@ use crate::sdp_doc::SdpDirection;
 use crate::sdp_session::owned_origin;
 
 /// The transport of the relay's side facing the endpoint. Its agent is a full
-/// one, and every candidate it has is stated: nothing is trickled.
+/// one. Its candidates are stated all, or none where they are to follow: the
+/// description then states that they trickle (RFC 8840 §4.1.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transport {
-    /// The default destination (RFC 8839 §4.2.1.2).
+    /// The default destination (RFC 8839 §4.2.1.2), stated where a candidate is.
     pub at: SocketAddr,
     pub ice: IceCredentials,
     pub candidates: Vec<Candidate>,
@@ -35,6 +36,9 @@ pub struct Described<'a> {
     /// One more in each later description (RFC 3264 §8).
     pub version: u64,
 }
+
+/// The default destination of a description with no candidate.
+const UNKNOWN: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 9));
 
 /// The offer of `described`, its stream alone in a BUNDLE group under `mid`.
 pub fn write_offer(described: &Described<'_>, mid: &str) -> Vec<u8> {
@@ -68,11 +72,15 @@ fn write(
     ];
     lines.extend(mid.filter(|_| bundled).map(|mid| format!("a=group:BUNDLE {mid}")));
     let numbers: Vec<String> = formats.iter().map(|format| format.number.to_string()).collect();
-    lines.push(format!("m=audio {} {PROFILE} {}", at.port(), numbers.join(" ")));
-    lines.push(format!("c=IN {} {ip}", address_type(ip)));
+    let numbers = numbers.join(" ");
+    let trickled = candidates.is_empty().then(|| "a=ice-options:trickle".to_owned());
+    let destination = if trickled.is_some() { UNKNOWN } else { *at };
+    lines.push(format!("m=audio {} {PROFILE} {numbers}", destination.port()));
+    lines.push(format!("c=IN {} {}", address_type(destination.ip()), destination.ip()));
     lines.extend(mid.map(|mid| format!("a=mid:{mid}")));
     lines.push(format!("a=ice-ufrag:{}", ice.ufrag()));
     lines.push(format!("a=ice-pwd:{}", ice.pwd()));
+    lines.extend(trickled);
     lines.extend(candidates.iter().map(|candidate| format!("a={candidate}")));
     lines.push(format!("a=fingerprint:{fingerprint}"));
     lines.push(format!("a=setup:{}", setup.token()));
