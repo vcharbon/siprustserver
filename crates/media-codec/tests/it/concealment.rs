@@ -323,3 +323,29 @@ fn a_hole_leaves_the_sub_bands_as_they_were() {
     assert_eq!(heard[20..320], alike[20..320]);
     assert_ne!(heard[..20], alike[..20], "the return is 20 samples");
 }
+
+/// A packet of 5 ms, shorter than the return, between two holes: the second
+/// is in step with the voice still.
+#[test]
+fn a_hole_before_the_sound_is_back_stays_in_phase() {
+    for (codec, rate, per_ms) in CODECS {
+        let pcm = voice(130.0, per_ms, 200, |_| 6_000.0);
+        let mut encoder = codec.encoder(&Params::default(), rate).unwrap();
+        let (mut holed, mut unbroken) = (decoder(codec, rate), decoder(codec, rate));
+        let (mut payload, mut heard) = (vec![0; pcm.len()], vec![0; pcm.len()]);
+        let mut whole = heard.clone();
+        for (ms, hole) in [(0..100, false), (100..120, true), (120..125, false), (125..140, true)] {
+            let place = ms.start * per_ms..ms.end * per_ms;
+            let octets = encoder.encode(&pcm[place.clone()], &mut payload).unwrap();
+            unbroken.decode(&payload[..octets], &mut whole[place.clone()]).unwrap();
+            if hole {
+                holed.lost(place.len(), None, &mut heard[place]);
+            } else {
+                holed.decode(&payload[..octets], &mut heard[place]).unwrap();
+            }
+        }
+        let second = 125 * per_ms..140 * per_ms;
+        let alike = likeness(&heard[second.clone()], &whole[second]);
+        assert!(alike > 0.9, "{}: {alike}", codec.name());
+    }
+}
