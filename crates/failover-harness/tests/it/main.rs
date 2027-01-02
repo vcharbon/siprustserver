@@ -21,6 +21,7 @@ mod transfer;
 mod a_returned_primary_serves_its_dialogs;
 mod a_ring_behind_the_cancel_is_no_write;
 mod abandoned_callee_via_lb;
+mod accepted_outcomes_of_a_loss;
 mod ack_sent_again_within_64t1;
 mod anchored_dialled_invite_resent;
 mod anchored_end_on_a_copy;

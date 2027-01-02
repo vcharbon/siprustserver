@@ -91,11 +91,15 @@ list.
 1. One more 100 Trying per change of the worker that serves the call.
 2. A lost unreliable provisional: a 180 or 183 sent without RFC 3262 that the dead worker held.
 3. An answer on the sender's retransmission, when the answer died with the worker. A reliable
-   provisional may leave one more time (RFC 3262 §3).
+   provisional may leave one more time (RFC 3262 §3). A request the caller sent before the answer
+   may be lost with the worker. If a later request of hers is taken before its repeat, the repeat
+   is refused 500 (RFC 3261 §12.2.2), and the call goes on.
 4. A request whose answer died with the worker, sent again, once. This holds for SIP peers and
    for outside services (the decision backend, the limiter): they must accept a repeat
    (ADR-0039). The ACK of a 2xx may be sent again by a worker that takes the call over, within
-   64·T1 of the turn that composed it; the callee absorbs it (RFC 3261 §13.3.1.4).
+   64·T1 of the turn that composed it; the callee absorbs it (RFC 3261 §13.3.1.4). A callee who
+   answers as he is cancelled may get the BYE with no ACK before it, from the worker that takes the
+   call over.
 5. One CDR, or two with the same `incarnation`. A CDR that the dead worker had not published is
    lost.
 6. The B2BUA's own keepalive OPTIONS may shift when the call changes serving worker. After a
@@ -104,9 +108,15 @@ list.
 7. A CANCEL that crosses the answer (RFC 3261 §9.1), seen from either side, in a window that an
    unannounced kill widens by its detection time, and a restart in place by its duration. A callee
    who answers in that window, as a deadline of the attempt expires, gets the CANCEL.
-8. A request crossing a BYE may be answered 481 by either side; when the BYE was lost with the
-   primary, the request may also be carried out before the call ends, and the BYE's
-   retransmission may then draw 481.
+8. A request crossing the end of its dialog may be answered 481 by either side. The end is a BYE,
+   a CANCEL or a refusal: a PRACK or an UPDATE repeated after it draws 481, and so does a BYE the
+   caller sent after her CANCEL. When a BYE was lost with the primary, the request may also be
+   carried out before the call ends, and the BYE's retransmission may then draw 481. When a
+   callee's refusal was lost with the primary, he answers 481 to a request of the caller before
+   the answer. She does not get that 481. An UPDATE or a PRACK with an offer draws 491, a PRACK
+   with none 200, any other request 487. Her call goes on once he repeats his refusal. Where he never
+   repeats it (over TCP, or once it was ACKed), the call ends at its setup limit and no second
+   destination is tried.
 9. During an unannounced kill, a service deadline shorter than the takeover time may expire. The
    call then ends or continues cleanly.
 10. After a restart in place, the backup can still serve a call that the primary has taken back:
@@ -122,6 +132,11 @@ list.
    copy of a refused INVITE starts a new call.
 13. A deadline on an unanswered INVITE may expire later, up to 4.5 s after the restarted worker or
    the backup takes the call up: a callee whose 2xx was lost is heard only at its next copy.
+14. A caller who cancels as her call is refused may get a second, different refusal. Her INVITE is
+   already over, so her device only acknowledges it again (RFC 3261 §17.1.1.2).
+
+A refusal the worker had not sent yet, the caller's 480 or 487, is not lost with it: the backup
+sends it.
 
 The price: every effect of a turn waits for the backup's apply, the 100 Trying included. The
 100 Trying of a new call waits up to one sync cap after the call's first write, 100 ms by
@@ -210,7 +225,7 @@ last request of the worker, or the INVITE it was cancelling, and a keepalive can
 
 A new call that the pool cannot serve gets a bare 5xx, or a timeout no longer than the
 detection window, so that the SBC reroutes it. It never gets a provisional followed by
-nothing.
+nothing. This holds too for a new call whose `Route` names the proxy.
 
 ## The model
 
@@ -588,7 +603,7 @@ caused it and compares the total to a budget. Each budget names the rule it judg
 
 | Rule | What a cluster run judges |
 |---|---|
-| R1 | `worker-kill`: the calls up at the crash end whole (`established`); the only failed setups are the new calls of R6; a CDR is missing only for a call the dead worker was primary for and ended within the sink's in-flight span before the crash (exception 5), two CDRs of one `incarnation` count once, and a CDR's end may lead the caller's by the retransmission of exception 3, whose final may come past the setup deadline (`final_late`, 2.1 s of the offered rate, each at most 8 s past the deadline). The window's tier is read at the crash: `b2bua_repl_outbox_released_total{reason="capped"}`, `b2bua_repl_calls_unbacked` and `b2bua_repl_backup_shed_total` over the longest call's life, and the p99 of `b2bua_repl_round_trip_seconds` against 90 % of the sync cap over the last minute. The label is a reading; a kill under a small replication delay that keeps every round trip well inside that bound must read Guaranteed (one failure at a time: a delay near the bound plus a kill is two). |
+| R1 | `worker-kill`: the calls up at the crash end whole (`established`); the only failed setups are the new calls of R6; a CDR is missing only for a call the dead worker was primary for and ended within the sink's in-flight span before the crash (exception 5), two CDRs of one `incarnation` count once, and a CDR's end may lead the caller's by the retransmission of exception 3, whose final may come past the setup deadline (`final_late`, 2.1 s of the offered rate, each at most 8 s past the deadline). Of the calls in setup on the lost worker, at most 2 % may be answered with a 180 or 183 of exception 2 never heard, 3 calls at least (`ringing_lost`, where the profile's `owner_check` reads each call's worker). The window's tier is read at the crash: `b2bua_repl_outbox_released_total{reason="capped"}`, `b2bua_repl_calls_unbacked` and `b2bua_repl_backup_shed_total` over the longest call's life, and the p99 of `b2bua_repl_round_trip_seconds` against 90 % of the sync cap over the last minute. The label is a reading; a kill under a small replication delay that keeps every round trip well inside that bound must read Guaranteed (one failure at a time: a delay near the bound plus a kill is two). |
 | R2 | `dependency-fault`: a partition or a dependency lost, the calls up at the fault end whole. |
 | R3 | The end check: after the last window, the longest call life, the copy lifetime and the reap, every worker reads 0 on `b2bua_active_calls`, `b2bua_repl_meta_backup`, `b2bua_txn_active_transactions` and `b2bua_census_dialogs`, and every limiter on its held calls; a pod that reports nothing is a finding. |
 | R4 | The owner check: an impact in a crash window on a call whose cookie (`w_pri`, `w_bak`) names neither struck worker is a finding, and so is one whose INVITE the window's capture does not hold. |
