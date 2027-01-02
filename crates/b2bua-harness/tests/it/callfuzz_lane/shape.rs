@@ -30,6 +30,11 @@ pub(super) const THIRD_PORT: u16 = 5090;
 /// no act of theirs ties with it.
 const NO_ANSWER_MS: i64 = 15_130;
 
+/// How long a party of a call that moves may wait for its next step: past a
+/// first destination given up at [`NO_ANSWER_MS`], its 18x held on its way,
+/// and a second one that rings until its caller gives up.
+const MOVED_CALL_WAIT: Duration = Duration::from_secs(40);
+
 /// Which shape a run's calls take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Family {
@@ -224,7 +229,9 @@ impl Drawn {
             CallEnv::for_functional(&scene.alice, &scene.bob, charlie, to, "X-Loadgen-Id", token);
         match self {
             Drawn::Cell(_) => env,
-            Drawn::Failover(..) => env.with_bob2(third),
+            Drawn::Failover(..) => {
+                CallEnv { wait_ceiling: Some(MOVED_CALL_WAIT), ..env.with_bob2(third) }
+            }
         }
     }
 }
