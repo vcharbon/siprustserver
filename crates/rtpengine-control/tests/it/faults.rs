@@ -192,6 +192,21 @@ async fn a_grant_changed_as_the_first_party_is_stated_gives_it_no_answer() {
     }
 }
 
+/// So it is where the plain party's statement before it was never answered: the
+/// relay is asked again, not its cache.
+#[tokio::test(start_paused = true)]
+async fn a_grant_changed_after_a_plain_statement_left_unanswered_gives_no_answer() {
+    for place in PLACES {
+        let (bench, mut session) = Bench::opened(place).await;
+        bench.mute(&["answer"]);
+        assert_eq!(state_plain(&mut session).await, Err(SILENT));
+        bench.mute(&[]);
+        bench.relay(|relay| relay.renumber(SESSION, place));
+        let found = session.party_offered(&PARTY.offer()).await.map(|_| ());
+        assert!(matches!(found, Err(SessionError::Changed(_))), "{place:?}: {found:?}");
+    }
+}
+
 /// An equal statement after another is applied, not answered from the cache.
 #[tokio::test(start_paused = true)]
 async fn a_statement_equal_to_one_before_the_last_is_applied() {

@@ -205,6 +205,17 @@ fn a_handshake_before_the_party_is_stated_fails_for_good() {
 }
 
 #[test]
+fn a_handshake_refused_to_a_stated_party_is_over_with_the_next_certificate() {
+    let (first, next) = (party("fIcT", "2E"), party("oThEr", "3D"));
+    let fingerprint = next.fingerprint.to_string();
+    let (mut asked, _) = Asked::opened(true);
+    asked.party(&described(&first, "association-of-the-party", false), false);
+    assert!(!asked.relay.handshake(SESSION, Side::Callee, &fingerprint));
+    asked.party(&described(&next, "association-of-another", true), true);
+    assert!(asked.relay.handshake(SESSION, Side::Callee, &fingerprint));
+}
+
+#[test]
 fn an_ice_restart_is_taken_from_an_offer_and_keeps_the_association_of_a_constant_tls_id() {
     let (first, next) = (party("fIcT", "2E"), party("nExT", "2E"));
     let kept = "association-of-the-party";

@@ -159,6 +159,29 @@ async fn another_party_takes_the_side_on_a_new_association_and_the_plain_port_st
     }
 }
 
+/// An offer after the first party is for that party: another one answers it in
+/// vain, its handshake refused, and takes the side by an offer of its own.
+#[tokio::test(start_paused = true)]
+async fn another_party_offered_the_session_in_vain_takes_the_side_by_its_own_offer() {
+    for place in PLACES {
+        let (bench, mut session) = Bench::opened(place).await;
+        session.offering().expect("an offer");
+        let party = Endpoint { setup: "active", ..PARTY };
+        session.party_answered(&party.answer()).await.expect("taken");
+        session.offering().expect("an offer");
+        let another = Endpoint { ufrag: "oThEr", octet: "3D", ..PARTY };
+        let handshake = |party: &Endpoint| {
+            bench.relay(|relay| relay.handshake(SESSION, place, &party.fingerprint()))
+        };
+        assert!(!handshake(&another), "{place:?}: the relay knows the first's certificate");
+        let answer = Endpoint { setup: "active", ..another.clone() }.answer();
+        let refused = Err(SessionError::Unserved(Unserved::RestartInAnswer));
+        assert_eq!(session.party_answered(&answer).await, refused);
+        another.offers(&mut session).await;
+        assert!(handshake(&another), "{place:?}: its own offer stated its certificate");
+    }
+}
+
 /// What is not served is refused before the relay hears of it, and the session
 /// goes on.
 #[tokio::test(start_paused = true)]
