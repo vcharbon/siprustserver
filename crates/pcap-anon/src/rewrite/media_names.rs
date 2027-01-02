@@ -33,24 +33,27 @@ use crate::rewrite::addresses;
 #[rustfmt::skip]
 const REGISTERED: &[&str] = &[
     "annexa", "annexb", "apt", "bitrate", "bpp", "br", "br-recv", "br-send", "bw", "bw-recv",
-    "bw-send", "cbr", "ch-aw-recv", "ch-recv", "ch-send", "channel-order", "channels", "cif",
-    "cif16", "cif4", "cmr", "colorimetry", "config", "constantduration", "cpresent", "crc",
-    "custom", "de-jitter-buffer-size", "deint-buf-cap", "depth", "dtx", "dtx-recv", "emphasis",
-    "evs-mode-switch", "exactframerate", "fec_order", "height", "hf-only",
+    "bw-send", "cbr", "cf", "cf-recv", "cf-send", "ch-aw-recv", "ch-recv", "ch-send",
+    "channel-order", "channels", "cif", "cif16", "cif4", "cmr", "cn", "colorimetry", "complaw",
+    "config", "configuration", "constantduration", "cpresent", "crc", "custom",
+    "de-jitter-buffer-size", "deint-buf-cap", "delivery", "delivery-method", "depth",
+    "did_sdid", "dtx", "dtx-recv", "emphasis", "evs-mode-switch", "exactframerate", "fec_order",
+    "height", "hf-only", "ibr", "ibr-recv", "ibr-send", "ibw", "ibw-recv", "ibw-send",
     "in-band-parameter-sets", "indexdeltalength", "indexlength", "interlace", "interleaving",
     "interop-constraints", "interval", "level", "level-asymmetry-allowed", "level-id",
-    "level-idx", "m", "mac", "max-br", "max-cll", "max-cpb", "max-dpb", "max-fps", "max-fr",
-    "max-fs", "max-lps", "max-lsr", "max-ltr", "max-mbps", "max-n", "max-rcmd-nalu-size",
+    "level-idx", "m", "max-br", "max-cll", "max-cpb", "max-dpb", "max-fps", "max-fr", "max-fs",
+    "max-lps", "max-lsr", "max-ltr", "max-mbps", "max-n", "max-rcmd-nalu-size",
     "max-recv-height", "max-recv-level-id", "max-recv-width", "max-red", "max-smbps", "max-tc",
-    "max-tr", "max-val", "max_esel", "max_n", "maxaveragebitrate", "maxbr", "maxdisplacement",
-    "maxplaybackrate", "maxptime", "maxudp", "minptime", "mode", "mode-change-capability",
-    "mode-change-neighbor", "mode-change-period", "mode-set", "mpeg4-simul", "mst-mode",
-    "object", "octet-align", "packetization-mode", "par", "pm", "profile",
-    "profile-compatibility-indicator", "profile-id", "profile-level-id", "profile-space",
-    "ptime", "qcif", "range", "rate", "redundant-pic-cap", "repair-window", "robust-sorting",
-    "rtx-time", "sampling", "sar-supported", "sar-understood", "sbr-enabled", "sizelength",
-    "sqcif", "ssn", "stereo", "streamtype", "tcs", "tier", "tier-flag", "tp", "tx-mode",
-    "usedtx", "useinbandfec", "vbr", "ver", "version", "volume", "width",
+    "max-tr", "max-val", "max_esel", "max_n", "maxaveragebitrate", "maxbitrate", "maxbr",
+    "maxdisplacement", "maxplaybackrate", "maxptime", "maxudp", "minptime", "mode",
+    "mode-change-capability", "mode-change-neighbor", "mode-change-period", "mode-set",
+    "mpeg4-simul", "mst-mode", "object", "octet-align", "packetization-mode", "par", "pm",
+    "profile", "profile-compatibility-indicator", "profile-id", "profile-level-id",
+    "profile-space", "ptime", "qcif", "range", "rate", "redundant-pic-cap", "repair-window",
+    "robust-sorting", "rtx-time", "sampling", "sar-supported", "sar-understood", "sbr-enabled",
+    "sizelength", "sqcif", "ssn", "stereo", "streamtype", "tcs", "telephone-event",
+    "telephone-events", "tier", "tier-flag", "tp", "tx-mode", "usedtx", "useinbandfec",
+    "variant", "vbr", "ver", "version", "volume", "vpid_code", "width",
 ];
 
 /// The leads of the families of registered parameters.
@@ -73,6 +76,18 @@ const CRYPTO_PARAMETERS: &[&str] = &[
 pub(crate) fn registered(name: &[u8]) -> bool {
     let name = lowercase(name);
     REGISTERED.contains(&name.as_str()) || REGISTERED_LEADS.iter().any(|l| name.starts_with(l))
+}
+
+/// Whether `value`, of the attribute `name`, says nothing but the words an RFC
+/// registers for it: a media content (RFC 4796) or an ICE option (RFC 8445,
+/// RFC 8840, RFC 6679).
+pub(crate) fn registered_value(name: &str, value: &str) -> bool {
+    let words: &[&str] = match name.to_ascii_lowercase().as_str() {
+        "content" => &["slides", "speaker", "sl", "main", "alt"],
+        "ice-options" => &["ice2", "trickle", "rtp+ecn"],
+        _ => return false,
+    };
+    value.split([' ', ',']).all(|word| words.contains(&word.trim()))
 }
 
 /// Whether `token` is a list of event codes (`0-15,66,192-193`, RFC 4733

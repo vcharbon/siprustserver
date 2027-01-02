@@ -513,6 +513,8 @@ mod reference_probe_tests;
 #[cfg(test)]
 mod refusal_probe_tests;
 #[cfg(test)]
+mod registered_value_probe_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod uui_probe_tests;

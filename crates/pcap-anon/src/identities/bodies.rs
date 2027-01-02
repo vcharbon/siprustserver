@@ -311,7 +311,8 @@ fn mime_field(name: &str, understood: bool) -> bool {
 /// The free-form fields of an SDP part — the origin username, the session
 /// name and information as text, the URI's host, an email's local part and
 /// domain, a phone field as text — and the value of each attribute the media
-/// stack does not define ([`MEDIA_ATTRIBUTES`]); of what its lines name by
+/// stack does not define ([`MEDIA_ATTRIBUTES`]), nor an RFC registers
+/// ([`media_names::registered_value`]); of what its lines name by
 /// their place ([`media_names`]), the numbers alone: the names are rewritten
 /// where they stand and nowhere else.
 fn sdp(bytes: &[u8], out: &mut Harvested) {
@@ -341,7 +342,8 @@ fn sdp(bytes: &[u8], out: &mut Harvested) {
     }
     for attr in attributes(bytes) {
         let media = MEDIA_ATTRIBUTES.contains(&attr.name.to_ascii_lowercase().as_str());
-        if let Some(value) = attr.value.filter(|_| !media) {
+        let stated = |value: &String| !media && !media_names::registered_value(&attr.name, value);
+        if let Some(value) = attr.value.filter(stated) {
             datum(value.trim(), None, out);
         }
     }
