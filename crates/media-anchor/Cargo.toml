@@ -24,7 +24,9 @@ media-relay-core = { path = "../media-relay-core" }
 # The forwarder of the relay's notices is taken up by any free thread.
 shared-loop = { path = "../shared-loop" }
 srtp = { path = "../srtp" }
+task-restart = { path = "../task-restart" }
 tokio = { workspace = true }
+tracing = { workspace = true }
 
 [dev-dependencies]
 b2bua-harness = { path = "../b2bua-harness", features = ["media"] }
@@ -37,6 +39,7 @@ rtp-trace = { path = "../rtp-trace" }
 rtp-wire = { path = "../rtp-wire" }
 scenario-harness = { path = "../scenario-harness" }
 serde_json = { workspace = true }
+sip-clock = { path = "../sip-clock", features = ["testkit"] }
 sip-message = { path = "../sip-message" }
 sip-pcap = { path = "../sip-pcap" }
 sip-net = { path = "../sip-net" }

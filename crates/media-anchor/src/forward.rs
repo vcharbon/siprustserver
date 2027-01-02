@@ -34,15 +34,18 @@ struct Routes {
 impl NoticeForwarder {
     /// Forward each notice `notices` hands out, on a task of its own, which
     /// ends once the relay is closed.
-    pub fn spawn(mut notices: Receiver<RelayNotice>) -> Self {
+    pub fn spawn(notices: Receiver<RelayNotice>) -> Self {
         let forwarder = Self::default();
         let forwarding = forwarder.clone();
-        tokio::spawn(shared_loop::run(async move {
-            while let Some(notice) = notices.recv().await {
-                forwarding.forward(notice);
-            }
-        }));
+        tokio::spawn(shared_loop::run(async move { forwarding.drain(notices).await }));
         forwarder
+    }
+
+    /// Forward each notice `notices` hands out, until the relay is closed.
+    pub(crate) async fn drain(&self, mut notices: Receiver<RelayNotice>) {
+        while let Some(notice) = notices.recv().await {
+            self.forward(notice);
+        }
     }
 
     /// The notices addressed to `to` go to `sender` from now on, in place of

@@ -32,6 +32,9 @@
 //! address of a session it does not hold apart ([`RelayAnchor::not_held`]),
 //! and so is a side whose party names no address
 //! ([`RelayAnchor::unaddressed`]).
+//!
+//! A process that runs the relay it serves calls with holds it as a
+//! [`SupervisedRelay`].
 
 #![cfg_attr(
     not(test),
@@ -53,8 +56,10 @@
 mod commands;
 mod forward;
 mod session_id;
+mod supervised;
 
 pub use forward::NoticeForwarder;
+pub use supervised::{Started, SupervisedRelay};
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -70,13 +75,15 @@ use commands::Counters;
 use media_relay::{AllocateFailure, GrantedKey, RelayClosed, RelayHandle, SideGrant};
 use media_relay_core::{SessionId, Side};
 use srtp::Suite;
+use supervised::Running;
+use tokio::sync::watch;
 
 /// A relay driven as a media port, its sides in the clear unless it is made to
 /// secure them: what it does not serve it refuses.
 /// Clones share the relay and the counters.
 #[derive(Debug, Clone)]
 pub struct RelayAnchor {
-    relay: RelayHandle,
+    relay: Running,
     pair: Arc<str>,
     secures: bool,
     every_interface: bool,
@@ -87,6 +94,10 @@ impl RelayAnchor {
     /// A port on `relay`, the relay pair named `pair`. Every port on one relay
     /// is given its one pair name.
     pub fn new(relay: RelayHandle, pair: impl Into<Arc<str>>) -> Self {
+        Self::on(watch::channel(Some(relay)).1, pair)
+    }
+
+    fn on(relay: Running, pair: impl Into<Arc<str>>) -> Self {
         let counters = Arc::default();
         Self { relay, pair: pair.into(), secures: false, every_interface: false, counters }
     }
@@ -121,6 +132,11 @@ impl RelayAnchor {
     /// held, and its party's stream carries no media through the relay.
     pub fn unaddressed(&self) -> u64 {
         self.counters.unaddressed.load(Ordering::Relaxed)
+    }
+
+    /// The relay that runs now.
+    fn running(&self) -> Result<RelayHandle, RelayClosed> {
+        self.relay.borrow().clone().ok_or(RelayClosed)
     }
 
     /// The relay's id of the session named `name`.
@@ -170,17 +186,18 @@ impl AnchorPort for RelayAnchor {
         let session = session_id::of(name);
         let suites = self.suites(&open.caller.security)?;
         let callee_suites = self.suites(&open.callee.security)?;
+        let relay = self.running().map_err(|closed| AnchorRefused(closed.to_string()))?;
         let on = self.interface(&open.caller);
-        let a = self.relay.open_on(on, session, name, Side::A, &suites).await;
+        let a = relay.open_on(on, session, name, Side::A, &suites).await;
         let a = a.map_err(|e| AnchorRefused(e.to_string()))?;
         let on = self.interface(&open.callee);
-        let b = match self.relay.open_on(on, session, name, Side::B, &callee_suites).await {
+        let b = match relay.open_on(on, session, name, Side::B, &callee_suites).await {
             Ok(b) => b,
             Err(held @ (AllocateFailure::HeldOtherwise | AllocateFailure::OtherName)) => {
                 return Err(AnchorRefused(held.to_string()));
             }
             Err(e) => {
-                let _ = self.relay.release(session).await;
+                let _ = relay.release(session).await;
                 return Err(AnchorRefused(e.to_string()));
             }
         };
@@ -192,20 +209,21 @@ impl AnchorPort for RelayAnchor {
     async fn renew(&self, renew: &Renew) -> Result<Vec<RelayKey>, AnchorRefused> {
         let suites = self.suites(&renew.security)?;
         let (session, side) = (session_id::of(&renew.session), commands::relay_side(renew.side));
-        let renewed = self.relay.renew(session, side, &suites).await;
+        let relay = self.running().map_err(|closed| AnchorRefused(closed.to_string()))?;
+        let renewed = relay.renew(session, side, &suites).await;
         renewed.map(keys).map_err(|e| AnchorRefused(e.to_string()))
     }
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
-        commands::perform(&self.relay, command, &self.counters).await
+        commands::perform(self.running().ok().as_ref(), command, &self.counters).await
     }
 
     async fn list(&self) -> Result<BTreeSet<String>, Unreachable> {
-        Ok(self.relay.names().await.map_err(closed)?.held)
+        Ok(self.running().map_err(closed)?.names().await.map_err(closed)?.held)
     }
 
     async fn probe(&self) -> Result<Probe, Unreachable> {
-        let names = self.relay.names().await.map_err(closed)?;
+        let names = self.running().map_err(closed)?.names().await.map_err(closed)?;
         Ok(Probe { held: names.held, granted: names.granted, released: names.released })
     }
 

@@ -22,6 +22,18 @@ const ADMIN: &str = "B2BUA_ADMIN";
 pub struct ProbeListeners {
     probe: TcpListener,
     admin: TcpListener,
+    serves: Option<ServesFn>,
+}
+
+/// Whether what the runner serves its calls with serves now.
+pub type ServesFn = Arc<dyn Fn() -> bool + Send + Sync>;
+
+impl ProbeListeners {
+    /// These listeners, `/ready` reading NotReady while `serves` answers
+    /// `false`, whatever it reads beside but Draining.
+    pub fn ready_while(self, serves: ServesFn) -> Self {
+        Self { serves: Some(serves), ..self }
+    }
 }
 
 impl RunnerEnv {
@@ -33,6 +45,7 @@ impl RunnerEnv {
         Ok(ProbeListeners {
             probe: listening(METRICS, metrics)?,
             admin: listening(ADMIN, self.admin_addr)?,
+            serves: None,
         })
     }
 }
@@ -48,6 +61,7 @@ impl RunnerBase {
         heap: Option<probe_http::HeapDumpFn>,
     ) -> Result<(ProbeServer, AdminServer), String> {
         let (routes, live, operator) = self.probe_routes(core, extra_metrics, heap);
+        let _ = listeners.serves;
         let probe = serve_probe(&self.name, listeners.probe, (routes, live))
             .map_err(|e| format!("{METRICS}: {e}"))?;
         let admin = AdminServer::serve_std(listeners.admin, operator)

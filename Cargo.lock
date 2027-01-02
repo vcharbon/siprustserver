@@ -2997,12 +2997,15 @@ dependencies = [
  "scenario-harness",
  "serde_json",
  "shared-loop",
+ "sip-clock",
  "sip-message",
  "sip-net",
  "sip-net-testkit",
  "sip-pcap",
  "srtp",
+ "task-restart",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -7,7 +7,7 @@ use b2bua::anchor::{
     AnchorCommand, AnchorSideId, Answer, Direction, FarKeys, FarSecurity, MediaSource,
     NoticeAddress, SessionReport, SideReport, Tally, Unreachable,
 };
-use media_relay::{ExpectFarFailure, RelayHandle, StatedKeys};
+use media_relay::{ExpectFarFailure, RelayClosed, RelayHandle, StatedKeys};
 use media_relay_core::{ExpectFarError, FarAddress, Flow, Release, Side, Source};
 
 use crate::session_id;
@@ -27,14 +27,18 @@ pub(crate) struct Counters {
     pub(crate) unaddressed: AtomicU64,
 }
 
-/// What `relay` made of `command`, its session known by its name alone,
-/// counted on `counters`: each command refused or not taken, each far
+/// What `relay`, `None` when none runs, made of `command`, its session known by
+/// its name alone, counted on `counters`: each command refused or not taken, each far
 /// address of a session not held, and each side unaddressed.
 pub(crate) async fn perform(
-    relay: &RelayHandle,
+    relay: Option<&RelayHandle>,
     command: &AnchorCommand,
     counters: &Counters,
 ) -> Result<Answer, Unreachable> {
+    let Some(relay) = relay else {
+        counters.refused.fetch_add(1, Ordering::Relaxed);
+        return Err(Unreachable(RelayClosed.to_string()));
+    };
     let answer = match command {
         AnchorCommand::Far(far) => {
             let session = session_id::of(&far.session);

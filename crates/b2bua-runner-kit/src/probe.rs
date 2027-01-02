@@ -20,7 +20,7 @@ use b2bua::B2buaCore;
 use probe_http::{AdminRoutes, LiveFn, ProbeRoutes, ProbeState, ReadyFn};
 
 use crate::{RunnerBase, WorkerMetrics};
-pub use listeners::ProbeListeners;
+pub use listeners::{ProbeListeners, ServesFn};
 pub use probe_http::{AdminServer, ProbeServer};
 
 impl RunnerBase {
