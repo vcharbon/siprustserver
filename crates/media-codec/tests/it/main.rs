@@ -1,6 +1,7 @@
 mod companding;
 mod concealment;
 mod contract;
+mod cut_return;
 mod description;
 mod g722;
 mod half_band;

@@ -6,7 +6,7 @@ use std::ops::Range;
 use media_codec::{Codec, Decoder, Params, Rate, G722, PCMA};
 
 /// A codec at its rate, and that rate in samples a millisecond.
-const CODECS: [(&dyn Codec, Rate, usize); 2] =
+pub const CODECS: [(&dyn Codec, Rate, usize); 2] =
     [(&PCMA, Rate::Hz8000, 8), (&G722, Rate::Hz16000, 16)];
 
 const PACKET_MS: usize = 20;
@@ -39,7 +39,7 @@ fn played(codec: &dyn Codec, rate: Rate, pcm: &[i16], hole: Range<usize>) -> Vec
 }
 
 /// `ms` of a voice of four harmonics at `pitch`, its level `level(ms)`.
-fn voice(pitch: f64, per_ms: usize, ms: usize, level: impl Fn(f64) -> f64) -> Vec<i16> {
+pub fn voice(pitch: f64, per_ms: usize, ms: usize, level: impl Fn(f64) -> f64) -> Vec<i16> {
     (0..ms * per_ms)
         .map(|n| {
             let at = n as f64 / per_ms as f64;
@@ -224,11 +224,6 @@ fn a_hole_soon_after_another_goes_on_from_what_was_played() {
         let second = 7 * len..9 * len;
         let alike = likeness(&whole[second.clone()], &heard[second]);
         assert!(alike > 0.9, "{}: {alike}", codec.name());
-
-        holed.lost(20 * per_ms, None, &mut heard);
-        holed.decode(&payload[..(payload.len() / 10) & !1], &mut heard).unwrap();
-        let again = holed.lost(60 * per_ms, None, &mut heard);
-        assert_eq!(again, 60 * per_ms, "{}: a hole of its own, whole", codec.name());
     }
 }
 
