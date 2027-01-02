@@ -12,7 +12,13 @@ use b2bua_harness::settle_until;
 use call::{CdrEventType, TerminationCause};
 use scenario_harness::{callflow, Dialog};
 
+use crate::either::{on_both, Media};
 use crate::scene::{Anchored, ANSWER, HOP, OFFER};
+
+on_both!(
+    not_held_between_the_callers_2xx_and_her_ack_ends_the_call_after_the_ack,
+    not_held_while_the_callee_rings_cancels_him_and_answers_the_caller_503
+);
 
 /// Alice's re-offer: her session's next version, received at a new port.
 const REOFFER: &str = "v=0\r\no=alice 2890844526 2890844527 IN IP4 192.0.2.10\r\ns=-\r\n\
@@ -66,19 +72,23 @@ async fn a_far_address_answered_not_held_ends_the_answered_call_with_a_bye_to_ea
 /// BYEs him before her ACK arrives, and alice's BYE leaves once it has (RFC
 /// 3261 §15). The answer lands on the call's queue right behind the turn that
 /// relays the 200, one hop before alice's ACK reaches the B2BUA.
-#[tokio::test(start_paused = true)]
-async fn not_held_between_the_callers_2xx_and_her_ack_ends_the_call_after_the_ack() {
-    let anchored = Anchored::new("anchored-session-gone-before-ack", 8).await;
+async fn not_held_between_the_callers_2xx_and_her_ack_ends_the_call_after_the_ack(media: Media) {
+    let anchored = media.anchored("anchored-session-gone-before-ack", 8).await;
     let scene = &anchored.scene;
-    let mut call =
-        scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
+    let mut call = scene
+        .alice
+        .invite(&scene.bob)
+        .with_sdp(&media.offer())
+        .through(scene.b2bua.addr)
+        .send()
+        .await;
     let mut uas = scene.bob.receive("INVITE").await;
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
     scene.h.advance(HOP).await;
     anchored.relay.release(anchored.session()).await.unwrap();
 
-    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    uas.respond(200, "OK").with_sdp(&media.answer()).await;
     call.expect(200).await;
     let _dialog = call.ack().await;
     scene.bob.receive("ACK").await;
@@ -106,17 +116,21 @@ async fn not_held_between_the_callers_2xx_and_her_ack_ends_the_call_after_the_ac
 /// The session goes while bob rings. His 183 states his address, answered
 /// not held: the B2BUA CANCELs him, his INVITE ends 487, and alice, never
 /// answered, gets a 503.
-#[tokio::test(start_paused = true)]
-async fn not_held_while_the_callee_rings_cancels_him_and_answers_the_caller_503() {
-    let anchored = Anchored::new("anchored-session-gone-ringing", 8).await;
+async fn not_held_while_the_callee_rings_cancels_him_and_answers_the_caller_503(media: Media) {
+    let anchored = media.anchored("anchored-session-gone-ringing", 8).await;
     let scene = &anchored.scene;
-    let mut call =
-        scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
+    let mut call = scene
+        .alice
+        .invite(&scene.bob)
+        .with_sdp(&media.offer())
+        .through(scene.b2bua.addr)
+        .send()
+        .await;
     let mut uas = scene.bob.receive("INVITE").await;
     scene.h.advance(HOP).await;
     anchored.relay.release(anchored.session()).await.unwrap();
 
-    uas.respond(183, "Session Progress").with_sdp(ANSWER).await;
+    uas.respond(183, "Session Progress").with_sdp(&media.answer()).await;
     call.expect(183).await;
     scene.bob.receive("CANCEL").await.respond(200, "OK").await;
     uas.respond(487, "Request Terminated").await;
@@ -225,9 +239,14 @@ async fn a_far_address_the_relay_refuses_is_counted_and_the_call_goes_on() {
 /// The scene's call, answered, alice at [`OFFER`]'s address and bob at
 /// [`ANSWER`]'s.
 pub(crate) async fn established(anchored: &Anchored) -> Dialog {
+    established_in(Media::Clear, anchored).await
+}
+
+/// [`established`], the parties' media as `media` has it.
+pub(crate) async fn established_in(media: Media, anchored: &Anchored) -> Dialog {
     let scene = &anchored.scene;
     let call = callflow::Call::new(&scene.alice, &scene.bob, scene.b2bua.addr);
-    call.offer(OFFER).answer(ANSWER).establish().await
+    call.offer(&media.offer()).answer(&media.answer()).establish().await
 }
 
 /// The session-gone event of `session`, as the queue posts it.

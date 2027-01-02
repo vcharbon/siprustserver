@@ -7,19 +7,16 @@ use std::fmt::Write;
 use std::time::Duration;
 
 use b2bua::anchor::{AnchorCommand, AnchorPort, AnchorSideId, Answer, MediaSecurity};
-use b2bua::decision::test_adapter::route_to;
-use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
-use b2bua_harness::{settle_until, B2buaSut};
+use b2bua_harness::settle_until;
 use media_harness::player::{ListenConfig, Player, PlayerConfig};
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay_core::Side;
 use scenario_harness::callflow;
 use srtp::{sdes, Suite};
-use std::sync::Arc;
 
-use crate::door::Door;
+use crate::either::secured;
 use crate::rekeyed::Says;
-use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER, SIDE_A, SIDE_B};
+use crate::scene::{ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER, SIDE_A, SIDE_B};
 use crate::sealed_keys::{encoded, Canary};
 use crate::secured::{
     every_suite, key, line, secured_callee, secured_caller, securing, GCM_128, GCM_256, SHA1_80,
@@ -27,23 +24,6 @@ use crate::secured::{
 
 const BOTH_WAYS: (Option<ClipName>, Option<ClipName>) =
     (Some(ClipName::Bob), Some(ClipName::Alice));
-
-/// An anchored scene routing every call to bob, its sides secured as
-/// `security` states, on a relay that ends SRTP behind a door.
-async fn secured(name: &str, security: MediaSecurity) -> (Anchored, Door) {
-    let door = Door::new();
-    let build = |bob_port| {
-        let decision = ScriptedDecisionEngine::builder().fallback(move |_| {
-            let mut route = route_to("127.0.0.1", bob_port);
-            route.features.media_security = Some(security.clone());
-            NewCallResponse::Route(route)
-        });
-        B2buaSut::builder(Arc::new(decision.build())).keep_terminated_calls()
-    };
-    let port = |anchor: media_anchor::RelayAnchor| door.telling(anchor.securing());
-    let anchored = Anchored::on_network(name, 8, |net| door.on(net), port, build).await;
-    (anchored, door)
-}
 
 #[tokio::test(start_paused = true)]
 async fn the_parties_of_a_call_hear_each_other_whichever_side_is_secured() {
@@ -55,7 +35,7 @@ async fn the_parties_of_a_call_hear_each_other_whichever_side_is_secured() {
         ("callee", secured_callee(), None, Some(GCM_256)),
         ("both", both, Some(SHA1_80), Some(GCM_256)),
     ] {
-        let (anchored, door) = secured(&format!("securing-{row}"), security).await;
+        let (anchored, door) = secured(&format!("securing-{row}"), 8, security).await;
         let scene = &anchored.scene;
         let described = |sdp: &str, suite: Option<&str>, first| match suite {
             Some(suite) => securing(sdp, &[line(1, suite, &key(suite, first))]),
@@ -97,7 +77,7 @@ fn heard_at(player: &Player) -> Vec<Duration> {
 /// a second, of which the fabric's hops make most.
 #[tokio::test(start_paused = true)]
 async fn a_renewal_costs_either_party_no_more_than_half_a_second() {
-    let (anchored, door) = secured("securing-renewed", secured_caller()).await;
+    let (anchored, door) = secured("securing-renewed", 8, secured_caller()).await;
     let scene = &anchored.scene;
     let hers = key(GCM_256, 0x10);
     let first = Says::plain(0).under(&hers).sdp(false);
@@ -163,7 +143,7 @@ async fn a_renewal_costs_either_party_no_more_than_half_a_second() {
 async fn no_key_of_a_call_is_in_anything_the_node_or_the_relay_says() {
     let (_guard, log) = observe_testkit::test_buffer();
     let both = MediaSecurity { caller: every_suite(), callee: every_suite() };
-    let (anchored, door) = secured("securing-keys-nowhere", both).await;
+    let (anchored, door) = secured("securing-keys-nowhere", 8, both).await;
     let scene = &anchored.scene;
     let (hers, his) = (key(GCM_256, 0x10), key(GCM_256, 0x40));
     let first_offer = Says::plain(0).under(&hers).sdp(false).into_bytes();

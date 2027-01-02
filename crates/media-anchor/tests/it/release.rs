@@ -1,22 +1,36 @@
 //! Every end of an anchored call releases its relay session: a BYE from the
 //! callee, a BYE the callee leaves unanswered (the terminating safety timer),
 //! a CANCEL before the answer, a rejected setup; and a relay with no session
-//! to grant refuses the call with a 503 and holds nothing.
+//! to grant refuses the call with a 503 and holds nothing. Each in the clear and
+//! secured.
 
 use std::time::Duration;
 
 use b2bua_harness::{callflow, settle_until};
 
-use crate::scene::{Anchored, ANSWER, HOP, OFFER};
+use crate::either::{on_both, Media};
+use crate::scene::HOP;
 
-#[tokio::test(start_paused = true)]
-async fn a_bye_from_the_callee_releases_the_session() {
-    let anchored = Anchored::new("anchored-callee-bye", 8).await;
+on_both!(
+    a_bye_from_the_callee_releases_the_session,
+    a_bye_left_unanswered_releases_the_session_at_the_terminating_safety_timer,
+    a_cancel_before_the_answer_releases_the_session,
+    a_rejected_setup_releases_the_session,
+    a_relay_with_no_session_to_grant_refuses_the_call_and_holds_nothing
+);
+
+async fn a_bye_from_the_callee_releases_the_session(media: Media) {
+    let anchored = media.anchored("anchored-callee-bye", 8).await;
     let scene = &anchored.scene;
-    let mut call =
-        scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
+    let mut call = scene
+        .alice
+        .invite(&scene.bob)
+        .with_sdp(&media.offer())
+        .through(scene.b2bua.addr)
+        .send()
+        .await;
     let mut uas = scene.bob.receive("INVITE").await;
-    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    uas.respond(200, "OK").with_sdp(&media.answer()).await;
     call.expect(200).await;
     call.ack().await;
     scene.bob.receive("ACK").await;
@@ -33,13 +47,12 @@ async fn a_bye_from_the_callee_releases_the_session() {
 /// `TERMINATING_TIMEOUT_MS` in `crates/call/src/helpers.rs`.
 const TERMINATING_TIMEOUT: Duration = Duration::from_secs(32);
 
-#[tokio::test(start_paused = true)]
-async fn a_bye_left_unanswered_releases_the_session_at_the_terminating_safety_timer() {
-    let anchored = Anchored::new("anchored-bye-unanswered", 8).await;
+async fn a_bye_left_unanswered_releases_the_session_at_the_terminating_safety_timer(media: Media) {
+    let anchored = media.anchored("anchored-bye-unanswered", 8).await;
     let scene = &anchored.scene;
     let mut dialog = callflow::Call::new(&scene.alice, &scene.bob, scene.b2bua.addr)
-        .offer(OFFER)
-        .answer(ANSWER)
+        .offer(&media.offer())
+        .answer(&media.answer())
         .establish()
         .await;
     let mut bye = dialog.bye().await;
@@ -55,12 +68,16 @@ async fn a_bye_left_unanswered_releases_the_session_at_the_terminating_safety_ti
     anchored.finish().await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_cancel_before_the_answer_releases_the_session() {
-    let anchored = Anchored::new("anchored-cancel", 8).await;
+async fn a_cancel_before_the_answer_releases_the_session(media: Media) {
+    let anchored = media.anchored("anchored-cancel", 8).await;
     let scene = &anchored.scene;
-    let mut call =
-        scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
+    let mut call = scene
+        .alice
+        .invite(&scene.bob)
+        .with_sdp(&media.offer())
+        .through(scene.b2bua.addr)
+        .send()
+        .await;
     let mut uas = scene.bob.receive("INVITE").await;
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
@@ -77,12 +94,16 @@ async fn a_cancel_before_the_answer_releases_the_session() {
     anchored.finish().await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_rejected_setup_releases_the_session() {
-    let anchored = Anchored::new("anchored-rejected", 8).await;
+async fn a_rejected_setup_releases_the_session(media: Media) {
+    let anchored = media.anchored("anchored-rejected", 8).await;
     let scene = &anchored.scene;
-    let mut call =
-        scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
+    let mut call = scene
+        .alice
+        .invite(&scene.bob)
+        .with_sdp(&media.offer())
+        .through(scene.b2bua.addr)
+        .send()
+        .await;
     let mut uas = scene.bob.receive("INVITE").await;
     assert_eq!(anchored.sessions().await, 1, "the dialled call holds its session");
     uas.respond(486, "Busy Here").await;
@@ -93,12 +114,16 @@ async fn a_rejected_setup_releases_the_session() {
     anchored.finish().await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_relay_with_no_session_to_grant_refuses_the_call_and_holds_nothing() {
-    let anchored = Anchored::new("anchored-exhausted", 1).await;
+async fn a_relay_with_no_session_to_grant_refuses_the_call_and_holds_nothing(media: Media) {
+    let anchored = media.anchored("anchored-exhausted", 1).await;
     let scene = &anchored.scene;
-    let mut call =
-        scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
+    let mut call = scene
+        .alice
+        .invite(&scene.bob)
+        .with_sdp(&media.offer())
+        .through(scene.b2bua.addr)
+        .send()
+        .await;
     let refused = call.expect(503).await;
     assert_eq!(refused.reason(), "Service Unavailable - no media relay session");
     scene.h.advance(HOP).await;

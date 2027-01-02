@@ -15,18 +15,25 @@ use call::TerminationCause;
 use media_anchor::RelayAnchor;
 use media_relay_core::{FarAddress, Side};
 
-use crate::scene::{Anchored, HOP, OFFER};
-use crate::session_gone::{assert_counted_rows, assert_ended, established, sent_since};
+use crate::either::{on_both, Media};
+use crate::scene::{Anchored, HOP};
+use crate::session_gone::{
+    assert_counted_rows, assert_ended, established, established_in, sent_since,
+};
+
+on_both!(
+    a_session_the_relay_lets_go_mid_call_ends_the_call_with_a_bye_to_each_party,
+    a_session_the_relay_lets_go_while_the_callee_rings_cancels_him_and_answers_503
+);
 
 /// The relay lets the answered call's session go: each party gets a BYE and
 /// answers it, the record closes on the stack's own end, its reason naming
 /// the session gone, and the relay holds nothing once the call's release
 /// is sent.
-#[tokio::test(start_paused = true)]
-async fn a_session_the_relay_lets_go_mid_call_ends_the_call_with_a_bye_to_each_party() {
-    let anchored = Anchored::new("anchored-notice-mid-call", 8).await;
+async fn a_session_the_relay_lets_go_mid_call_ends_the_call_with_a_bye_to_each_party(media: Media) {
+    let anchored = media.anchored("anchored-notice-mid-call", 8).await;
     let scene = &anchored.scene;
-    let _dialog = established(&anchored).await;
+    let _dialog = established_in(media, &anchored).await;
     scene.h.advance(HOP).await;
     assert!(anchored.relay.expire(anchored.session()).await.unwrap());
 
@@ -45,12 +52,18 @@ async fn a_session_the_relay_lets_go_mid_call_ends_the_call_with_a_bye_to_each_p
 
 /// The relay lets the session go while bob rings: the B2BUA CANCELs him, his
 /// INVITE ends 487, and alice, never answered, gets a 503.
-#[tokio::test(start_paused = true)]
-async fn a_session_the_relay_lets_go_while_the_callee_rings_cancels_him_and_answers_503() {
-    let anchored = Anchored::new("anchored-notice-ringing", 8).await;
+async fn a_session_the_relay_lets_go_while_the_callee_rings_cancels_him_and_answers_503(
+    media: Media,
+) {
+    let anchored = media.anchored("anchored-notice-ringing", 8).await;
     let scene = &anchored.scene;
-    let mut call =
-        scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
+    let mut call = scene
+        .alice
+        .invite(&scene.bob)
+        .with_sdp(&media.offer())
+        .through(scene.b2bua.addr)
+        .send()
+        .await;
     let mut uas = scene.bob.receive("INVITE").await;
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
