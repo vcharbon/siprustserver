@@ -12,8 +12,11 @@
 //! §5) in the restart table its host gives it. When the endpoint closes, every
 //! request fails at once ([`NoReply::Closed`]).
 //!
-//! No key shows in a log, an error or a `Debug`. The network seam's buffers are
-//! not wiped, and the control network carries each key in the clear.
+//! [`WebrtcSession`] is a session of one WebRTC side and one plain RTP side.
+//!
+//! No key and no ICE password shows in a log, an error or a `Debug`. The
+//! network seam's buffers are not wiped, and the control network carries each
+//! in the clear.
 
 #![cfg_attr(
     not(test),
@@ -36,8 +39,10 @@ mod channel;
 mod control;
 mod counters;
 mod settings;
+mod webrtc;
 
 pub use channel::{NoReply, Patience, Reply};
 pub use control::{released_frame, Control};
 pub use counters::ControlCounters;
 pub use settings::ControlSettings;
+pub use webrtc::{Answering, Ended, Offering, Opening, SessionError, Unserved, WebrtcSession};

@@ -4434,6 +4434,7 @@ dependencies = [
  "observe-testkit",
  "rtpengine-ng",
  "shared-loop",
+ "sip-message",
  "sip-net",
  "sip-net-testkit",
  "task-restart",

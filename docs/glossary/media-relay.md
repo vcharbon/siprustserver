@@ -527,7 +527,8 @@ bound):
 **rtpengine media port**:
 The media port over an rtpengine daemon (`media-relay-rtpengine`), through
 its NG control protocol on UDP, which the pure `rtpengine-ng` reads and
-writes under bounds (a datagram, a depth, a count of values). A relay session
+writes under bounds (a datagram, a depth, a count of values), over the control
+channel of `rtpengine-control`. A relay session
 is one relay call: its `call-id` is the session's name, its caller side the
 tag `caller`, its callee side the tag `callee`. The relay's texts it reads
 (`Unknown call-id`, the warning of a `delete` not found) are those of
@@ -620,6 +621,25 @@ rtpengine 26.3.1.5.
   inbox. A far address answered not held is how the engine learns of a session the
   relay ended on its own timeout; a call that states none goes on with no
   media.
+
+**WebRTC session**:
+A relay session of one WebRTC side (ICE, DTLS-SRTP, RTCP multiplexed) and one
+plain RTP side over an rtpengine daemon (`rtpengine_control::WebrtcSession`),
+the WebRTC side in either place, its descriptions read and written by
+`sip_message::sdp_webrtc`. No call engine is in it, and the B2BUA opens none.
+Its command sequences are those of `rtpengine_ng::webrtc`.
+
+- **Order**: the answer to the WebRTC party's offer exists only once the daemon
+  took that offer. A party that answers may start DTLS before its answer is
+  stated, which the daemon fails for good: nothing here prevents it.
+- **Later offers**: the same ICE credentials, a hold or a resume; new ones, an
+  ICE restart; new ones with another fingerprint or `tls-id`, another party in
+  the side's place. The plain side's port stays through each.
+- **Limits**: one `m=` line, of audio; one certificate; no lite agent; no ICE
+  restart asked of the party, and none taken in its answer; no candidate stated
+  to the daemon, which learns the party's address from its checks; the daemon's
+  callback address not stated. An opening given up before it ends may leave the
+  daemon a session until its own timeouts.
 
 **Media feature**:
 The cargo feature `media` of `sip-message`, `b2bua-core`, `b2bua` and

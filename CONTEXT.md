@@ -350,6 +350,7 @@ Definitions: [media-relay.md](docs/glossary/media-relay.md).
 - **Attached early dialog**: the early dialog of a forked callee whose description the callee side states before the answer.
 - **Media port**: what a worker asks of a media relay, a session known by its name from any node.
 - **rtpengine media port**: the media port over an rtpengine daemon's NG control protocol.
+- **WebRTC session** (rtpengine): a relay session of one WebRTC side and one plain RTP side, driven with no call engine.
 - **Media feature**: the cargo feature `media` the anchored call compiles under, off by default.
 
 ## RTP wire vocabulary

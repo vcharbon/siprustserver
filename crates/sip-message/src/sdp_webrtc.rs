@@ -230,7 +230,7 @@ pub struct WebrtcStream {
     /// Its host candidates of RTP over UDP at an IP literal, others passed
     /// over.
     pub candidates: Vec<Candidate>,
-    /// The fingerprint of its certificate, by the preferred [`Hash`].
+    /// The fingerprint of its certificate, by the preferred [`enum@Hash`].
     pub fingerprint: Fingerprint,
     pub setup: Setup,
     pub tls_id: Option<String>,
