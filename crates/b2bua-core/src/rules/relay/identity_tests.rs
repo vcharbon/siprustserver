@@ -59,6 +59,7 @@ fn dialling(this: &str, primary: &str, backup: &str) -> (Option<String>, Option<
         primary: Some(primary.into()),
         backup: Some(backup.into()),
         copy_served: this != primary,
+        ..Owners::default()
     };
     let marks = CallMarks {
         call_ref: "w0|c|t",
@@ -93,6 +94,7 @@ fn an_in_dialog_request_states_no_primary() {
         primary: Some("w0".into()),
         backup: Some("w1".into()),
         copy_served: true,
+        ..Owners::default()
     };
     let marks = CallMarks {
         call_ref: "w0|c|t",

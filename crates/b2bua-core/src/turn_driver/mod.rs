@@ -23,7 +23,7 @@ mod txns;
 
 use b2bua_sdk::event::CallEvent;
 use call::features::ReferFeature;
-use call::{Call, CallModelState, Direction};
+use call::{Call, CallModelState, Direction, RelayOwner};
 use sip_ids::TurnIds;
 use sip_message::{SipMessage, SipRequest, SipResponse};
 
@@ -258,6 +258,21 @@ impl<'d> Session<'d> {
     /// the gate and the evidence stage (ADR-0055 §4).
     pub fn copy_served(&mut self, served: bool) -> &mut Self {
         self.owners.copy_served = served;
+        self
+    }
+
+    /// Every later turn runs on the node `owner` names: until then the session
+    /// runs on the one that dialled, which no name tells.
+    pub fn served_by(&mut self, owner: RelayOwner) -> &mut Self {
+        self.owners.this = owner;
+        self
+    }
+
+    /// The node's process restarts under the same name, past what it sent so
+    /// far: every later turn runs on the new one.
+    pub fn restarted(&mut self) -> &mut Self {
+        self.now = self.now.saturating_add(1);
+        self.owners.started_at_ms = self.now;
         self
     }
 

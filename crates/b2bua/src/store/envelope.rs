@@ -98,6 +98,7 @@ pub fn owners(this: &RelayOwner, topology: Option<&CallTopology>) -> Owners {
         primary: topology.filter(|_| other.is_some()).map(|t| t.pri.clone()),
         backup: topology.filter(|_| other.is_some()).map(|t| t.bak.clone()),
         copy_served: topology.is_some_and(|t| t.copy_served(&this.ordinal)),
+        ..Owners::default()
     }
 }
 

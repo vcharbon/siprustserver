@@ -23,6 +23,9 @@ pub struct Owners {
     /// Whether another owner served the call, so its record may lack what
     /// that owner sent (ADR-0055 §4).
     pub copy_served: bool,
+    /// When this node's process started, epoch ms: an orchestrator may restart
+    /// it under the identity [`this`](Self::this) states.
+    pub started_at_ms: i64,
 }
 
 impl Owners {
@@ -34,6 +37,7 @@ impl Owners {
             primary: None,
             backup: None,
             copy_served: false,
+            started_at_ms: 0,
         };
         &NONE
     }

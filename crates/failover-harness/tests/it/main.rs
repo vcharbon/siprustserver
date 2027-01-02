@@ -280,6 +280,7 @@ mod unheld_2xx_copies_bounded;
 mod unheld_response;
 mod unrung_callee_after_a_loss;
 mod unwritten_invite_of_a_dead_primary;
+mod update_denied_after_a_lost_refusal;
 mod verdict_meets_a_down_stream;
 mod via_lb_retarget_glare;
 mod whole_process_freeze;
