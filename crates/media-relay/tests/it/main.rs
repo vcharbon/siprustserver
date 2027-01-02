@@ -28,6 +28,7 @@ mod interfaces;
 mod isolation;
 mod keyring;
 mod left_to_send;
+mod moved_deadline;
 mod notice_waits;
 mod notices;
 mod orders;
