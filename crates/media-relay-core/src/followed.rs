@@ -23,7 +23,8 @@ pub(crate) struct Followed {
     timed: Option<Timed>,
 }
 
-/// The numbers up to 127 behind the highest: bit `n` is of the one `n` behind.
+/// The numbers up to 127 behind the highest: bit `n` is of the one `n` behind, in
+/// `lost` once counted so, whether `taken` since or not.
 /// One in neither map was never counted: it is from before the first number, or
 /// of a gap forgiven.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -193,7 +194,6 @@ impl Recent {
         }
         let was_lost = self.lost & bit != 0;
         self.taken |= bit;
-        self.lost &= !bit;
         if was_lost {
             Late::Lost
         } else {

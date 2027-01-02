@@ -32,7 +32,6 @@ pub struct SideStatistics {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Beyond {
     packets: u64,
-    first: Option<Duration>,
     last: Option<Duration>,
     payload_types: PayloadTypes,
 }
@@ -143,11 +142,12 @@ impl SideStatistics {
         self.beyond.took(packet, now);
     }
 
-    /// The RTP of every source the party sent from.
+    /// The RTP of every source the party sent from. A source not followed is heard
+    /// after each that is, so the first instant is one of theirs.
     pub fn rtp(&self) -> StreamStatistics {
-        let Beyond { packets, first, last, payload_types } = self.beyond;
+        let Beyond { packets, last, payload_types } = self.beyond;
         let beyond =
-            StreamStatistics { packets, first, last, payload_types, ..StreamStatistics::default() };
+            StreamStatistics { packets, last, payload_types, ..StreamStatistics::default() };
         self.sources().fold(beyond, |sum, (_, source)| sum.and(&source))
     }
 
@@ -165,7 +165,6 @@ impl SideStatistics {
 impl Beyond {
     fn took(&mut self, packet: &RtpPacket<'_>, now: Duration) {
         self.packets = self.packets.saturating_add(1);
-        self.first.get_or_insert(now);
         self.last = self.last.max(Some(now));
         self.payload_types.insert(packet.payload_type());
     }
