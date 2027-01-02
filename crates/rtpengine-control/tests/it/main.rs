@@ -3,6 +3,7 @@
 //! WebRTC side in each place of the session.
 
 mod bench;
+mod called;
 mod faults;
 mod party;
 mod session;
