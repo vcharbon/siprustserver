@@ -17,6 +17,7 @@ use sip_net::{Origin, PeerAt, Recipient, SendErrorKind, UdpEndpoint, UdpPacket};
 use sip_net_testkit::{Cutting, SimulatedStreams};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 pub(crate) const TRANSIT: Duration = Duration::from_millis(1);
 
@@ -143,6 +144,17 @@ async fn a_message_reaches_the_home_of_its_outside_address_in_the_name_of_its_pe
         }
         assert_eq!(proxy.links.counters().opened, 1, "one connection carries them all");
     }
+}
+
+/// A message of a link states when it came, however long it then waits.
+#[tokio::test(start_paused = true)]
+async fn a_message_of_a_link_states_the_instant_it_came() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let (proxy, worker) = linked(&streams).await;
+    let sent = Instant::now();
+    proxy.tcp.pass_on(&asks(4), at(WORKER), Origin::Nobody, None).await.expect("sends");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(received(&*worker.tcp).await.arrived, Some(sent + TRANSIT));
 }
 
 #[tokio::test(start_paused = true)]

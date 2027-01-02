@@ -1,7 +1,7 @@
 //! What a user of the mux reaches beside its calls' legs: a bind at an
 //! address the mux defines no endpoint at made on another network, each
 //! orphan handed to an observer as it is counted with the key it carries,
-//! and the instant a key's cooling ends.
+//! when a datagram arrived, and the instant a key's cooling ends.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -90,4 +90,19 @@ async fn a_cooling_key_states_when_its_cooling_ends() {
     ended.release_keys(true);
     drop((carol, ended));
     assert_eq!(scene.core.cooling_until("5550305"), None);
+}
+
+/// A call's datagram states when its socket read it, however long the call
+/// then leaves it in its inbox.
+#[tokio::test(start_paused = true)]
+async fn a_datagram_states_the_instant_its_socket_read_it() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let call = scene.core.network(CallRouting::new("5550305").leg(called(), "5550305"));
+    let bob = call.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    let transit = Duration::from_millis(1);
+    let sent = Instant::now();
+    scene.sut_send(&invite_to_called("5550305", "5550305", "dated@192.0.2.1", ""), called()).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let taken = bob.try_recv().expect("the INVITE waits");
+    assert_eq!(taken.arrived, Some(sent + transit));
 }
