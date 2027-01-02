@@ -86,10 +86,11 @@ impl Band {
         self.rescale(level.scaling);
         self.adapt_zeros(difference);
         self.adapt_poles(partial);
-        self.differences.rotate_right(1);
-        self.differences[0] = difference;
-        self.partials = [partial, self.partials[0]];
-        self.signals = [signal, self.signals[0]];
+        let [one, two, three, four, five, _] = self.differences;
+        self.differences = [difference, one, two, three, four, five];
+        let ([newer_partial, _], [newer_signal, _]) = (self.partials, self.signals);
+        self.partials = [partial, newer_partial];
+        self.signals = [signal, newer_signal];
         self.predict();
         signal
     }
