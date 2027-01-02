@@ -89,10 +89,20 @@ impl Trace {
 
     /// The peer's INVITE numbered 1, its To followed by `to_tag`, to the proxy.
     pub(super) fn peer_invites(&mut self, to_tag: &str) -> usize {
+        self.peer_requests("INVITE", to_tag)
+    }
+
+    /// The peer's CANCEL of the INVITE [`peer_invites`](Self::peer_invites)
+    /// sent with the same `to_tag`.
+    pub(super) fn peer_cancels(&mut self, to_tag: &str) -> usize {
+        self.peer_requests("CANCEL", to_tag)
+    }
+
+    fn peer_requests(&mut self, method: &str, to_tag: &str) -> usize {
         let raw = format!(
-            "INVITE sip:b@x SIP/2.0\r\nVia: SIP/2.0/UDP {PEER};branch=z9hG4bK-i1\r\n\
+            "{method} sip:b@x SIP/2.0\r\nVia: SIP/2.0/UDP {PEER};branch=z9hG4bK-i1\r\n\
              Max-Forwards: 70\r\nFrom: <sip:a@x>;tag={PEER_TAG}\r\nTo: <sip:b@x>{to_tag}\r\n\
-             Call-ID: c1\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n"
+             Call-ID: c1\r\nCSeq: 1 {method}\r\nContent-Length: 0\r\n\r\n"
         );
         self.hop(PEER, PROXY, raw)
     }

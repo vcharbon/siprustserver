@@ -214,15 +214,20 @@ mod tests {
         assert!(!non_2xx_after_the_dead_owners_2xx(refused, &trace.index(), killed_at));
     }
 
-    /// The caller's INVITE, then what `answered` makes of it: whether each hop
-    /// of its last answer is a second refusal, for a kill at the entry it
-    /// names.
-    fn second_refusal(
-        to_tag: &str,
-        answered: impl FnOnce(&mut Trace) -> (usize, [usize; 2]),
-    ) -> [bool; 2] {
+    /// The caller's INVITE, its To followed by `to_tag`, and her CANCEL of it.
+    fn cancelled(to_tag: &str) -> Trace {
         let mut trace = Trace::default();
         trace.peer_invites(to_tag);
+        trace.peer_cancels(to_tag);
+        trace
+    }
+
+    /// `trace`, then what `answered` adds to it: whether each hop of its last
+    /// answer is a second refusal, for a kill at the entry it names.
+    fn second_refusal(
+        mut trace: Trace,
+        answered: impl FnOnce(&mut Trace) -> (usize, [usize; 2]),
+    ) -> [bool; 2] {
         let (killed_at, last) = answered(&mut trace);
         let capture = trace.index();
         last.map(|i| second_refusal_of_a_refused_setup(i, &capture, killed_at as u64))
@@ -230,7 +235,7 @@ mod tests {
 
     #[test]
     fn a_copys_refusal_after_the_dead_owners_other_refusal_is_declared() {
-        let declared = second_refusal("", |t| {
+        let declared = second_refusal(cancelled(""), |t| {
             let [_, killed_at] = t.answer(DEAD, 487);
             (killed_at, t.answer(COPY, 486))
         });
@@ -238,9 +243,33 @@ mod tests {
     }
 
     #[test]
+    fn a_second_refusal_of_a_setup_she_never_cancelled_keeps_the_finding() {
+        let mut invited = Trace::default();
+        invited.peer_invites("");
+        let declared = second_refusal(invited, |t| {
+            let [_, killed_at] = t.answer(DEAD, 487);
+            (killed_at, t.answer(COPY, 486))
+        });
+        assert_eq!(declared, [false, false]);
+    }
+
+    #[test]
+    fn a_cancel_behind_the_second_refusal_keeps_the_finding() {
+        let mut invited = Trace::default();
+        invited.peer_invites("");
+        let declared = second_refusal(invited, |t| {
+            let [_, killed_at] = t.answer(DEAD, 487);
+            let last = t.answer(COPY, 486);
+            t.peer_cancels("");
+            (killed_at, last)
+        });
+        assert_eq!(declared, [false, false]);
+    }
+
+    #[test]
     fn a_refusal_or_a_provisional_after_a_2xx_is_no_second_refusal() {
         for last in [180, 486] {
-            let declared = second_refusal("", |t| {
+            let declared = second_refusal(cancelled(""), |t| {
                 let [_, killed_at] = t.answer(DEAD, 200);
                 (killed_at, t.answer(COPY, last))
             });
@@ -251,7 +280,7 @@ mod tests {
     #[test]
     fn a_2xx_or_a_provisional_after_a_refusal_is_no_second_refusal() {
         for last in [180, 200] {
-            let declared = second_refusal("", |t| {
+            let declared = second_refusal(cancelled(""), |t| {
                 let [_, killed_at] = t.answer(DEAD, 487);
                 (killed_at, t.answer(COPY, last))
             });
@@ -261,7 +290,7 @@ mod tests {
 
     #[test]
     fn a_2xx_between_the_two_refusals_keeps_the_finding() {
-        let declared = second_refusal("", |t| {
+        let declared = second_refusal(cancelled(""), |t| {
             let [_, killed_at] = t.answer(DEAD, 487);
             t.answer(COPY, 200);
             (killed_at, t.answer(COPY, 486))
@@ -271,7 +300,7 @@ mod tests {
 
     #[test]
     fn two_refusals_after_the_kill_keep_the_finding() {
-        let declared = second_refusal("", |t| {
+        let declared = second_refusal(cancelled(""), |t| {
             let [_, killed_at] = t.answer(DEAD, 180);
             t.answer(COPY, 487);
             (killed_at, t.answer(COPY, 486))
@@ -281,7 +310,7 @@ mod tests {
 
     #[test]
     fn a_second_refusal_of_a_re_invite_keeps_the_finding() {
-        let declared = second_refusal(";tag=n1", |t| {
+        let declared = second_refusal(cancelled(";tag=n1"), |t| {
             let [_, killed_at] = t.answer(DEAD, 487);
             (killed_at, t.answer(COPY, 486))
         });
