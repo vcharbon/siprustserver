@@ -34,7 +34,8 @@
 //! ([`RelayAnchor::unaddressed`]).
 //!
 //! A process that runs the relay it serves calls with holds it as a
-//! [`SupervisedRelay`].
+//! [`SupervisedRelay`]. On a port of one, a command while none runs is answered not
+//! held, the session being over for good; an opening is refused.
 
 #![cfg_attr(
     not(test),
@@ -54,13 +55,15 @@
 )]
 
 mod commands;
+mod figures;
 mod forward;
 mod sampled;
 mod session_id;
 mod supervised;
 
+pub use figures::Figures;
 pub use forward::NoticeForwarder;
-pub use sampled::{Figures, Sampled};
+pub use sampled::Sampled;
 pub use supervised::{Started, SupervisedRelay};
 
 use std::collections::BTreeSet;
@@ -89,6 +92,8 @@ pub struct RelayAnchor {
     pair: Arc<str>,
     secures: bool,
     every_interface: bool,
+    /// Whether a relay that ends is followed by one that holds none of its sessions.
+    supervised: bool,
     counters: Arc<Counters>,
 }
 
@@ -101,7 +106,8 @@ impl RelayAnchor {
 
     fn on(relay: Running, pair: impl Into<Arc<str>>) -> Self {
         let counters = Arc::default();
-        Self { relay, pair: pair.into(), secures: false, every_interface: false, counters }
+        let (pair, secures, every_interface) = (pair.into(), false, false);
+        Self { relay, pair, secures, every_interface, supervised: false, counters }
     }
 
     /// This port, granting secured sides too
@@ -217,7 +223,8 @@ impl AnchorPort for RelayAnchor {
     }
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
-        commands::perform(self.running().ok().as_ref(), command, &self.counters).await
+        let answer = commands::perform(self.running().ok().as_ref(), command, &self.counters).await;
+        answer.or_else(|closed| if self.supervised { Ok(Answer::NotHeld) } else { Err(closed) })
     }
 
     async fn list(&self) -> Result<BTreeSet<String>, Unreachable> {

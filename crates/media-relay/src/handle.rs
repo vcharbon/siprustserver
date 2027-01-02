@@ -2,7 +2,7 @@
 //! command to the control task, answered on its own channel.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use media_relay_core::{
     ExpectFarError, FarAddress, FarChange, PortPair, RelayCounters, Release, SessionId,
@@ -49,6 +49,11 @@ pub(crate) enum Command {
     Expire {
         session: SessionId,
         reply: oneshot::Sender<bool>,
+    },
+    #[cfg(feature = "testkit")]
+    OnOwner {
+        session: SessionId,
+        step: Box<dyn FnOnce() + Send>,
     },
     Query {
         session: SessionId,
@@ -200,7 +205,7 @@ pub struct RelayStatus {
     /// keeps one. What an overloaded relay loses shows here.
     pub overflowed: u64,
     /// Panics met and ports that ceased to receive, each for one session,
-    /// which ended if it was held.
+    /// which ended if it was held; and one for a relay that ended on a defect.
     pub panics: u64,
     /// Inactivity notices dropped, the controller reading none.
     pub notices_dropped: u64,
@@ -227,6 +232,14 @@ pub struct InterfaceStatus {
     pub counters: SideCounters,
 }
 
+/// What a relay had counted as it ended, its sessions over: it holds nothing. What
+/// an owner that was gone had counted is not in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastCounts {
+    pub status: RelayStatus,
+    pub interfaces: Vec<InterfaceStatus>,
+}
+
 /// A handle on a running relay. Clones command the same relay; the relay
 /// ends at [`close`](Self::close), or when every handle is dropped, and
 /// unbinds every port it holds first.
@@ -234,6 +247,7 @@ pub struct InterfaceStatus {
 pub struct RelayHandle {
     pub(crate) commands: mpsc::Sender<Asked>,
     pub(crate) unanswered: Unanswered,
+    pub(crate) last: Arc<OnceLock<LastCounts>>,
 }
 
 impl RelayHandle {
@@ -390,6 +404,15 @@ impl RelayHandle {
         self.ask(|reply| Command::Expire { session, reply }).await
     }
 
+    /// A test control: run `step` on the thread of the owner `session` is or would
+    /// be with, apart from any session: a panic of it ends that owner, and the relay.
+    #[cfg(feature = "testkit")]
+    pub async fn on_owner_of(&self, session: SessionId, step: impl FnOnce() + Send + 'static) {
+        let command = Command::OnOwner { session, step: Box::new(step) };
+        let asked = Asked { command, unanswered: self.unanswered.one() };
+        let _ = self.commands.send(asked).await;
+    }
+
     /// What `session` is now, when the relay holds it.
     pub async fn query(&self, session: SessionId) -> Result<Option<SessionReport>, RelayClosed> {
         self.ask(|reply| Command::Query { session, reply }).await
@@ -410,6 +433,12 @@ impl RelayHandle {
     /// it granted and released ([`Names`]).
     pub async fn names(&self) -> Result<Names, RelayClosed> {
         self.ask(|reply| Command::Names { reply }).await
+    }
+
+    /// What the relay had counted as it ended, there once its notices' channel is
+    /// closed; `None` while it runs.
+    pub fn last_counts(&self) -> Option<&LastCounts> {
+        self.last.get()
     }
 
     /// End the relay. Every port it held is unbound when this answers.

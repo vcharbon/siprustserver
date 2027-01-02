@@ -90,6 +90,11 @@ pub(crate) enum OwnerCommand {
     Traffic {
         reply: oneshot::Sender<Vec<SideCounters>>,
     },
+    /// Run `step` on the owner's thread.
+    #[cfg(feature = "testkit")]
+    Step {
+        step: Box<dyn FnOnce() + Send>,
+    },
     /// Drop every session and end.
     End {
         reply: oneshot::Sender<()>,

@@ -45,7 +45,8 @@
 //! opened under and the notice address last stated with one of its far
 //! addresses, the address of the node that last commanded it; the relay
 //! keeps that address only while it holds the session. The feature `testkit`
-//! gives a handle `expire`, which lets a session go as a panic does.
+//! gives a handle `expire`, which lets a session go as a panic does, and
+//! `on_owner_of`, which runs a test's step on an owner's thread.
 //!
 //! Over the simulated fabric under a paused clock it is the relay of the
 //! paused-clock tests; over real UDP, on [`MediaSockets`], it is the same code.
@@ -86,8 +87,8 @@ mod sockets;
 
 pub use grants::{GrantedKey, SideGrant, StatedKeys};
 pub use handle::{
-    AllocateFailure, ExpectFarFailure, InterfaceStatus, NoKey, RelayClosed, RelayHandle,
-    RelayStatus, RenewFailure,
+    AllocateFailure, ExpectFarFailure, InterfaceStatus, LastCounts, NoKey, RelayClosed,
+    RelayHandle, RelayStatus, RenewFailure,
 };
 pub use launch::{spawn, spawn_with_owners};
 pub use ledger::Names;

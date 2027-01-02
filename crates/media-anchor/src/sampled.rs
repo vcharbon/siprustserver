@@ -4,38 +4,11 @@
 
 use std::time::Duration;
 
-use media_relay::{InterfaceStatus, RelayHandle, RelayStatus};
-use media_relay_core::{RelayConfig, SideCounters};
 use shared_loop::AbortOnDrop;
 use tokio::sync::watch;
 
+use crate::figures::Figures;
 use crate::supervised::{Running, SupervisedRelay};
-
-/// What a relay counted at one reading.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Figures {
-    pub status: RelayStatus,
-    pub interfaces: Vec<InterfaceStatus>,
-}
-
-impl Figures {
-    /// Those of a relay of `config` that served nothing yet.
-    pub fn of(config: &RelayConfig) -> Self {
-        let interfaces = config.interfaces().map(|interface| InterfaceStatus {
-            name: interface.name().to_owned(),
-            pairs: usize::from(interface.pairs()),
-            free_pairs: usize::from(interface.pairs()),
-            counters: SideCounters::default(),
-        });
-        Self { status: RelayStatus::default(), interfaces: interfaces.collect() }
-    }
-
-    /// Those of `relay` now; `None` once it ended.
-    async fn read(relay: &RelayHandle) -> Option<Self> {
-        let status = relay.status().await.ok()?;
-        Some(Self { status, interfaces: relay.interfaces().await.ok()? })
-    }
-}
 
 /// The last reading of a relay's figures, taken as long as this is held.
 pub struct Sampled {
@@ -51,24 +24,52 @@ impl Sampled {
 }
 
 impl SupervisedRelay {
-    /// The figures of whichever run of this relay serves, read at once and then
-    /// `every` so long, `first` until the first reading. Those of a run that ended
-    /// stay until the next is read.
-    pub fn sampled(&self, every: Duration, first: Figures) -> Sampled {
-        let (samples, last) = watch::channel(first);
-        let sampling = tokio::spawn(shared_loop::run(sample(self.runs(), every, samples)));
+    /// The figures of this relay over its runs, `none` being those of one that served
+    /// nothing: read at once, `every` so long and as a run ends. No counter falls: a
+    /// run's go on from those of the runs before, as each left them
+    /// ([`media_relay::LastCounts`]) or, where it left less or nothing, as last read.
+    /// What is held is the run's that serves, and nothing while none does.
+    pub fn sampled(&self, every: Duration, none: Figures) -> Sampled {
+        let (samples, last) = watch::channel(none.clone());
+        let sampling = tokio::spawn(shared_loop::run(sample(self.runs(), every, none, samples)));
         Sampled { last, _sampling: AbortOnDrop(sampling) }
     }
 }
 
-async fn sample(runs: Running, every: Duration, samples: watch::Sender<Figures>) {
+async fn sample(
+    mut runs: Running,
+    every: Duration,
+    none: Figures,
+    samples: watch::Sender<Figures>,
+) {
+    let mut over = none.clone();
     loop {
-        let running = runs.borrow().clone();
-        if let Some(relay) = running {
-            if let Some(figures) = Figures::read(&relay).await {
-                samples.send_replace(figures);
+        let run = runs.borrow_and_update().clone();
+        let Some(relay) = run else {
+            if runs.changed().await.is_err() {
+                return;
             }
+            continue;
+        };
+        let mut read = none.clone();
+        let supervised = loop {
+            if let Some(figures) = Figures::read(&relay).await {
+                samples.send_replace(over.then(&figures));
+                read = figures;
+            }
+            tokio::select! {
+                biased;
+                changed = runs.changed() => break changed.is_ok(),
+                () = tokio::time::sleep(every) => {}
+            }
+        };
+        if let Some(last) = relay.last_counts() {
+            read = read.no_lower(&last.clone().into());
         }
-        tokio::time::sleep(every).await;
+        over = over.then(&read).held_nothing();
+        samples.send_replace(over.clone());
+        if !supervised {
+            return;
+        }
     }
 }

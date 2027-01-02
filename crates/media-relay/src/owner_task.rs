@@ -49,6 +49,8 @@ impl OwnerTask {
                         let _ = reply.send(());
                         return;
                     }
+                    #[cfg(feature = "testkit")]
+                    Some(OwnerCommand::Step { step }) => step(),
                     Some(command) => {
                         key.with(|owner| apply(owner, command));
                     }
@@ -63,7 +65,7 @@ impl OwnerTask {
     }
 }
 
-/// Apply `command` and answer it; [`OwnerCommand::End`] is the task's own.
+/// Apply `command` and answer it, one of the owner's state.
 fn apply(owner: &mut Owner, command: OwnerCommand) {
     match command {
         OwnerCommand::Open { opening, reply } => {
@@ -87,6 +89,8 @@ fn apply(owner: &mut Owner, command: OwnerCommand) {
         OwnerCommand::Traffic { reply } => {
             let _ = reply.send(owner.traffic());
         }
+        #[cfg(feature = "testkit")]
+        OwnerCommand::Step { .. } => {}
         OwnerCommand::End { .. } => {}
     }
 }

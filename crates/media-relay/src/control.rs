@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use media_relay_core::{
     Component, Directory, ExpectFarError, FarAddress, FarChange, InterfaceId, LocalPorts, Notice,
@@ -20,8 +20,8 @@ use crate::bound::BoundPort;
 use crate::contained::{contained_task, Panicked};
 use crate::grants::{Drawn, GrantedKey, Grants, SideGrant, StatedSecurity};
 use crate::handle::{
-    AllocateFailure, Asked, Command, ExpectFarFailure, InterfaceStatus, RelayStatus, RenewFailure,
-    Unanswered,
+    AllocateFailure, Asked, Command, ExpectFarFailure, InterfaceStatus, LastCounts, RelayStatus,
+    RenewFailure, Unanswered,
 };
 use crate::hosting::OwnerKey;
 use crate::ledger::Ledger;
@@ -83,6 +83,9 @@ pub(crate) struct Control {
     panics: u64,
     released: u64,
     gone: u64,
+    /// What each owner ended had counted.
+    over: Vec<(OwnerCounts, Vec<SideCounters>)>,
+    last: Arc<OnceLock<LastCounts>>,
 }
 
 impl Control {
@@ -91,7 +94,7 @@ impl Control {
         net: Arc<dyn SignalingNetwork>,
         ways_in: WaysIn,
         owners: Vec<OwnerLink>,
-        outlet: NoticeOutlet,
+        (outlet, last): (NoticeOutlet, Arc<OnceLock<LastCounts>>),
     ) -> Self {
         Self {
             directory,
@@ -108,14 +111,25 @@ impl Control {
             panics: 0,
             released: 0,
             gone: 0,
+            over: Vec::new(),
+            last,
         }
     }
 
-    /// [`serve`](Self::serve) until the relay ends, then unbind every port. Each
-    /// session that the end of an owner, or a panic here, took is told gone.
+    /// [`serve`](Self::serve) until the relay ends, then unbind every port and leave
+    /// what was counted ([`LastCounts`]). Each session that the end of an owner, or a
+    /// panic here, took is told gone, and no command is answered meanwhile.
     pub(crate) async fn run(mut self) {
         let ending = contained_task(self.serve()).await.unwrap_or(Ending::Broken);
+        if ending == Ending::Broken {
+            self.panics = self.panics.saturating_add(1);
+            self.ways_in.commands.close();
+            while self.ways_in.commands.try_recv().is_ok() {}
+        }
         self.end_all(ending).await;
+        let status = self.status_of(self.over.iter().map(|(counts, _)| *counts));
+        let interfaces = self.interfaces_of(self.over.iter().map(|(_, traffic)| traffic));
+        let _ = self.last.set(LastCounts { status, interfaces });
     }
 
     /// Serve what the owners tell, then the commands, until a handle closes
@@ -195,6 +209,12 @@ impl Control {
                     self.gone(session, held).await;
                 }
                 let _ = reply.send(expired);
+            }
+            #[cfg(feature = "testkit")]
+            Command::OnOwner { session, step } => {
+                let owner = self.owner_of(session)?;
+                let sent = owner.commands.send(OwnerCommand::Step { step }).await;
+                sent.map_err(|_| Ending::Broken)?;
             }
             Command::Query { session, reply } => {
                 let report = if self.held.contains_key(&session) {
@@ -521,6 +541,15 @@ impl Control {
     }
 
     async fn status(&self) -> Result<RelayStatus, Ending> {
+        let mut counts = Vec::new();
+        for owner in &self.owners {
+            counts.push(asked(owner, |reply| OwnerCommand::Counts { reply }).await?);
+        }
+        Ok(self.status_of(counts))
+    }
+
+    /// The relay's status, its owners having counted `owners`.
+    fn status_of(&self, owners: impl IntoIterator<Item = OwnerCounts>) -> RelayStatus {
         let bound = self.held.values().flat_map(|held| &held.ports);
         let mut status = RelayStatus {
             counters: RelayCounters {
@@ -537,8 +566,7 @@ impl Control {
             released: self.released,
             gone: self.gone,
         };
-        for owner in &self.owners {
-            let counts = asked(owner, |reply| OwnerCommand::Counts { reply }).await?;
+        for counts in owners {
             let OwnerCounts { dropped_unknown_port, send_errors, stale_arrivals, panics } = counts;
             let unknown = &mut status.counters.dropped_unknown_port;
             *unknown = unknown.saturating_add(dropped_unknown_port);
@@ -546,10 +574,22 @@ impl Control {
             status.stale_arrivals = status.stale_arrivals.saturating_add(stale_arrivals);
             status.panics = status.panics.saturating_add(panics);
         }
-        Ok(status)
+        status
     }
 
     async fn interfaces(&self) -> Result<Vec<InterfaceStatus>, Ending> {
+        let mut traffic = Vec::new();
+        for owner in &self.owners {
+            traffic.push(asked(owner, |reply| OwnerCommand::Traffic { reply }).await?);
+        }
+        Ok(self.interfaces_of(&traffic))
+    }
+
+    /// Each interface, the owners' sides there having counted `traffic`.
+    fn interfaces_of<'t>(
+        &self,
+        traffic: impl IntoIterator<Item = &'t Vec<SideCounters>>,
+    ) -> Vec<InterfaceStatus> {
         let status = self.directory.free().map(|(interface, free_pairs)| InterfaceStatus {
             name: interface.name().to_owned(),
             pairs: usize::from(interface.pairs()),
@@ -557,22 +597,25 @@ impl Control {
             counters: SideCounters::default(),
         });
         let mut interfaces: Vec<InterfaceStatus> = status.collect();
-        for owner in &self.owners {
-            let traffic = asked(owner, |reply| OwnerCommand::Traffic { reply }).await?;
-            for (interface, counted) in interfaces.iter_mut().zip(&traffic) {
+        for of_owner in traffic {
+            for (interface, counted) in interfaces.iter_mut().zip(of_owner) {
                 interface.counters.absorb(counted);
             }
         }
-        Ok(interfaces)
+        interfaces
     }
 
-    /// Stop every port, end every owner, then unbind every port; each session
-    /// held is told gone when the relay does not end by its handles.
+    /// Stop every port, end every owner, what it counted kept, then unbind every
+    /// port; each session held is told gone when the relay does not end by its
+    /// handles.
     async fn end_all(&mut self, ending: Ending) {
         for held in self.held.values_mut() {
             BoundPort::stop(&mut held.ports).await;
         }
         for owner in std::mem::take(&mut self.owners) {
+            let counts = asked(&owner, |reply| OwnerCommand::Counts { reply }).await;
+            let traffic = asked(&owner, |reply| OwnerCommand::Traffic { reply }).await;
+            self.over.extend(counts.ok().zip(traffic.ok()));
             let _ = asked(&owner, |reply| OwnerCommand::End { reply }).await;
         }
         for (session, held) in std::mem::take(&mut self.held) {

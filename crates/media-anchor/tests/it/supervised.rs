@@ -262,3 +262,37 @@ async fn what_a_relay_counted_stays_and_what_it_held_goes_with_it() {
     advance_settled(EVERY).await;
     assert_eq!(read(), ([3, 1, 1, 1], 1, vec![6]));
 }
+
+/// An owner that fails takes what it counted: no counter falls below its last
+/// reading, and the sessions it held are counted gone.
+#[tokio::test(start_paused = true)]
+async fn what_an_owner_that_fails_had_counted_stays_as_last_read() {
+    const EVERY: Duration = Duration::from_secs(5);
+    let fabric = Arc::new(SimulatedSignalingNetwork::new(1));
+    let net: Arc<dyn SignalingNetwork> = fabric.clone();
+    let config = RelayConfig::new(RELAY_IP, FIRST_PORT, 8, Duration::from_secs(30)).unwrap();
+    let none = Figures::of(&config);
+    let relay = SupervisedRelay::spawn(move || media_relay::spawn(net.clone(), config.clone()));
+    let sampled = relay.sampled(EVERY, none);
+    let read = || {
+        let Figures { status, interfaces } = sampled.last().clone();
+        let counted = [status.opened, status.gone, status.panics];
+        (counted, interfaces[0].counters.dropped_not_stated, status.counters.sessions)
+    };
+    let open = Open::new("one", PAIR);
+    let party = relay.anchor(PAIR).open(&open).await.unwrap().caller;
+    let stranger =
+        fabric.bind_udp(BindUdpOpts::new(ALICE_MEDIA.parse().unwrap(), 8)).await.unwrap();
+    for _ in 0..3 {
+        stranger.send_to(&[0x80; 172], party).await.unwrap();
+    }
+    advance_settled(EVERY).await;
+    assert_eq!(read(), ([1, 0, 0], 3, 1));
+
+    let session = RelayAnchor::relay_session("one");
+    let run = relay.running().unwrap();
+    run.on_owner_of(session, || panic!("the owner made to fail")).await;
+    advance_settled(Duration::from_millis(1)).await;
+    assert!(relay.running().is_none());
+    assert_eq!(read(), ([1, 1, 1], 3, 0));
+}

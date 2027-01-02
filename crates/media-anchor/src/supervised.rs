@@ -23,8 +23,8 @@ pub type Started = (RelayHandle, Receiver<RelayNotice>);
 
 /// A relay that runs as long as this is held: one that ends is started again
 /// [`RESTART_DELAY`] after its last notice is forwarded. Until then every port on
-/// it refuses what it is asked, as on a relay closed. The next holds no session
-/// of the one before, and counts from zero.
+/// it refuses an opening, as on a relay closed, and answers what it is told of a
+/// session as not held: the next holds no session of the one before.
 pub struct SupervisedRelay {
     running: Running,
     forwarder: NoticeForwarder,
@@ -47,11 +47,11 @@ impl SupervisedRelay {
                 tracing::error!("the media relay ended; it is started again");
                 let (handle, next) = loop {
                     tokio::time::sleep(RESTART_DELAY).await;
-                    restarted.fetch_add(1, Ordering::Relaxed);
                     if let Ok(started) = catch_unwind(AssertUnwindSafe(&mut start)) {
                         break started;
                     }
                 };
+                restarted.fetch_add(1, Ordering::Relaxed);
                 runs.send_replace(Some(handle));
                 notices = next;
             }
@@ -62,7 +62,7 @@ impl SupervisedRelay {
     /// A port on the relay, the relay pair named `pair`, whichever run of it
     /// serves ([`RelayAnchor::new`]).
     pub fn anchor(&self, pair: impl Into<Arc<str>>) -> RelayAnchor {
-        RelayAnchor::on(self.running.clone(), pair)
+        RelayAnchor { supervised: true, ..RelayAnchor::on(self.running.clone(), pair) }
     }
 
     /// Where the notices of each run of the relay go. An inbox of as many as the
