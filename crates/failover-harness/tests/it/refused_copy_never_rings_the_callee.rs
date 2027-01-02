@@ -311,3 +311,11 @@ fn a_primary_slow_to_serve_the_copy_its_socket_holds_serves_the_call() {
         assert_eq!(heard_in(loss), Heard::Answered, "{loss:?}");
     }
 }
+
+/// Another caller's copy drew a refusal 68 ms ahead of this caller's copy, and
+/// the primary restarted in between.
+#[test]
+fn a_refusal_from_before_the_copy_refuses_nobody() {
+    let loss = Loss { killed: 100, other: Some(70), ..Loss::at(400, 450, 1_400) };
+    assert_eq!(heard_in(loss), Heard::Answered, "{loss:?}");
+}
