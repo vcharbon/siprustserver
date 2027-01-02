@@ -4,7 +4,7 @@
 //! whatever is renewed or moved meanwhile, and of each older one its identity
 //! alone: stated again, it is refused. So what a key took is never taken again.
 //! A datagram is tried under the key stated last, then, for [`OVERLAP`] after
-//! another key was stated at the same address, under the one before.
+//! another key was stated at the same RTP address, under the one before.
 
 use std::time::Duration;
 
@@ -15,7 +15,8 @@ use crate::answers::{DropReason, ExpectFarError};
 use crate::security::MAX_SOURCES;
 
 /// The keys the parties of one side may state over its session's life, each
-/// known for that long: provisional. A day and a half of one each 45 s.
+/// known for that long: provisional. About a day, where the refreshes of both
+/// ends each state a new one each 45 s.
 pub const MAX_PARTY_KEYS: usize = 4_096;
 
 /// The party keys a side keeps a context of, and takes stated again:
@@ -23,7 +24,7 @@ pub const MAX_PARTY_KEYS: usize = 4_096;
 pub const HEARD_KEYS: usize = 32;
 
 /// How long what a party sent under its key before is still taken, once it
-/// stated another at the same address: provisional.
+/// stated another at the same RTP address: provisional.
 pub const OVERLAP: Duration = Duration::from_secs(3);
 
 /// A datagram opened: what it is, its bytes in the clear, and whether it is

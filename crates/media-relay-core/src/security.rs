@@ -10,7 +10,8 @@
 //! [`HEARD_KEYS`](crate::HEARD_KEYS) keys, 0.6 for those sealed
 //! ([`SENT_SOURCES`](crate::SENT_SOURCES)) and 0.1 for the identities of
 //! [`MAX_PARTY_KEYS`](crate::MAX_PARTY_KEYS). Only a party that authenticates
-//! fills the first and the last. A side under one key each way takes 8 KiB.
+//! fills the first, and statements alone the last. A side under one key each way
+//! takes 8 KiB.
 
 use std::num::NonZeroU16;
 use std::time::Duration;
@@ -130,7 +131,7 @@ impl MediaSessions {
     /// A party key the side heard under before goes on with what it took, at
     /// any address: a party that starts its rollover counters again under it is
     /// not heard (RFC 4568 §7.1.4 has it change its key). A new one stated at the
-    /// address the side had last, closed or renewed since or not, carries the
+    /// RTP address the side had last, closed or renewed since or not, carries the
     /// counters on, and what was sent under the one before is taken for
     /// [`OVERLAP`](crate::OVERLAP) more, moving no source. While the side is
     /// closed none of its packets is opened, so they count toward the 2^15 a
