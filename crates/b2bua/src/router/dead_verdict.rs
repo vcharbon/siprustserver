@@ -293,6 +293,16 @@ pub(super) fn peer_read_dead(ctx: &RouterCtx, primary: &str) -> bool {
     !cleared
 }
 
+/// Whether the Backup flow from the worker `primary`, read dead here by a
+/// verdict, last heard another incarnation than the one the verdict named:
+/// `primary` restarted and has written nothing yet, its first write clearing
+/// the verdict ([`peer_read_dead`]).
+pub(super) fn is_back_as_another(ctx: &RouterCtx, primary: &str) -> bool {
+    let named = ctx.dead_verdicts.acted_on(primary).and_then(|verdict| verdict.generation);
+    let heard = ctx.peer_streams.as_ref().and_then(|s| s.heard_generation(primary));
+    named.zip(heard).is_some_and(|(named, heard)| named != heard)
+}
+
 /// Why a notice is not taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Refusal {
