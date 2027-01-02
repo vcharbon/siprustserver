@@ -29,6 +29,9 @@ use b2bua_sdk::model::{
 };
 use b2bua_sdk::provisional::shown_to_no_one;
 
+/// The reason of the CDR's event of a promotion, which is when the caller is answered.
+pub(crate) const PROMOTED: &str = "promote-pem-to-200";
+
 fn rule(
     id: &'static str,
     overrides: &'static [&'static str],
@@ -278,7 +281,7 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
                         event_type: CdrEventType::Provisional,
                         leg_id: leg.clone(),
                         status_code: Some(200),
-                        reason: Some("promote-pem-to-200".to_string()),
+                        reason: Some(PROMOTED.to_string()),
                     },
                 ];
                 actions.push(RuleAction::SetPromotePem {

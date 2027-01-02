@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use sip_message::SdpDirection;
 
 use super::{anchor_of, session_name, AnchorSideId};
+use crate::rules::promote_pem::PROMOTED;
 
 mod security;
 
@@ -217,21 +218,29 @@ impl Release {
         let anchor = anchor_of(call);
         let media = |side| anchor.as_ref().map(|anchor| anchor.side(side).media());
         let interface = |side| anchor.as_ref()?.side(side).interface.clone();
-        let answer = |event: &&CdrEvent| {
-            event.event_type == CdrEventType::Answer
-                && event.reason.as_deref() != Some(CANCEL_CROSSING)
-        };
-        let answered = caller_answered(call).then(|| call.cdr_events.iter().find(answer));
+        let answer = call.cdr_events.iter().find(|event| answers_caller(event));
+        let answered = answer.filter(|_| caller_answered(call));
         Self {
             session: session_name(call).to_string(),
             caller: media(AnchorSideId::Caller).unwrap_or_default(),
             callee: media(AnchorSideId::Callee).unwrap_or_default(),
-            answered_at: answered.flatten().map(|event| event.timestamp),
+            answered_at: answered.map(|event| event.timestamp),
             interfaces: MediaInterfaces {
                 caller: interface(AnchorSideId::Caller),
                 callee: interface(AnchorSideId::Callee),
             },
         }
+    }
+}
+
+/// Whether `event` is an answer its caller had: a callee's, or the promotion of a
+/// provisional.
+fn answers_caller(event: &CdrEvent) -> bool {
+    let reason = event.reason.as_deref();
+    match event.event_type {
+        CdrEventType::Answer => reason != Some(CANCEL_CROSSING),
+        CdrEventType::Provisional => reason == Some(PROMOTED),
+        _ => false,
     }
 }
 
