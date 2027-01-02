@@ -1,10 +1,11 @@
 //! What every codec of this crate holds to, whatever the octets.
 
-use media_codec::{Codec, DecodeError, EncodeError, Kind, Params, Rate, PCMA, PCMU};
+use media_codec::{Codec, DecodeError, EncodeError, Kind, Params, Rate, G722, PCMA, PCMU};
 use proptest::collection::vec;
 use proptest::prelude::*;
 
-const CODECS: [(&dyn Codec, Rate); 2] = [(&PCMA, Rate::Hz8000), (&PCMU, Rate::Hz8000)];
+const CODECS: [(&dyn Codec, Rate); 3] =
+    [(&PCMA, Rate::Hz8000), (&PCMU, Rate::Hz8000), (&G722, Rate::Hz16000)];
 
 const UNTOUCHED: i16 = 12_345;
 

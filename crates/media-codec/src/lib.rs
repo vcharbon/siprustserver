@@ -5,6 +5,7 @@
 //! - Samples are 16-bit linear PCM of one channel at a [`Rate`], 8 or 16 kHz.
 //! - [`PCMA`] and [`PCMU`] are G.711's two laws; between the two alone a call
 //!   needs no decoding, [`LawMap`] turns one octet into the other.
+//! - [`G722`] is G.722 at 64 kbit/s, at 16 kHz.
 //! - [`Halver`] and [`Doubler`] take the sound from 16 to 8 kHz and back,
 //!   where one codec is narrow and the other wide.
 //!
@@ -35,6 +36,7 @@
 mod codec;
 mod concealment;
 mod g711;
+mod g722;
 mod half_band;
 mod line;
 
@@ -45,4 +47,5 @@ pub use codec::{
 pub use g711::{
     alaw_decode, alaw_encode, mulaw_decode, mulaw_encode, Law, LawMap, G711, PCMA, PCMU,
 };
+pub use g722::G722;
 pub use half_band::{Doubler, Halver};

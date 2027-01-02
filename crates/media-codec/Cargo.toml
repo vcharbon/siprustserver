@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Audio codecs, pure: the traits a transcoder drives a codec through (its description in SDP, a decoder that conceals what was lost, an encoder that takes the far end's rate requests), G.711 in both laws with the 256-entry map between them, and the half-band filter between 16 and 8 kHz. Nothing is allocated once a coder is made, and no payload panics."
+description = "Audio codecs, pure: the traits a transcoder drives a codec through (its description in SDP, a decoder that conceals what was lost, an encoder that takes the far end's rate requests), G.711 in both laws with the 256-entry map between them, G.722 at 64 kbit/s, and the half-band filter between 16 and 8 kHz. Nothing is allocated once a coder is made, and no payload panics."
 
 [package.metadata.purity]
 tier = "pure"

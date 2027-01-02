@@ -3,10 +3,11 @@
 use std::f64::consts::TAU;
 use std::ops::Range;
 
-use media_codec::{Codec, Decoder, Params, Rate, PCMA};
+use media_codec::{Codec, Decoder, Params, Rate, G722, PCMA};
 
 /// A codec at its rate, and that rate in samples a millisecond.
-const CODECS: [(&dyn Codec, Rate, usize); 1] = [(&PCMA, Rate::Hz8000, 8)];
+const CODECS: [(&dyn Codec, Rate, usize); 2] =
+    [(&PCMA, Rate::Hz8000, 8), (&G722, Rate::Hz16000, 16)];
 
 const PACKET_MS: usize = 20;
 

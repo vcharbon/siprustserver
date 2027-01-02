@@ -1,12 +1,13 @@
 //! A coder allocates nothing once it is made, a hole and a reset included.
 
 use alloc_counter::{events_on_this_thread, CountingAlloc};
-use media_codec::{Codec, Params, Rate, PCMA, PCMU};
+use media_codec::{Codec, Params, Rate, G722, PCMA, PCMU};
 
 #[global_allocator]
 static ALLOC: CountingAlloc = CountingAlloc;
 
-const CODECS: [(&dyn Codec, Rate); 2] = [(&PCMA, Rate::Hz8000), (&PCMU, Rate::Hz8000)];
+const CODECS: [(&dyn Codec, Rate); 3] =
+    [(&PCMA, Rate::Hz8000), (&PCMU, Rate::Hz8000), (&G722, Rate::Hz16000)];
 
 #[test]
 fn a_coder_allocates_nothing_after_it_is_made() {
