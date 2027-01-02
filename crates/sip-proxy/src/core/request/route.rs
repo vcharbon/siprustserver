@@ -358,11 +358,8 @@ impl ProxyCore {
         } else if let Some(cookie) = &c.cookie {
             self.cookie_target(msg, req, arrival, cookie, repeated).await
         } else if let Some(found) = repeated {
-            let went = found.target.clone();
-            match self.follow_live_hop(went, found.minted.as_ref(), msg) {
-                Some(target) => Ok((target, RoutingDecisionKind::SelectNew, None)),
-                None => Err(self.without_target(req, arrival, NoTargetDrop::Initial).await),
-            }
+            let target = self.repeated_target(msg, req, arrival, found).await;
+            target.map(|t| (t, RoutingDecisionKind::SelectNew, None))
         } else if method == Method::Ack {
             let target = self.admitted_target((msg, req), arrival, None, NoTargetDrop::Initial);
             let target = target.await;

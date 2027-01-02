@@ -226,6 +226,22 @@ impl ProxyCore {
         }
     }
 
+    /// Where a retransmission no carried cookie places goes: where its first
+    /// copy, `found`, went, by the cookie that copy minted
+    /// ([`Self::follow_live_hop`]); with no alive worker, nowhere.
+    pub(super) async fn repeated_target(
+        &self,
+        msg: &SipMessage,
+        req: &SipRequest,
+        arrival: Arrival<'_>,
+        found: &CancelEntry,
+    ) -> Result<ProxyAddr, RouteOutcome> {
+        match self.follow_live_hop(found.target.clone(), found.minted.as_ref(), msg) {
+            Some(target) => Ok(target),
+            None => Err(self.without_target(req, arrival, NoTargetDrop::Initial).await),
+        }
+    }
+
     /// Drop a request no alive worker can take, unanswered: its sender's
     /// retransmission meets the next worker view (ADR-0050 §5).
     pub(in crate::core) fn drop_without_target(&self, kind: NoTargetDrop) -> RouteOutcome {
@@ -236,10 +252,10 @@ impl ProxyCore {
 
     /// The target `cookie` places the request on; for a retransmission
     /// (`rtx_hit`) the cookie places on a name, where its first copy went
-    /// ([`repeat_hop`]). A cookie the strategy cannot read falls to a fresh
-    /// selection, which a retransmission repeats from its memo instead of
-    /// rolling the dice again; a verified cookie naming no alive worker drops
-    /// the request. The request's ingress face decides the To-tag rule
+    /// ([`repeat_hop`]). A cookie the strategy cannot read (a Route naming this
+    /// proxy with none) falls to a fresh selection, which a retransmission
+    /// follows from its memo as one with no Route does ([`Self::repeated_target`]);
+    /// a verified cookie naming no alive worker drops the request. The request's ingress face decides the To-tag rule
     /// ([`ProxyCore::admits_as_new`]).
     pub(super) async fn cookie_target(
         &self,
@@ -269,7 +285,7 @@ impl ProxyCore {
             DecodeResult::Unknown { is_emergency } => is_emergency,
         };
         let target = match rtx_hit {
-            Some(found) => found.target.clone(),
+            Some(found) => self.repeated_target(msg, req, arrival, found).await?,
             None => {
                 let admit_as_new = self.admits_as_new(msg, arrival.face, Some(cookie));
                 let opts = SelectOpts { emergency_override: miss, admit_as_new };
