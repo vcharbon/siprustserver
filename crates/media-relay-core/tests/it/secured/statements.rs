@@ -75,15 +75,19 @@ fn a_party_key_is_taken_back_until_as_many_others_followed() {
     }
     assert_eq!(scene.state(Side::A, alice(), TAG, &key(SUITE, 2), 100), Ok(FarChange::Changed));
     assert_eq!(scene.refusal(Side::A, ALICE, &sealed, 100), DropReason::Replayed);
+    for n in [200, 2] {
+        let stated = scene.state(Side::A, alice(), TAG, &key(SUITE, n), 100);
+        assert_eq!(stated, Ok(FarChange::Changed), "the one stated longest ago made room: {n}");
+    }
     for n in 1..=HEARD_KEYS as u64 {
         scene.state(Side::A, alice(), TAG, &key(SUITE, 200 + n), 100 + n).unwrap();
     }
     for n in [2, 101, 200] {
         let again = scene.state(Side::A, alice(), TAG, &key(SUITE, n), 200);
-        let refused =
-            if n == 200 { Ok(FarChange::Changed) } else { Err(ExpectFarError::RetiredPartyKey) };
-        assert_eq!(again, refused, "{n}");
+        assert_eq!(again, Err(ExpectFarError::RetiredPartyKey), "{n}");
     }
+    let oldest = scene.state(Side::A, alice(), TAG, &key(SUITE, 201), 200);
+    assert_eq!(oldest, Ok(FarChange::Changed));
 }
 
 /// Every key stated is known for the session's life, so they are bounded; one
