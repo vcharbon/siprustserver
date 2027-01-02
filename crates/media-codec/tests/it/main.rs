@@ -1,4 +1,5 @@
 mod companding;
+mod concealment;
 mod contract;
 mod description;
 mod half_band;
