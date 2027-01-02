@@ -5,9 +5,9 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::time::Duration;
 
-use media_relay::{RelayHandle, RelayNotice};
+use media_relay::{MediaSockets, RelayHandle, RelayNotice};
 use media_relay_core::{FarAddress, RelayConfig, SessionId, Side, Source};
-use sip_net::RealSignalingNetwork;
+use sip_net::{RealSignalingNetwork, SignalingNetwork};
 use tokio::sync::mpsc::Receiver;
 
 const INACTIVITY: Duration = Duration::from_secs(30);
@@ -20,14 +20,18 @@ fn own_ip(test: u8) -> IpAddr {
     IpAddr::V4(Ipv4Addr::new(127, 64 + test, high, low.clamp(1, 254)))
 }
 
-fn relay_on(ip: IpAddr, pairs: u16) -> (RelayHandle, Receiver<RelayNotice>) {
+fn relay_on(
+    net: Arc<dyn SignalingNetwork>,
+    ip: IpAddr,
+    pairs: u16,
+) -> (RelayHandle, Receiver<RelayNotice>) {
     let config = RelayConfig::new(ip, FIRST_PORT, pairs, INACTIVITY).unwrap();
-    media_relay::spawn(Arc::new(RealSignalingNetwork::new()), config)
+    media_relay::spawn(net, config)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_only_pair_of_a_range_is_allocated_again_as_soon_as_it_is_released() {
-    let (relay, _notices) = relay_on(own_ip(0), 1);
+    let (relay, _notices) = relay_on(Arc::new(RealSignalingNetwork::new()), own_ip(0), 1);
     let mut refused = Vec::new();
     for id in 0..200 {
         refused.extend(relay.allocate(SessionId(id), Side::A).await.err());
@@ -42,7 +46,7 @@ async fn the_only_pair_of_a_range_is_allocated_again_as_soon_as_it_is_released()
 async fn a_side_stated_at_the_unspecified_address_makes_no_loop() {
     const SESSION: SessionId = SessionId(1);
     let ip = own_ip(1);
-    let (relay, _notices) = relay_on(ip, 4);
+    let (relay, _notices) = relay_on(Arc::new(MediaSockets), ip, 4);
     let a = relay.allocate(SESSION, Side::A).await.unwrap();
     relay.allocate(SESSION, Side::B).await.unwrap();
     let far = FarAddress::new("192.0.2.10:4000".parse().unwrap()).with_source(Source::Learned);
