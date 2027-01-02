@@ -120,7 +120,9 @@ struct Entry {
     /// Its wait is observed once it leaves: false when its write was applied
     /// before it was queued, so it waits for no report.
     timed: bool,
-    /// It holds the non-2xx final of the caller's INVITE.
+    /// It holds the non-2xx final of the caller's INVITE. It alone keeps an
+    /// ended call's body at the backup: kept for any entry, each worker lost
+    /// before the delete would leave the call a second CDR for nothing.
     refusal: bool,
     effects: Effects,
     counted: Counted,

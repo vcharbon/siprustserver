@@ -98,22 +98,26 @@ struct Landed {
     quiet: Option<QuietTurn>,
     state: CallModelState,
     removes: bool,
-    /// The caller's INVITE holds a rejection that may not have left: the turn
-    /// sends something, or what sends it waits behind a write.
+    /// On a turn that removes the call, its caller's INVITE holds a rejection
+    /// that may not have left: the turn sends something, or what sends it waits
+    /// behind a write.
     rejection_unsent: bool,
 }
 
 impl Landed {
     /// `waiting` says whether the 487 the layer holds for this turn's CANCEL,
-    /// or a final an earlier turn queued, is still to leave.
-    fn of(result: &HandlerResult, waiting: bool) -> Self {
+    /// or a final an earlier turn queued, is still to leave: asked only of a turn
+    /// that removes the call, as it takes the lock every call's outbox shares.
+    fn of(result: &HandlerResult, waiting: impl FnOnce() -> bool) -> Self {
         let fx = &result.effects;
+        let removes = fx.critical.iter().any(|e| matches!(e, CriticalStateEffect::RemoveCall));
         Self {
             quiet: crate::rule_chain::quiet_turn::class(result),
             state: result.call.state,
-            removes: fx.critical.iter().any(|e| matches!(e, CriticalStateEffect::RemoveCall)),
-            rejection_unsent: (waiting || !fx.outbound.is_empty())
-                && result.call.a_leg.invite_rejection().is_some(),
+            removes,
+            rejection_unsent: removes
+                && result.call.a_leg.invite_rejection().is_some()
+                && (!fx.outbound.is_empty() || waiting()),
         }
     }
 }
@@ -350,7 +354,7 @@ fn prepare<'a>(
     let resident = ctx.state.resident(call_ref);
     let awaited_before = resident.as_ref().is_some_and(|c| !c.awaited.is_empty());
     let waiting =
-        ends_her_invite(cancel.as_ref(), &result.call) || ctx.outboxes.holds_refusal(call_ref);
+        || ends_her_invite(cancel.as_ref(), &result.call) || ctx.outboxes.holds_refusal(call_ref);
     let mut commit = classify(Landed::of(&result, waiting), || Residency::of(ctx, call_ref));
     if commit == CommitKind::Write
         && going_away::unwritten(trigger, resident.as_deref(), &result.call)
