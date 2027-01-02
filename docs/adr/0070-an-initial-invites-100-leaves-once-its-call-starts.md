@@ -97,8 +97,8 @@ that the hop's own timer (Timer B, or an SBC's reroute timer) sends the call els
   copies at 15.5 s and 31.5 s) is then placed as a new call, which may ring a callee the
   previous hop already rerouted to.
 - The copies of a call whose primary died before its turn go to the cookie's backup. It answers
-  the bare 503 at once when the primary's replication address refuses a connect begun since it
-  received the copy: that process is gone. Else, once the start bound has passed.
+  the bare 503 at once if the primary's replication address refuses a connect begun since the
+  copy: the process is gone. Else past the start bound, 500 ms more if it is back.
 - A caller who heard her 100 and whose worker dies during the consult gets the bare 503 when
   the re-ask starts past the start bound (item 4).
 - Residuals: a call ended with `Caller::Leave` (the stuck-poll discharge, an unrecoverable

@@ -251,9 +251,9 @@ flowchart LR
 
 - Each worker is the primary of its own calls and the backup of calls of its peers.
 - The workers replicate directly to each other on TCP. There is no external store (ADR-0011).
-  They share a LAN, with no firewall between them. A device that rejects these connections makes a
-  live worker read as dead: its backup then refuses a new call that the worker may still start
-  (R6). A device that drops them does not have this effect.
+  They share a LAN, with no firewall that rejects between them. A device that rejects these
+  connections makes a live worker read as dead: its backup then refuses a new call that the worker
+  may still start (R6). A device or a policy engine that drops them does not have this effect.
 - The proxy writes the names of the two owners in a signed cookie. The cookie travels in each
   message of the dialog. Thus a proxy needs no state to find an owner (ADR-0055 §8).
 - The service logic of a call does not know that HA exists. The call record holds all the state
