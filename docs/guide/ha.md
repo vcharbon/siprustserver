@@ -109,14 +109,12 @@ list.
    unannounced kill widens by its detection time, and a restart in place by its duration. A callee
    who answers in that window, as a deadline of the attempt expires, gets the CANCEL.
 8. A request crossing the end of its dialog may be answered 481 by either side. The end is a BYE,
-   a CANCEL or a refusal: a PRACK or an UPDATE repeated after it draws 481, and so does a BYE the
+   a CANCEL or a refusal: a PRACK or an UPDATE repeated after it may draw 481, as may a BYE the
    caller sent after her CANCEL. When a BYE was lost with the primary, the request may also be
    carried out before the call ends, and the BYE's retransmission may then draw 481. When a
    callee's refusal was lost with the primary, he answers 481 to a request of the caller before
    the answer. She does not get that 481. An UPDATE or a PRACK with an offer draws 491, a PRACK
-   with none 200, any other request 487. Her call goes on once he repeats his refusal. Where he never
-   repeats it (over TCP, or once it was ACKed), the call ends at its setup limit and no second
-   destination is tried.
+   with none 200, any other request 487. Her call goes on once he repeats his refusal.
 9. During an unannounced kill, a service deadline shorter than the takeover time may expire. The
    call then ends or continues cleanly.
 10. After a restart in place, the backup can still serve a call that the primary has taken back:

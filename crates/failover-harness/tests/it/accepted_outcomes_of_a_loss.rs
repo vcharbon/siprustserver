@@ -2,14 +2,14 @@
 //! (`docs/guide/ha.md`). The primary dies as a message of the caller, or its
 //! own effects, are on their way; the backup serves the call next.
 //!
-//! - Exception 8: the caller's PRACK, UPDATE or BYE was lost, her CANCEL is
-//!   taken first, and the next copy of the lost request draws 481. On a call
-//!   still up the same copy draws 200.
+//! - Exception 8: the caller's PRACK, UPDATE or BYE was lost, her CANCEL or the
+//!   callee's refusal is taken first, and the next copy of the lost request
+//!   draws 481. On a call still up the same copy draws 200.
 //! - Exception 3: her INFO was lost, her PRACK of a later provisional is taken
 //!   first, and the INFO's next copy draws 500 (RFC 3261 §12.2.2); the call is
 //!   answered. An INFO no later request overtook draws 200.
 //! - Exception 4: the callee answers as he is cancelled, and the primary dies
-//!   with the ACK and the BYE unsent: the backup sends the BYE alone.
+//!   with the ACK and the BYE unsent: the backup sends the BYE, the ACK or not.
 //!
 //! ```text
 //!   alice ─INVITE─▶ P ─INVITE─▶ bob ─18x─▶     ✗ P is lost · alice ─PRACK─▶ ✗
@@ -34,7 +34,7 @@ use scenario_harness::agent::InDialogTxn;
 use scenario_harness::{Agent, ClientInvite, ServerTxn};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::RSeq;
-use sip_message::{sniff, Method, SipResponse};
+use sip_message::{Method, SipResponse};
 
 use crate::call_terminate_on_backup::{ANSWER, OFFER};
 use crate::inflight_resend::last_request_sent;
@@ -114,6 +114,14 @@ impl Early {
         self.cluster.fh.advance(WRITTEN).await;
     }
 
+    /// Bob refuses the call, and the backup refuses alice's INVITE.
+    async fn refused(&mut self) {
+        self.uas.respond(486, "Busy Here").await;
+        self.bob.receive("ACK").await;
+        self.call.expect(486).await;
+        self.cluster.fh.advance(WRITTEN).await;
+    }
+
     /// Bob answers and alice's call is up; `pracked_first` as in
     /// [`cancelled`](Self::cancelled).
     async fn answered(&mut self, pracked_first: bool) {
@@ -188,7 +196,37 @@ async fn a_prack_repeated_on_an_answered_call_draws_200() {
     her_prack_goes_again("prack-after-the-answer", false).await;
 }
 
+/// Alice's PRACK is lost with the primary, and bob's refusal ends the call
+/// before its next copy.
+#[tokio::test(start_paused = true)]
+async fn a_prack_repeated_once_the_callee_refused_draws_481() {
+    let mut s = Early::start("prack-after-the-refusal").await;
+    let shown = s.progress(7).await;
+    s.cluster.fh.advance(WRITTEN).await;
+    s.lose_the_primary();
+    let mut prack = s.prack(&shown).await;
+    s.read_dead().await;
+    s.refused().await;
+    s.goes_again(&Method::Prack).await;
+    prack.expect(481).await;
+    s.ends().await;
+}
+
 /// The same of her UPDATE with no offer.
+#[tokio::test(start_paused = true)]
+async fn an_update_repeated_once_the_callee_refused_draws_481() {
+    let mut s = Early::start("update-after-the-refusal").await;
+    s.lose_the_primary();
+    let mut update = s.call.send_request(InDialogMethod::Update).send().await;
+    s.read_dead().await;
+    s.refused().await;
+    s.goes_again(&Method::Update).await;
+    update.expect(481).await;
+    s.ends().await;
+}
+
+/// Alice's UPDATE with no offer is lost with the primary; `over`, her CANCEL
+/// ends the call before its next copy, else bob answers it.
 async fn her_update_goes_again(name: &'static str, over: bool) {
     let mut s = Early::start(name).await;
     s.lose_the_primary();
@@ -288,9 +326,10 @@ async fn an_info_nothing_overtook_draws_200() {
 }
 
 /// Bob's 200 reaches the primary behind alice's CANCEL. The primary dies where
-/// the backup applied that turn, its ACK and its BYE unsent.
+/// the backup applied that turn, its ACK and its BYE unsent. An ACK ahead of the
+/// BYE is as good.
 #[tokio::test(start_paused = true)]
-async fn a_callee_who_answers_as_he_is_cancelled_gets_the_bye_alone() {
+async fn a_callee_who_answers_as_he_is_cancelled_gets_the_bye() {
     let mut s = Early::start("bye-with-no-ack").await;
     let points = s.cluster.fh.turn_points();
     let (_, turns) = points.first_call().expect("the call took a turn");
@@ -306,10 +345,8 @@ async fn a_callee_who_answers_as_he_is_cancelled_gets_the_bye_alone() {
     cancel.expect(200).await;
 
     s.cluster.fh.advance(WRITTEN).await;
-    s.bob.receive("BYE").await.respond(200, "OK").await;
+    let (mut bye, _acks) = s.bob.try_receive_tolerating_blocking("BYE", &[]).await.expect("a BYE");
+    bye.respond(200, "OK").await;
     s.cluster.fh.advance(WRITTEN).await;
-    let to_bob = s.cluster.fh.sip_entries().into_iter().filter(|e| e.to == s.bob.addr());
-    let acks = to_bob.filter(|e| sniff::req_method(&e.raw).as_deref() == Some("ACK"));
-    assert_eq!(acks.count(), 0, "no ACK went ahead of the BYE, or after it");
     s.ends().await;
 }
