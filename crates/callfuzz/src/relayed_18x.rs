@@ -24,6 +24,16 @@ const SHARE_PCT: u64 = 2;
 /// The missing ones that fail no run, whatever their share.
 const FLOOR: usize = 2;
 
+/// What the system was asked to do with the 18x of a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// Relay each as it comes.
+    Each,
+    /// Hide or change some: one of its own at least reaches a caller whose
+    /// destination rings.
+    One,
+}
+
 /// What the 18x of one call showed.
 #[derive(Debug, Clone, Default)]
 pub struct Relayed {
@@ -50,9 +60,14 @@ impl Tolerated {
         self.missing.extend(other.missing);
     }
 
-    /// What the run fails for: nothing while the missing ones stay within the
-    /// share tolerated, every one of them past it.
-    pub fn breaches(self) -> Vec<Finding> {
+    /// How many a run tolerated, as it states it.
+    pub fn line(&self) -> String {
+        String::new()
+    }
+
+    /// What the run of `calls` calls fails for: nothing while the missing ones
+    /// stay within the share tolerated, every one of them past it.
+    pub fn breaches(self, _calls: u64) -> Vec<Finding> {
         let missing = self.missing.len();
         if missing <= FLOOR || missing as u64 * 100 <= self.owed * SHARE_PCT {
             return Vec::new();
@@ -69,7 +84,10 @@ impl Tolerated {
 
 /// What the system at `sut` did with the 18x of the finished call `sent`, a
 /// datagram taking `transit_ms` from one end to the other.
-pub fn judge(sent: &[Datagram], sut: SocketAddr, transit_ms: u64) -> Relayed {
+pub fn judge(sent: &[Datagram], sut: SocketAddr, transit_ms: u64, asked: Asked) -> Relayed {
+    if asked == Asked::One {
+        return Relayed::default();
+    }
     let Some(call) = Call::of(sent, sut, transit_ms) else { return Relayed::default() };
     let lossy = sent.iter().any(|d| d.fault == Some(Fault::Dropped));
     let (kept, relayed) = call.kept();

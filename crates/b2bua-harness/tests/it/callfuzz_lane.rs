@@ -170,10 +170,11 @@ impl Reached {
     }
 
     /// What the B2BUA did with the 18x of the call `sent` of `cell`, none
-    /// judged where it was told to hide or change them.
+    /// before the scene stood.
     fn relayed(&self, cell: &Drawn, sent: &[Datagram]) -> Relayed {
-        let sut = self.sut.get().filter(|_| cell.relays_18x());
-        sut.map(|sut| relayed_18x::judge(sent, sut, SIMULATED_TRANSIT_DELAY_MS)).unwrap_or_default()
+        let judge =
+            |sut| relayed_18x::judge(sent, sut, SIMULATED_TRANSIT_DELAY_MS, cell.asked_18x());
+        self.sut.get().map(judge).unwrap_or_default()
     }
 }
 
@@ -527,7 +528,7 @@ fn fuzzed_calls_through_the_b2bua() {
             out.call(judged.call);
         }
     }
-    for f in tolerated.breaches() {
+    for f in tolerated.breaches(calls) {
         out.finding(f).expect("every finding is of a check of CHECKS");
     }
     ringing_kept.into_iter().for_each(|call| out.call(call));

@@ -31,14 +31,15 @@ fn datagram(&(t_ms, leg, by_sut, start, method, fault): &Line) -> Datagram {
     Datagram { t_ms, leg: leg.into(), src, dst, fault, raw: raw.into_bytes() }
 }
 
-fn judged(lines: &[Line]) -> Relayed {
-    let sent: Vec<Datagram> = lines.iter().map(datagram).collect();
-    judge(&sent, sut(), TRANSIT_MS)
+/// The call of `lines` behind its two INVITEs, its system asked for `asked`.
+fn judged(lines: &[Line], asked: Asked) -> Relayed {
+    let sent: Vec<Datagram> = INVITED.iter().chain(lines).map(datagram).collect();
+    judge(&sent, sut(), TRANSIT_MS, asked)
 }
 
-/// The call of `lines` behind its two INVITEs.
+/// The call of `lines`, each of its 18x asked for.
 fn call(lines: &[Line]) -> Relayed {
-    judged(&[&INVITED, lines].concat())
+    judged(lines, Asked::Each)
 }
 
 /// The clause and the instant of each finding.
@@ -62,8 +63,13 @@ const LATE: Option<Fault> = Some(Fault::Late);
 const INVITED: [Line; 2] =
     [(0, "alice", false, INVITE, "INVITE", None), (10, "bob", true, INVITE, "INVITE", None)];
 
-/// A datagram of the call lost far from its 18x.
-const LOSS: Line = (900, "alice", false, "INFO sip:b SIP/2.0", "INFO", DROPPED);
+/// A datagram of the call lost ahead of its 18x.
+const LOSS: Line = lost_at(15);
+
+/// A datagram of the call lost at `t_ms`.
+const fn lost_at(t_ms: u64) -> Line {
+    (t_ms, "alice", false, "INFO sip:b SIP/2.0", "INFO", DROPPED)
+}
 
 /// A call that lost a datagram, its one unreliable 18x relayed or not.
 fn lossy(relayed: bool) -> Relayed {
@@ -136,6 +142,38 @@ fn a_swallowed_reliable_18x_is_found_on_every_network() {
     }
 }
 
+/// A loss excuses the 18x that reach the system after it alone: one sent from
+/// the instant the 18x came, at 30, leaves it a finding of its call.
+#[test]
+fn a_loss_after_the_18x_excuses_nothing() {
+    let ringing: Line = (20, "bob", false, RINGING, "INVITE", None);
+    for after in [30, 900] {
+        let found = call(&[ringing, lost_at(after)]);
+        assert_eq!(named(&found.breaches), [("unrelayed", Some(20))], "lost at {after}");
+        assert_eq!(found.tolerated.owed, 0, "lost at {after}");
+    }
+    let excused = call(&[ringing, lost_at(29)]);
+    assert_eq!((excused.breaches, excused.tolerated.owed), (vec![], 1));
+}
+
+/// Of a system that hides or changes 18x, a caller whose destination rings is
+/// owed one, whichever: none at all is a finding of her call, or one of the
+/// share behind a loss.
+#[test]
+fn a_caller_who_hears_no_ringing_is_found_where_18x_are_changed() {
+    let rings: [Line; 2] =
+        [(20, "bob", false, RELIABLE, "INVITE", None), (40, "bob", false, RINGING, "INVITE", None)];
+    let one = |lines: &[Line]| judged(lines, Asked::One);
+    let heard = one(&[rings[0], rings[1], (50, "alice", true, RINGING, "INVITE", None)]);
+    assert_eq!((heard.owed, heard.breaches), (1, vec![]));
+    assert_eq!(named(&one(&rings).breaches), [("no_ringing", Some(20))]);
+    let behind_a_loss = one(&[LOSS, rings[1]]);
+    assert_eq!(behind_a_loss.breaches, []);
+    assert_eq!(named(&behind_a_loss.tolerated.missing), [("no_ringing", Some(40))]);
+    let refused = one(&[(20, "bob", false, BUSY, "INVITE", None), rings[1]]);
+    assert_eq!((refused.owed, refused.breaches), (0, vec![]));
+}
+
 /// Nothing is owed past the destination's own final, the system's CANCEL to it
 /// or the caller's final, each by when the 18x comes to the system; one that
 /// goes after it excuses nothing.
@@ -180,14 +218,15 @@ fn an_18x_the_network_lost_or_held_is_not_missing() {
         (20, "bob", false, RINGING, "INVITE", None),
         (30, "alice", true, RINGING, "INVITE", DROPPED),
     ]);
-    assert_eq!((lost_past_it.tolerated.owed, lost_past_it.tolerated.missing), (1, vec![]));
+    assert_eq!((lost_past_it.owed, lost_past_it.breaches), (1, vec![]));
+    assert_eq!(lost_past_it.tolerated.missing, []);
     let held = call(&[(20, "bob", false, RINGING, "INVITE", LATE)]);
     assert_eq!((held.owed, held.breaches), (0, vec![]));
 }
 
 /// On a call that lost a datagram, an unreliable 18x the system kept fails the
 /// run past both the share and the floor, never the call: each then names its
-/// 18x and the run's share.
+/// 18x and the run's share. A run of one call, a replay, has no floor.
 #[test]
 fn the_run_s_share_of_kept_18x_is_what_fails_it() {
     let run = |kept: usize, owed: usize| {
@@ -197,11 +236,15 @@ fn the_run_s_share_of_kept_18x_is_what_fails_it() {
             assert_eq!(call.breaches, []);
             run.add(call.tolerated);
         }
-        run.breaches()
+        run
     };
-    assert_eq!(run(2, 2), []);
-    assert_eq!(run(3, 150), []);
-    let past = run(3, 149);
+    let breaches = |kept: usize, owed: usize| run(kept, owed).breaches(owed as u64);
+    assert_eq!(breaches(2, 2), []);
+    assert_eq!(breaches(3, 150), []);
+    let past = breaches(3, 149);
     assert_eq!(named(&past), [("unrelayed_share", Some(20)); 3]);
     assert!(past[0].observed.as_deref().unwrap().contains("3 of 149"), "{past:?}");
+    assert_eq!(named(&breaches(1, 1)), [("unrelayed_share", Some(20))]);
+    let line = "3 of 150 un-PRACKed 18x kept by the system, tolerated under 2 %";
+    assert_eq!(run(3, 150).line(), line);
 }

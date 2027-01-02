@@ -11,6 +11,7 @@ use b2bua::decision::test_adapter::{route_to, SecondDestination};
 use b2bua::decision::ScriptedDecisionEngine;
 use b2bua::B2buaConfig;
 use b2bua_harness::{B2buaScene, B2buaSut};
+use callfuzz::relayed_18x::Asked;
 use callfuzz::{failover, FuzzConfig, FuzzWrap, Policy, Rng};
 use callshapes::failover::{Cell as Switch, Crossing, Fails, System, FAILOVER_ON, SECOND};
 use callshapes::generator;
@@ -147,11 +148,11 @@ impl Drawn {
         }
     }
 
-    /// Whether the B2BUA was told to relay each 18x as it comes.
-    pub(super) fn relays_18x(&self) -> bool {
+    /// What the B2BUA was told to do with the 18x of the call.
+    pub(super) fn asked_18x(&self) -> Asked {
         match self {
-            Drawn::Cell(_) => true,
-            Drawn::Failover(cell, side) => side.of(cell).mode == Mode::Transparent,
+            Drawn::Failover(cell, side) if side.of(cell).mode != Mode::Transparent => Asked::One,
+            _ => Asked::Each,
         }
     }
 
