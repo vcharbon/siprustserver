@@ -81,13 +81,17 @@ impl Concealer {
     }
 
     /// Fills a hole of `samples`, or its next part, into the head of `out`,
-    /// and returns the samples written: none past the 60 ms of a hole.
+    /// and returns the samples written: none past the 60 ms of a hole. One
+    /// that opens before the real sound is all back goes on with the hole
+    /// before it, from the fade reached.
     pub(crate) fn conceal(&mut self, samples: usize, out: &mut [i16]) -> usize {
         if samples.min(out.len()) == 0 {
             return 0;
         }
-        if self.filled == 0 || self.back.is_some() {
-            self.open();
+        match self.back.take() {
+            Some(back) => self.filled = self.filled.saturating_add(back.done),
+            None if self.filled == 0 => self.open(),
+            None => {}
         }
         let most = self.ms(SILENT_MS).saturating_sub(self.filled);
         let mut written = 0;
@@ -115,8 +119,6 @@ impl Concealer {
             *kept = *played;
         }
         self.period = self.pitch();
-        self.filled = 0;
-        self.back = None;
     }
 
     fn keep(&mut self, pcm: &[i16]) {
