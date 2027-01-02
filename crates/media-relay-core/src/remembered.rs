@@ -40,7 +40,7 @@ impl Remembered {
             self.taken = [0; WORDS];
             self.lost = [if counted { u64::MAX } else { 0 }; WORDS];
         } else {
-            for behind in 1..=skipped {
+            for behind in (1..REMEMBERED).take(usize::from(skipped)) {
                 self.hold(back(seq, behind), false, counted);
             }
         }
