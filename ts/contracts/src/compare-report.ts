@@ -70,7 +70,7 @@ export interface SideSweep extends Schema.Schema.Type<typeof SideSweep> {}
 
 export const ComponentShas = Schema.Struct({
   name: Schema.String.annotate({ description: "The repository, as the deployment calls it." }),
-  shas: Schema.Array(Schema.NullOr(Schema.String)).annotate({ description: "Every commit its runs were on; null for a run that recorded none." })
+  shas: Schema.Array(Schema.NullOr(Schema.String)).annotate({ description: "Every commit its runs were on, `-dirty` after one whose tree differed from it; null for a run that recorded none." })
 }).annotate({ description: "One repository of the side's code." })
 export interface ComponentShas extends Schema.Schema.Type<typeof ComponentShas> {}
 
