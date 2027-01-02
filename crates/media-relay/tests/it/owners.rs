@@ -1,5 +1,5 @@
 //! Sessions spread over several owners on a multi-thread runtime, on the
-//! real clock: each carries its own media both ways and no other's, while
+//! real clock: each carries and counts its own media both ways and no other's, while
 //! sessions beside it are released and opened again, and one panics.
 
 use std::num::NonZeroUsize;
@@ -101,9 +101,12 @@ async fn sessions_over_several_owners_carry_their_own_media_whole(media: Media) 
             panic!("{id:?} is held");
         };
         for side in [Side::A, Side::B] {
-            let counters = report.side(side).unwrap().counters;
+            let report = report.side(side).unwrap();
+            let (counters, rtp) = (report.counters, report.statistics.rtp());
             let carried = (counters.received.packets, counters.sent.packets);
             assert_eq!(carried, (u64::from(DATAGRAMS), u64::from(DATAGRAMS)), "{id:?} {side:?}");
+            let heard = (rtp.packets, rtp.numbers.expected, rtp.numbers.lost);
+            assert_eq!(heard, (u64::from(DATAGRAMS), u64::from(DATAGRAMS), 0), "{id:?} {side:?}");
         }
     }
     let counters = scene.relay.status().await.unwrap().counters;
