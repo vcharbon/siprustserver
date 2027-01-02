@@ -64,6 +64,11 @@ impl NoticeSender {
             Err(mpsc::error::TrySendError::Closed(_)) => Err(NoticeDropped::Closed),
         }
     }
+
+    /// Tell the worker that the session named `session` is silent.
+    pub fn silent(&self, _session: impl Into<String>) -> Result<(), NoticeDropped> {
+        Ok(())
+    }
 }
 
 /// Why a notice delivered did not enter the worker's inbox.

@@ -54,6 +54,12 @@ impl NoticeForwarder {
         self.routes().insert(Arc::from(to), sender);
     }
 
+    /// [`route`](Self::route), the inactivity notices addressed to `to` among
+    /// them.
+    pub fn route_hearing_silences(&self, to: &str, sender: NoticeSender) {
+        self.route(to, sender);
+    }
+
     /// A new inbox of `bound` notices for the worker whose notice address is
     /// `to`, routed here ([`route`](Self::route)).
     pub fn inbox_for(&self, to: &str, bound: NonZeroUsize) -> NoticeInbox {

@@ -71,6 +71,7 @@ mod session_gone;
 mod session_names;
 mod session_notice;
 mod session_refresh;
+mod silent_session;
 mod stale_source;
 mod stopped_message;
 mod supervised;
