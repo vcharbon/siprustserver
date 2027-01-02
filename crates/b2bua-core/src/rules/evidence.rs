@@ -32,8 +32,9 @@
 //! the shell's book (ADR-0063 §2).
 //!
 //! `early-481-of-a-lost-refusal` is read here too and ends nothing: a callee's
-//! 481 on an early dialog another process dialled says his non-2xx went there,
-//! and the next copy of that final moves the call on.
+//! 481 on an early dialog another process dialled says his non-2xx went there.
+//! The call goes on with the next copy of that final, or, where he sends none
+//! (over TCP, §17.2.1, or once it was ACKed), ends at its setup limit.
 
 use call::{
     CallModelState, CdrEventType, Dialog, DialogState, Direction, Leg, LegState, TerminationCause,
@@ -133,26 +134,29 @@ pub fn evidence_rules(copy_served: bool, dialled_elsewhere: bool) -> Vec<RuleDef
 
 /// `early-481-of-a-lost-refusal`: a callee's 481 to a request relayed on his
 /// early dialog, the caller's INVITE unanswered. Relayed, it would have its
-/// sender BYE (RFC 3261 §12.2.1.2) a call another callee may still answer. An
-/// UPDATE's offer draws 491, as with no callee to ride (RFC 5407 §3.1), any
-/// other request what a relay toward an ended leg does; the call stands.
+/// sender BYE (RFC 3261 §12.2.1.2) a call another callee may still answer. The
+/// offer of an UPDATE or a PRACK draws 491, as with no callee to ride (RFC 5407
+/// §3.1), any other request what a relay toward an ended leg does; the call
+/// stands. A PRACK with no offer is `answer-relayed-prack-failure`'s.
 fn early_481_of_a_lost_refusal() -> RuleDefinition {
     RuleDefinition::core(
         "early-481-of-a-lost-refusal",
         CORE_LAYER,
-        &["relay-non-invite-failure"],
+        &["relay-non-invite-failure", "relay-offered-prack-failure"],
         Match::response()
             .status_code(481)
-            .methods(&["OPTIONS", "INFO", "UPDATE", "REFER", "MESSAGE", "SUBSCRIBE"])
+            .methods(&["OPTIONS", "INFO", "UPDATE", "PRACK", "REFER", "MESSAGE", "SUBSCRIBE"])
             .call_state(CallModelState::Active)
             .filter(|ctx| {
-                ctx.answers_relayed_request()
+                ctx.answered_record()
+                    .is_some_and(|r| r.is_relay() && (r.offered || r.method != "PRACK"))
                     && ctx.dialog().is_some_and(|d| d.state == DialogState::Early)
                     && ctx.call.a_leg().invite_final_sent().is_none()
             }),
         |ctx| {
             let request = ctx.answered_record()?;
-            let (status, reason) = if request.method == "UPDATE" && request.offered {
+            let offers = request.offered && ["UPDATE", "PRACK"].contains(&request.method.as_str());
+            let (status, reason) = if offers {
                 (491, "Request Pending")
             } else {
                 row_of(&request.method).owed_at_leg_end

@@ -40,6 +40,24 @@ fn a_481_on_an_early_dialog_another_node_dialled_ends_the_request_alone() {
     }
 }
 
+/// A description in an INFO offers nothing (RFC 3264 §4).
+#[test]
+fn a_481_to_an_info_with_a_description_is_no_denied_offer() {
+    let driver = Driver::new();
+    let mut call = ringing(&driver);
+    call.served_by(another());
+    let body = "v=0\r\no=a 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n";
+    let described =
+        format!("Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+    call.step_edited(Step::SendsBare("a", Method::Info), &|text| {
+        let text = String::from_utf8_lossy(text);
+        text.replace("Content-Length: 0\r\n\r\n", &described).into_bytes()
+    });
+    let asked = call.peer("b-1").and_then(|bob| bob.last_of(&Method::Info)).expect("his INFO");
+    assert_eq!(asked.body(), body.as_bytes(), "the description reached him");
+    assert_eq!(call.turned(Step::AnswersLast("b-1", Method::Info, 481)).statuses_to("a"), [487]);
+}
+
 #[test]
 fn a_481_on_an_early_dialog_dialled_before_the_process_restarted_ends_the_request_alone() {
     let driver = Driver::new();

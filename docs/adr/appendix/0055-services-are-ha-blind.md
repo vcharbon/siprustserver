@@ -484,9 +484,12 @@ non-2xx INVITE final is ACKed from the via-extension.
 Nor is a callee's 481 to a request relayed on his early dialog, the caller's
 INVITE unanswered. Where another process dialled him (the INVITE's record names
 another owner, or, under this one's identity, it left before this process
-started, both read on this worker's own clock), his non-2xx may have died there, and a relayed 481 would have its reader BYE a call that goes on
-(§12.2.1.2): an UPDATE's offer draws 491, any other request the 487 of a relay
-toward an ended leg, and the next copy of his final moves the call on.
+started, both read on this worker's own clock), his non-2xx may have died
+there, and a relayed 481 would have its reader BYE a call that goes on
+(§12.2.1.2): the offer of an UPDATE or a PRACK draws 491, any other request the
+487 of a relay toward an ended leg. The call goes on with the next copy of his
+final, or, where he sends none (over TCP, §17.2.1, or once it was ACKed), ends
+at its setup limit.
 
 The rule sends what RFC 3261 requires for the message (the ACK of an INVITE
 final, §13.2.2.4, §17.1.1.3) and ends the call cleanly over every dialog the
