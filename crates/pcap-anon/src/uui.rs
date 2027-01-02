@@ -3,13 +3,12 @@
 //! ([`UuiEncoding`]): hex as bytes, text as its own, base64 as the text it
 //! decodes to. A payload keeps what it says only where that is numbers alone,
 //! each one mapped ([`Uui::mapped`]), behind a protocol discriminator byte at
-//! most; any other is redacted whole where it stands ([`sites`]), and so is
-//! every parameter beside it but the three the RFC and the ISDN package
-//! define ([`standard`]), and every bare token. The hex
-//! rewrite goes through a byte substitution that keeps the width: same-width
-//! fakes keep the hex the same length. A byte the substitution leaves keeps
-//! its own hex characters; a rewritten one takes the case the payload was
-//! written in.
+//! most; any other is redacted whole where it stands (`uui::sites`), and so is
+//! every bare token beside it and every parameter but `encoding`, `purpose`
+//! and `content`. The hex rewrite goes through a byte substitution that keeps
+//! the width: same-width fakes keep the hex the same length. A byte the
+//! substitution leaves keeps its own hex characters; a rewritten one takes the
+//! case the payload was written in.
 
 use std::ops::Range;
 

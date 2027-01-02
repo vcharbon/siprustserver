@@ -1,10 +1,11 @@
 //! The check of the User-to-User values, by a scan of its own that shares
 //! nothing with the rewrite's ([`crate::uui::sites`]): wherever the
-//! anonymised document writes the name and a `:` or a `=`, the whole value
-//! behind it — to the end of its line, or of the URI header or parameter it
-//! is — is cut at every `;` and `,`, and each piece holds masks alone,
-//! states `encoding`, `purpose` or `content`, or says numbers the run wrote
-//! under one of the readings a payload has: its own characters, hex, base64.
+//! anonymised document writes the field's name and its `:`, or the name and a
+//! `=`, the whole value behind it — to the end of its line, or of the URI
+//! header or parameter it is — is cut at every `;` and `,`, and each piece
+//! holds masks alone, states `encoding`, `purpose` or `content`, or says
+//! numbers the run wrote under one of the readings a payload has: its own
+//! characters, hex, base64.
 
 use std::ops::Range;
 
@@ -35,8 +36,11 @@ pub(super) fn values(raw: &[u8]) -> Vec<Range<usize>> {
         let from = at + mark;
         let head = text[line..at].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-');
         let to = from + line_width(&text[from..]);
-        let whole = head && depth == 0 && text[from - 1] == b':';
-        let to = if whole { to } else { from + width(&text[line..at], &text[from..to], depth) };
+        let to = match text[from - 1] {
+            b':' if head => to,
+            b':' => continue,
+            _ => from + width(&text[line..at], &text[from..to], depth),
+        };
         out.push(from..to);
     }
     out
@@ -52,7 +56,7 @@ fn name_at(text: &[u8]) -> Option<(usize, usize)> {
     }
     let rest = rest.trim_ascii_start();
     let plain = rest.strip_prefix(b":").or_else(|| rest.strip_prefix(b"=")).map(|rest| (rest, 0));
-    let (rest, depth) = plain.or_else(|| escaped(rest, &[b"3a", b"3d"]))?;
+    let (rest, depth) = plain.or_else(|| escaped(rest, &[b"3d"]))?;
     Some((text.len() - rest.len(), depth))
 }
 

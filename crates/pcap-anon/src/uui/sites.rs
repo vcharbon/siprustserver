@@ -7,8 +7,8 @@
 //! characters elsewhere are untouched.
 //!
 //! A value stands behind the name `User-to-User`, any prefix (`X-`) ahead of
-//! it, and its `:` or `=`, each byte written as such or as a percent escape
-//! of any depth:
+//! it, and the `:` of a header field or a `=`, each byte written as such or as
+//! a percent escape of any depth:
 //! - a header field's runs to the end of its last folded line;
 //! - a URI parameter's (`;User-to-User=`) ends at the next `;` or `?` too;
 //! - any other, a URI header's among them (`?`, `&` or `&amp;` ahead of it),
@@ -184,12 +184,14 @@ fn value_at(raw: &[u8], at: usize, quoted: bool) -> Option<Vec<Spelt>> {
         i = Spelt::read(raw, i).filter(|s| s.byte.to_ascii_lowercase() == *wanted)?.at.end;
     }
     i += raw[i..].iter().take_while(|b| matches!(b, b' ' | b'\t')).count();
-    let mark = Spelt::read(raw, i).filter(|s| matches!(s.byte, b':' | b'='))?;
+    let mark = Spelt::read(raw, i)?;
     let (from, opener) = (mark.at.end, opener(raw, at));
-    let line_head = opener.as_ref().is_none_or(|s| s.byte == b'\n');
-    if line_head && mark.byte == b':' {
+    if raw[i] == b':' && opener.as_ref().is_none_or(|s| s.byte == b'\n') {
         let end = (from..raw.len()).find(|&i| line_ends(raw, i)).unwrap_or(raw.len());
         return Some((from..end).map(|i| Spelt { byte: raw[i], at: i..i + 1 }).collect());
+    }
+    if mark.byte != b'=' {
+        return None;
     }
     let depth = opener.as_ref().map_or(0, Spelt::depth).min(mark.depth());
     let entity = |end: usize| {
