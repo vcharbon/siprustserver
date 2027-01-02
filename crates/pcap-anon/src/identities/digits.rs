@@ -29,7 +29,7 @@ pub const PHONE_WIDTH: usize = 6;
 
 /// Every such run of `raw` — a datagram the parser refuses included, read
 /// whole — in wire order, outside the pieces that have a pass of their own:
-/// a User-to-User payload, a PASSporT one (`passports`) where it stands whole
+/// a User-to-User value, a PASSporT one (`passports`) where it stands whole
 /// in its own header, a display name (`displays`) where it stands as one —
 /// quoted, or followed by optional whitespace and `<` — and nowhere else.
 pub(super) fn runs(
@@ -43,7 +43,7 @@ pub(super) fn runs(
         addresses::literals(raw).into_iter().map(|(start, end)| start..end).collect();
     // Protocol text is never anonymised, so never read.
     skipped.extend(crate::rewrite::protocol_spans::protocol_spans(raw, types));
-    skipped.extend(crate::uui::sites::payload_spans(raw));
+    skipped.extend(crate::uui::sites::spans(raw));
     let pieces = passports.iter().map(|p| (p, false)).chain(displays.iter().map(|d| (d, true)));
     for (piece, display) in pieces.filter(|(p, _)| !p.is_empty()) {
         let mut at = 0;

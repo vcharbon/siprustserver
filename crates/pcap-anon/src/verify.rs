@@ -23,9 +23,10 @@
 //! code's composed form (CC + short code) is no survivor. A hex UUI
 //! too short to decode into a number's width stays as written.
 //!
-//! Every User-to-User payload ([`crate::uui::sites`]) is judged where it
-//! stands in the anonymised document alone: one that is neither redacted nor
-//! numbers the run wrote is counted (`payloads`).
+//! Every User-to-User value is judged whole in the anonymised document alone,
+//! by a scan that is not the rewrite's: one that holds more than redactions,
+//! numbers the run wrote and the standard parameters is counted
+//! (`payloads`).
 //!
 //! The display-name check reads the anonymised document alone: a display
 //! name that still carries a non-ASCII byte or a letter other than the masks

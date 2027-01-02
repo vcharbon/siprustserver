@@ -62,7 +62,7 @@ pub fn sites(raw: &[u8], cx: &Context) -> Vec<Site> {
         return Vec::new();
     }
     let mut closed = protocol_spans(raw, cx.types);
-    closed.extend(crate::uui::sites::payload_spans(raw));
+    closed.extend(crate::uui::sites::spans(raw));
     let head = sniff::head_end(raw).unwrap_or(raw.len());
     if found.iter().any(|(at, _)| at.end > head) {
         let parts = crate::identities::body_parts(raw);

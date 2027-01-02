@@ -58,7 +58,8 @@
 //! whole (`bodies`). A User-to-User payload ([`crate::uui`]) is rewritten
 //! where it stands and nowhere else: one that says numbers alone, as text or
 //! as the hex or the base64 of it, takes their fakes, and any other is
-//! redacted whole ([`Report::uui_redacted`]). A base64 run that decodes to
+//! redacted whole ([`Report::uui_redacted`]), as is what stands beside one
+//! but the standard parameters. A base64 run that decodes to
 //! text is that text standing
 //! in clear at the same place ([`crate::encoded`]): every pass reads the
 //! datagram with it decoded too, and what they write into the text is

@@ -5,8 +5,8 @@
 //! sess-version), no part of an address literal (the address class reads
 //! those), and none the number pass wrote, inside a name the names pass
 //! wrote, or zeros only. A percent escape's hex digits belong to no run, and a
-//! User-to-User payload, its parameters left out, is judged whole by the
-//! payload check (`verify::payloads`).
+//! User-to-User value is judged whole by the payload check
+//! (`verify::payloads`).
 
 use std::collections::HashSet;
 
@@ -20,7 +20,7 @@ use crate::rewrite::identifiers::is_identifier;
 /// The distinct unexplained digit runs of `raw`.
 pub(super) fn unexplained(raw: &[u8], fakes: &Fakes) -> HashSet<Vec<u8>> {
     let literals = addresses::literals(raw);
-    let payloads = crate::uui::sites::payload_spans(raw);
+    let payloads = crate::verify::payloads::values(raw);
     let mut out = HashSet::new();
     for std::ops::Range { start: i, end } in digit_runs(raw) {
         let run = &raw[i..end];

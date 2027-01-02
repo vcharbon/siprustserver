@@ -74,7 +74,7 @@ pub fn harvest(raw: &[u8], types: &BodyTypes) -> Harvested {
 /// [`harvest`] over a datagram's text, `wire` turning a display name read
 /// off that text back into the bytes the datagram carries.
 fn harvest_text(raw: &[u8], types: &BodyTypes, wire: impl Fn(&str) -> Vec<u8>) -> Harvested {
-    let uuis = crate::uui::sites::sites(raw).into_iter().map(|site| site.uui).collect();
+    let uuis = crate::uui::sites::sites(raw).into_iter().filter_map(|site| site.uui).collect();
     let mut out = Harvested { uuis, ..Harvested::default() };
     // The lenient reading: a datagram off the wire grammar still gives up its
     // identities, so a shape a gate refuses leaks none.

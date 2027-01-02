@@ -35,7 +35,7 @@ const VALUES: &[(&str, &str)] = &[
     ("00;fakeperson;encoding=hex", "00;xxxxxxxxxx;encoding=hex"),
     ("00;encoding=hex,00;who=dave", "00;encoding=hex,00;xxx=xxxx"),
     ("00;content=5552010123", "00;xxxxxxx=0000000000"),
-    ("00;purpose=dave@desk", "00;xxxxxxx=xxxx@xxxx"),
+    ("00;purpose=dave desk", "00;xxxxxxx=xxxx xxxx"),
 ];
 
 #[test]
@@ -53,7 +53,7 @@ fn every_parameter_of_a_header_value_goes_but_the_standard_ones() {
 #[test]
 fn every_parameter_of_an_escaped_value_goes_but_the_standard_ones() {
     let escaped = |v: &str| {
-        let v = v.replace(';', "%3B").replace('=', "%3D").replace(',', "%2C").replace('@', "%40");
+        let v = v.replace(';', "%3B").replace('=', "%3D").replace(',', "%2C");
         format!("Refer-To: <sip:192.0.2.9?User-to-User={v}>")
     };
     for (value, redacted) in VALUES {

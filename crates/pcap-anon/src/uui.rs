@@ -3,7 +3,9 @@
 //! ([`UuiEncoding`]): hex as bytes, text as its own, base64 as the text it
 //! decodes to. A payload keeps what it says only where that is numbers alone,
 //! each one mapped ([`Uui::mapped`]), behind a protocol discriminator byte at
-//! most; any other is redacted whole where it stands ([`sites`]). The hex
+//! most; any other is redacted whole where it stands ([`sites`]), and so is
+//! every parameter beside it but the three the RFC and the ISDN package
+//! define ([`standard`]), and every bare token. The hex
 //! rewrite goes through a byte substitution that keeps the width: same-width
 //! fakes keep the hex the same length. A byte the substitution leaves keeps
 //! its own hex characters; a rewritten one takes the case the payload was
@@ -45,7 +47,8 @@ impl Uui {
     pub fn all_of(value: &str) -> Vec<Uui> {
         elements(value.as_bytes())
             .into_iter()
-            .map(|e| Uui::of(&value[e.payload], e.encoding.as_deref()))
+            .filter(|e| !e.beside)
+            .map(|e| Uui::of(&value[e.at], e.encoding.as_deref()))
             .collect()
     }
 
@@ -114,14 +117,16 @@ fn every_number_differs(said: &[u8], to: &[u8]) -> bool {
     text_digit_runs_of(said).iter().zip(text_digit_runs_of(to)).all(|(from, to)| *from != to)
 }
 
-/// One element of a User-to-User value: where its payload stands, quotes
-/// left out, and the encoding it states, lowercase.
+/// One stretch of a User-to-User value the rewrite reaches: a payload, its
+/// quotes left out, with the encoding stated for it, lowercase, or what
+/// stands beside one, whole.
 struct Element {
-    payload: Range<usize>,
+    at: Range<usize>,
     encoding: Option<String>,
+    beside: bool,
 }
 
-/// The elements of a User-to-User `value`, an empty payload's left out.
+/// The elements of a User-to-User `value` in order, the empty ones left out.
 fn elements(value: &[u8]) -> Vec<Element> {
     let mut out = Vec::new();
     for entry in comma_entries(value) {
@@ -131,13 +136,32 @@ fn elements(value: &[u8]) -> Vec<Element> {
             let stated = String::from_utf8_lossy(&text[at]).to_ascii_lowercase();
             stated.trim_matches('"').to_string()
         });
-        let payload = unquoted(text, read.lead);
-        if !payload.is_empty() {
-            let payload = entry.start + payload.start..entry.start + payload.end;
-            out.push(Element { payload, encoding });
-        }
+        let beside = read.params.iter().filter(|param| !standard(text, param)).map(|param| {
+            let end = param.value.as_ref().map_or(param.name.end, |value| value.end);
+            Element { at: param.name.start..end, encoding: None, beside: true }
+        });
+        let payload = Element { at: unquoted(text, read.lead.clone()), encoding, beside: false };
+        out.extend(
+            std::iter::once(payload)
+                .chain(beside)
+                .filter(|e| !e.at.is_empty())
+                .map(|e| Element { at: entry.start + e.at.start..entry.start + e.at.end, ..e }),
+        );
     }
     out
+}
+
+/// Whether `param` of `text` is `encoding`, `purpose` or `content` (RFC 7433
+/// §4.1, RFC 7434 §9) and states a token, quoted or not, of two digits at
+/// most: a wider number is no name of a package or an encoding.
+fn standard(text: &[u8], param: &params::Param) -> bool {
+    let name = &text[param.name.clone()];
+    let value = param.value.clone().map_or(&[][..], |value| &text[unquoted(text, value)]);
+    let token = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.');
+    ["encoding", "purpose", "content"].iter().any(|n| name.eq_ignore_ascii_case(n.as_bytes()))
+        && !value.is_empty()
+        && value.iter().all(token)
+        && value.iter().filter(|b| b.is_ascii_digit()).count() <= 2
 }
 
 /// The stretches of `value` between the commas outside a quoted string.
