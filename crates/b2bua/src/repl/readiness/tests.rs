@@ -38,6 +38,37 @@ fn truth_table_before_latch() {
     }
 }
 
+/// A source whose gates the bootstrap hard timer opened, a peer behind.
+struct PeerBehind;
+impl ReadinessSource for PeerBehind {
+    fn all_bootstrapped(&self) -> bool {
+        true
+    }
+    fn all_current(&self) -> bool {
+        true
+    }
+    fn all_caught_up(&self) -> bool {
+        false
+    }
+}
+
+/// A node ready on the hard timer alone, or drained before it was ready,
+/// serves without its records; the latch of a drain hides neither.
+#[test]
+fn a_node_holds_its_records_only_with_every_peer_caught_up() {
+    let by_the_timer = Readiness::new(Arc::new(PeerBehind));
+    assert_eq!(by_the_timer.state(), ReadinessState::Ready);
+    assert!(!by_the_timer.holds_its_records());
+
+    let src = FlagSource::new(false, false);
+    let drained = Readiness::new(src.clone());
+    assert!(!drained.holds_its_records(), "not ready");
+    drained.set_draining();
+    assert!(!drained.holds_its_records(), "drained before it was ready");
+    src.set(true, true);
+    assert!(drained.holds_its_records());
+}
+
 /// A source whose gates are vacuously true over an UNSYNCED membership view
 /// (the informer's empty boot snapshot) must NOT latch Ready: peers — and
 /// the calls to reclaim from them — are not visible yet.

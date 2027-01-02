@@ -39,3 +39,16 @@ fn a_backup_flows_own_hard_timer_releases_it_never_reached() {
     let reclaim = FlowState { ever_connected: true, current: true, ..FlowState::cold() };
     assert!(entry(reclaim, FlowState { bootstrap_complete: true, ..FlowState::cold() }).ready());
 }
+
+#[test]
+fn a_peer_is_caught_up_only_with_both_flows_current() {
+    let current = || FlowState { ever_connected: true, current: true, ..FlowState::cold() };
+    assert!(entry(current(), current()).caught_up());
+    for (reclaim, backup) in
+        [(timed_out_unreached(), current()), (current(), timed_out_unreached())]
+    {
+        let peer = entry(reclaim, backup);
+        assert!(peer.ready(), "excused to serve");
+        assert!(!peer.caught_up());
+    }
+}

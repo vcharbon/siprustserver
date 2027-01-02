@@ -51,10 +51,12 @@ async fn an_unsynced_membership_holds_readiness_only_until_the_bootstrap_hard_ti
         "past the bootstrap hard timer the node serves with the view it has"
     );
     assert!(!sup.is_running("B"), "no peer is known yet");
+    assert!(!readiness.holds_its_records(), "the view may still hide records");
 
     membership.sync(vec![Peer::new("B", "B")]);
     tick(500).await;
     assert!(sup.is_running("B"), "B's flows start once the view lists it");
     assert!(sup.is_current("B"), "and B's Reclaim flow catches up");
     assert_eq!(readiness.state(), ReadinessState::Ready, "readiness stays latched");
+    assert!(readiness.holds_its_records(), "B had what there was");
 }

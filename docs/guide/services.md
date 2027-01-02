@@ -475,8 +475,9 @@ way. A full inbox drops the notice and `relay_counts` counts it (`notices_droppe
 
 A relay with no timeout can keep a session whose release it never took. If your relay can tell
 you that a session is silent, call `NoticeSender::silent` with the session name, and again while
-the session stays silent. The worker releases the session only if no call owns it. A silent call
-continues. With `media_anchor::NoticeForwarder`, `route_hearing_silences` passes these notices.
+the session stays silent. The worker releases the session only if no call owns it. After a
+restart it releases none until its peers gave its calls back. A silent call continues.
+With `media_anchor::NoticeForwarder`, `route_hearing_silences` passes these notices.
 
 To keep what each relay session carried, give a sink with the relay
 (`MediaRelay::with_records`). The kit has one: `media_record_sink_from_env` opens the file that

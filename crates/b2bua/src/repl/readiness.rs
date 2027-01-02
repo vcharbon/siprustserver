@@ -151,6 +151,13 @@ pub trait ReadinessSource: Send + Sync {
     fn all_bootstrapped(&self) -> bool;
     /// Both flows of every peer are caught up — sticky `current`.
     fn all_current(&self) -> bool;
+    /// Nothing a peer holds for this node is still to come to it: both flows
+    /// of every peer caught up, one never reached included, which
+    /// [`all_current`](Self::all_current) excuses. Default `all_current`, for
+    /// a source that excuses none.
+    fn all_caught_up(&self) -> bool {
+        self.all_current()
+    }
     /// The membership view behind the two gates may be read: it is
     /// authoritative (the informer's initial LIST completed), or it has had its
     /// bound to become so. Both gates are `.all()` over the desired peer set —
@@ -183,6 +190,9 @@ impl ReadinessSource for ReplicationSupervisor {
     }
     fn all_current(&self) -> bool {
         ReplicationSupervisor::all_current(self)
+    }
+    fn all_caught_up(&self) -> bool {
+        ReplicationSupervisor::all_caught_up(self)
     }
     fn membership_settled(&self) -> bool {
         ReplicationSupervisor::membership_settled(self)
@@ -455,6 +465,19 @@ impl Readiness {
             }
             ReadinessState::Ready => OptionsReport::Serving(None),
         }
+    }
+
+    /// Whether this node holds the record of every call its peers had for it,
+    /// so that a call it holds nothing of is none of them: its gates are open
+    /// and no peer's flow is behind, a peer the bootstrap hard timer gave up
+    /// on included. Read whatever the latches say: a node drained before it
+    /// was ready holds no record either.
+    pub(crate) fn holds_its_records(&self) -> bool {
+        let source = &self.inner.source;
+        source.membership_settled()
+            && source.all_bootstrapped()
+            && source.all_caught_up()
+            && self.reclaims.all_parked()
     }
 
     /// The current readiness state (Draining wins; else latched/gated Ready,

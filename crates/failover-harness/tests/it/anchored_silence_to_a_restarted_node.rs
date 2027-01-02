@@ -4,7 +4,8 @@
 //! cluster restarts in place, its memory gone, its notice address the same.
 //! Both workers share one relay, which holds the call's session and one of no
 //! call. The notice reaches the restarted node before its bootstrap ends, or,
-//! the replication cut, once the bootstrap hard timer alone let it read ready.
+//! the replication cut, once it reads ready without its peer: on the bootstrap
+//! hard timer, or the peer's endpoint not ready.
 //! The call ends with its own BYE, which releases its session.
 //!
 //! ```text
@@ -154,21 +155,51 @@ async fn a_restarted_backup_told_no_silence_keeps_the_session() {
     told_before_its_records("no-silence-restarted-backup", Restarts::Backup, false).await;
 }
 
-/// The restarted primary is cut off from its backup, so it reads ready on the
-/// bootstrap hard timer alone, without the call; the cut heals and the call
-/// comes back.
-#[tokio::test(start_paused = true)]
-async fn a_silence_told_to_a_node_ready_without_its_peer_releases_nothing() {
-    let mut scene = Scene::answered("silence-ready-by-the-timer", Restarts::Primary).await;
+/// What lets a node read ready without its peer's records.
+#[derive(Clone, Copy)]
+enum ReadyBy {
+    /// The bootstrap hard timer.
+    TheTimer,
+    /// The peer's endpoint read not ready, which holds no node's readiness.
+    ThePeerNotReady,
+}
+
+/// The primary restarts cut off from its backup and reads ready without the
+/// call, by `ready_by`; told both silences, it releases nothing. The cut heals
+/// and the call comes back.
+async fn told_ready_without_its_peer(name: &str, ready_by: ReadyBy) {
+    let mut scene = Scene::answered(name, Restarts::Primary).await;
     scene.fh.partition("b1", "b2");
     scene.restart().await;
-    scene.fh.advance(PAST_THE_HARD_TIMER).await;
-    assert!(scene.restarted.is_ready(), "the hard timer ended the wait");
+    let peer = scene.other.ordinal().to_string();
+    let within = match ready_by {
+        ReadyBy::TheTimer => PAST_THE_HARD_TIMER,
+        ReadyBy::ThePeerNotReady => {
+            scene.fh.flap_not_ready(&peer);
+            Duration::from_secs(1)
+        }
+    };
+    scene.fh.advance(within).await;
+    assert!(scene.restarted.is_ready(), "the node waits for its peer no more");
     assert!(!scene.restarted.serves(&scene.call_ref), "the call is not back");
     scene.tell_both_silent().await;
     assert_eq!(scene.relay.sessions().await, 2, "no session is released");
 
+    if matches!(ready_by, ReadyBy::ThePeerNotReady) {
+        scene.fh.flap_ready(&peer);
+    }
     scene.fh.heal("b1", "b2");
     scene.fh.advance(Duration::from_secs(10)).await;
     scene.ends().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silence_told_to_a_node_ready_by_the_hard_timer_releases_nothing() {
+    told_ready_without_its_peer("silence-ready-by-the-timer", ReadyBy::TheTimer).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silence_told_to_a_node_ready_beside_a_peer_not_ready_releases_nothing() {
+    let name = "silence-beside-a-peer-not-ready";
+    told_ready_without_its_peer(name, ReadyBy::ThePeerNotReady).await;
 }

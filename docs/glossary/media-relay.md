@@ -268,9 +268,13 @@ A host may also deliver that a session is silent (`NoticeSender::silent`), its
 relay's inactivity notice. A gate of the router, under the call's lock,
 releases that session where no call owns it: none of its incarnation is
 resident, active, ending or parked, and the node stores no record of one.
-No call ends, and none is brought in. These notices wait in a queue of their
-own; a full one drops one uncounted, and the relay repeats it. A session with
-no notice address, no far address of it ever taken, is told to no worker. The release
+No call ends, and none is brought in. A node whose records may not all be back
+since its start releases none: until it reads ready, and after that while a
+peer it pulls from has not caught it up, as one unreachable at the bootstrap
+hard timer. A peer its membership never showed, or that left it, is not waited
+for. These notices wait in a queue of their own; a full one drops one
+uncounted, and the relay repeats each one dropped. A session with no notice
+address, no far address of it ever taken, is told to no worker. The release
 has a media record of its own, beside that of a release given up.
 In a test, and in a process that runs the simulated relay, the relay's
 notices go to the worker their notice address names

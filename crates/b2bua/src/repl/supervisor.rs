@@ -521,6 +521,26 @@ impl ReplicationSupervisor {
             .all(|(_, e)| e.ready())
     }
 
+    /// Whether the membership view is synced and both flows of every peer that
+    /// is desired, or still pulled, are current. A peer never reached holds it
+    /// `false`, past the bootstrap hard timer too, where
+    /// [`all_current`](Self::all_current) lets the node serve without it; one
+    /// parked, or never in the view, does not.
+    pub fn all_caught_up(&self) -> bool {
+        if !self.membership_synced() {
+            return false;
+        }
+        self.sync();
+        let desired = self.desired_ordinals();
+        self.inner
+            .peers()
+            .iter()
+            .filter(|(ord, e)| {
+                e.pulled() || desired.as_ref().is_none_or(|d| d.contains(ord.as_str()))
+            })
+            .all(|(_, e)| e.caught_up())
+    }
+
     /// Has `peer`'s **Reclaim** bootstrap completed (first `Noop`, hard timer, or
     /// warm resume)? Folds live status first. Sticky across Park (X5).
     pub fn bootstrap_complete(&self, peer: &str) -> bool {

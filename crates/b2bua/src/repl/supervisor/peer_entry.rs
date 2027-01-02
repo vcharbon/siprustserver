@@ -166,6 +166,13 @@ impl PeerEntry {
         self.reclaim.ready() && (backup.current || backup_unreached)
     }
 
+    /// Whether both flows are current, neither excused as
+    /// [`ready`](Self::ready) excuses one never reached: this node holds what
+    /// the peer had for it.
+    pub(super) fn caught_up(&self) -> bool {
+        self.reclaim.current && self.backup.current
+    }
+
     pub(super) fn flow(&self, partition: Partition) -> &FlowState {
         match partition {
             Partition::Pri => &self.reclaim,
