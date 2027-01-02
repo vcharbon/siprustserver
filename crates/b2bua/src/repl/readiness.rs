@@ -472,6 +472,7 @@ impl Readiness {
     /// and no peer's flow is behind, a peer the bootstrap hard timer gave up
     /// on included. Read whatever the latches say: a node drained before it
     /// was ready holds no record either.
+    #[cfg(any(test, feature = "media"))]
     pub(crate) fn holds_its_records(&self) -> bool {
         let source = &self.inner.source;
         source.membership_settled()
