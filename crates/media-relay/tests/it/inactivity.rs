@@ -1,6 +1,6 @@
 //! A session whose media stops raises its inactivity notice at its last
-//! forwarded datagram's arrival plus the inactivity time, exactly, once, and
-//! stays held. A datagram that reaches its port at the instant the notice is
+//! forwarded datagram's arrival plus the inactivity time, exactly, another each
+//! inactivity time it stays silent, and stays held. A datagram that reaches its port at the instant the notice is
 //! due is forwarded after it, and the notice stands. The notice carries the
 //! session's name and the notice address last stated for it.
 
@@ -17,7 +17,7 @@ use media_harness::player::{FRAME_SAMPLES, PTIME};
 
 on_both!(
     a_frame_reaching_its_port_at_the_deadline_is_forwarded_after_the_notice,
-    the_notice_is_raised_at_the_deadline_exactly_and_once,
+    the_notice_is_raised_at_the_deadline_exactly_and_each_inactivity_time_after,
     the_notice_carries_the_sessions_name_and_notice_address
 );
 
@@ -48,8 +48,11 @@ async fn a_frame_reaching_its_port_at_the_deadline_is_forwarded_after_the_notice
     assert_eq!(report.last_activity, INACTIVITY, "and reported as the last activity");
     assert_eq!(report.side(Side::A).unwrap().counters.received.packets, 1);
 
-    scene.h.advance(INACTIVITY).await;
-    assert!(scene.notices.try_recv().is_err(), "the session is notified once");
+    scene.h.advance(INACTIVITY - HOP - Duration::from_millis(1)).await;
+    assert!(scene.notices.try_recv().is_err(), "the frame is activity, the notice stands");
+    scene.h.advance(Duration::from_millis(1)).await;
+    let notice = scene.notices.try_recv().map(|n| n.notice);
+    assert_eq!(notice, Ok(Notice::Inactive { session: SESSION, idle_since: INACTIVITY }));
     alice.stop().await;
     bob.stop().await;
     scene.relay.release(SESSION).await.unwrap();
@@ -57,7 +60,7 @@ async fn a_frame_reaching_its_port_at_the_deadline_is_forwarded_after_the_notice
     assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);
 }
 
-async fn the_notice_is_raised_at_the_deadline_exactly_and_once(media: Media) {
+async fn the_notice_is_raised_at_the_deadline_exactly_and_each_inactivity_time_after(media: Media) {
     let mut scene = Scene::of(media, "relay-inactivity");
     let alice = scene.player("alice", ALICE).await;
     let bob = scene.player("bob", BOB).await;
@@ -77,8 +80,15 @@ async fn the_notice_is_raised_at_the_deadline_exactly_and_once(media: Media) {
         scene.notices.try_recv().map(|n| n.notice),
         Ok(Notice::Inactive { session: SESSION, idle_since: last_arrival })
     );
-    scene.h.advance(INACTIVITY * 2).await;
-    assert!(scene.notices.try_recv().is_err(), "one notice per session");
+    for _ in 0..2 {
+        scene.h.advance(INACTIVITY - Duration::from_millis(1)).await;
+        assert!(scene.notices.try_recv().is_err(), "none before the inactivity time");
+        scene.h.advance(Duration::from_millis(1)).await;
+        assert_eq!(
+            scene.notices.try_recv().map(|n| n.notice),
+            Ok(Notice::Inactive { session: SESSION, idle_since: last_arrival })
+        );
+    }
     let report = scene.relay.query(SESSION).await.unwrap().expect("the session stays held");
     assert!(report.notified);
     assert_eq!(report.last_activity, last_arrival);

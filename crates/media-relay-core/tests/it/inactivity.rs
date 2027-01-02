@@ -1,5 +1,6 @@
-//! A session that forwards no datagram for the inactivity time raises one
-//! notice, at its deadline, and stays held. Activity is a datagram forwarded,
+//! A session that forwards no datagram for the inactivity time raises a
+//! notice, at its deadline, another each inactivity time it stays silent, and
+//! stays held. Activity is a datagram forwarded,
 //! RTCP as RTP; a datagram dropped for any reason is none. A datagram given
 //! at an instant counts for a poll at that instant, and one given an instant
 //! older than the last activity moves no deadline back.
@@ -105,18 +106,39 @@ fn a_datagram_given_an_older_instant_moves_no_deadline_back() {
 }
 
 #[test]
-fn a_silent_session_raises_one_notice_at_its_deadline_and_stays() {
+fn a_silent_session_raises_a_notice_each_inactivity_time_and_stays() {
     let (mut relay, a, _) = call();
     assert_eq!(relay.next_deadline(), Some(at_ms(30_000)));
     assert!(relay.poll_inactivity(at_ms(29_999)).is_empty());
     let notices = relay.poll_inactivity(at_ms(30_000));
     assert_eq!(notices, vec![Notice::Inactive { session: SESSION, idle_since: at_ms(0) }]);
-    assert_eq!(relay.next_deadline(), None);
-    assert!(relay.poll_inactivity(at_ms(90_000)).is_empty(), "one notice per session");
+    for t in [60_000, 90_000] {
+        assert_eq!(relay.next_deadline(), Some(at_ms(t)));
+        assert!(relay.poll_inactivity(at_ms(t - 1)).is_empty(), "none before {t} ms");
+        let notices = relay.poll_inactivity(at_ms(t));
+        assert_eq!(notices, vec![Notice::Inactive { session: SESSION, idle_since: at_ms(0) }]);
+    }
     let report = relay.query(SESSION).unwrap();
     assert!(report.notified);
     let late = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(91_000));
     assert!(matches!(late, Verdict::Forward { .. }), "a notified session still forwards");
+}
+
+#[test]
+fn a_datagram_after_a_notice_starts_the_inactivity_time_anew() {
+    let (mut relay, a, _) = call();
+    assert_eq!(relay.poll_inactivity(at_ms(30_000)).len(), 1);
+    relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(45_000));
+    assert!(relay.poll_inactivity(at_ms(74_999)).is_empty());
+    let notices = relay.poll_inactivity(at_ms(75_000));
+    assert_eq!(notices, vec![Notice::Inactive { session: SESSION, idle_since: at_ms(45_000) }]);
+}
+
+#[test]
+fn a_notice_raised_late_is_raised_once_and_the_next_an_inactivity_time_after() {
+    let (mut relay, _, _) = call();
+    assert_eq!(relay.poll_inactivity(at_ms(100_000)).len(), 1);
+    assert_eq!(relay.next_deadline(), Some(at_ms(130_000)));
 }
 
 #[test]
@@ -140,7 +162,7 @@ fn a_datagram_from_a_foreign_source_is_no_activity() {
 }
 
 #[test]
-fn sessions_raise_their_notices_in_deadline_order_each_once() {
+fn sessions_raise_their_notices_in_deadline_order() {
     let mut relay = relay(4);
     relay.allocate(SessionId(2), Side::A, at_ms(1_000)).unwrap();
     relay.allocate(SessionId(1), Side::A, at_ms(2_000)).unwrap();
@@ -152,7 +174,7 @@ fn sessions_raise_their_notices_in_deadline_order_each_once() {
             Notice::Inactive { session: SessionId(1), idle_since: at_ms(2_000) },
         ]
     );
-    assert!(relay.poll_inactivity(at_ms(64_000)).is_empty());
+    assert!(relay.poll_inactivity(at_ms(61_999)).is_empty());
 }
 
 #[test]

@@ -6,7 +6,8 @@
 //! address the relay may send to; what a side was given is what it took and
 //! what it dropped, and what it took is what the other side sent and what
 //! was dropped for want of a destination or withheld; only a datagram
-//! forwarded is activity; an idle session raises one notice, on time.
+//! forwarded is activity; an idle session raises a notice on time, and
+//! another each inactivity time it stays idle.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -78,7 +79,7 @@ struct Run<'a> {
     now: Duration,
     /// The datagrams given to each side held, since it was allocated.
     given: BTreeMap<(SessionId, Side), u64>,
-    notified: BTreeSet<SessionId>,
+    notified: BTreeMap<SessionId, Duration>,
     tally: Tally,
 }
 
@@ -90,7 +91,7 @@ pub fn case(data: &[u8]) -> Tally {
         relay: Relay::new(config),
         now: Duration::ZERO,
         given: BTreeMap::new(),
-        notified: BTreeSet::new(),
+        notified: BTreeMap::new(),
         tally: Tally::default(),
     };
     while run.step().is_some() {
@@ -219,13 +220,18 @@ impl Run<'_> {
             let Notice::Inactive { session, idle_since } = notice else {
                 panic!("the core lets no session go: {notice:?}");
             };
-            assert!(self.notified.insert(session), "{session:?} is notified once");
+            let before = self.notified.insert(session, self.now);
+            let early = before.is_some_and(|at| at + INACTIVITY > self.now);
+            assert!(!early, "{session:?} is notified again early");
             assert!(idle_since + INACTIVITY <= self.now, "{session:?} is notified early");
             self.tally.notices += 1;
         }
-        for report in SESSIONS.iter().filter_map(|session| self.relay.query(*session)) {
+        for session in SESSIONS {
+            let Some(report) = self.relay.query(session) else { continue };
             let idle = report.last_activity + INACTIVITY <= self.now;
             assert!(report.notified || !idle, "an idle session is notified");
+            let due = self.notified.get(&session).is_some_and(|at| *at + INACTIVITY <= self.now);
+            assert!(!(idle && due), "a session that stays idle is notified again");
         }
         let next = self.relay.next_deadline();
         assert!(next.is_none_or(|at| at > self.now), "nothing is due after a poll");
