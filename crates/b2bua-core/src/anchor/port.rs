@@ -7,8 +7,8 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use call::features::{MediaSource, SrtpSuite};
-use call::Call;
+use call::features::{MediaInterfaces, MediaSource, SrtpSuite};
+use call::{Call, CdrEvent, CdrEventType};
 use serde::{Deserialize, Serialize};
 use sip_message::SdpDirection;
 
@@ -185,41 +185,61 @@ impl Unaddressed {
 }
 
 /// `session` is released: the call holding it has ended. The relay answers
-/// with the session's report, or that it held no such session. How each side
-/// was secured is for the shell's record of it, nothing a relay acts on.
+/// with the session's report, or that it held no such session. All but its name
+/// is for the shell's record and counts, nothing a relay acts on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub session: String,
     pub caller: SideMedia,
     pub callee: SideMedia,
+    /// When the call was first answered, in epoch milliseconds; `None`: never.
+    pub answered_at: Option<i64>,
+    /// The relay interface each side was asked on; `None`: the relay's choice.
+    pub interfaces: MediaInterfaces,
 }
 
 impl Release {
     /// The release of `session`, its sides in the clear.
     pub fn new(session: impl Into<String>) -> Self {
         let (caller, callee) = (SideMedia::default(), SideMedia::default());
-        Self { session: session.into(), caller, callee }
+        let (answered_at, interfaces) = (None, MediaInterfaces::default());
+        Self { session: session.into(), caller, callee, answered_at, interfaces }
     }
 
     /// The release of `call`'s session.
     pub fn of(call: &Call) -> Self {
         let anchor = anchor_of(call);
         let media = |side| anchor.as_ref().map(|anchor| anchor.side(side).media());
+        let interface = |side| anchor.as_ref()?.side(side).interface.clone();
+        let answer = |event: &&CdrEvent| event.event_type == CdrEventType::Answer;
         Self {
             session: session_name(call).to_string(),
             caller: media(AnchorSideId::Caller).unwrap_or_default(),
             callee: media(AnchorSideId::Callee).unwrap_or_default(),
+            answered_at: call
+                .cdr_events
+                .iter()
+                .find(answer)
+                .filter(|_| false)
+                .map(|event| event.timestamp),
+            interfaces: MediaInterfaces {
+                caller: interface(AnchorSideId::Caller),
+                callee: interface(AnchorSideId::Callee),
+            },
         }
     }
 }
 
-/// How the media of a side was secured as its session was released.
+/// How the media of a side stood as its session was released.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct SideMedia {
     pub security: MediaProfile,
     /// The suite a secured side's party last spoke under, where it did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suite: Option<SrtpSuite>,
+    /// The direction the side's party last stated; `None`: it stated none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
 }
 
 /// Whether a side's media is in the clear.

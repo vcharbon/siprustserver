@@ -219,7 +219,7 @@ async fn the_media_record_says_how_each_side_was_secured() {
             assert_eq!(media.get("suite").and_then(Value::as_str), suite, "{side}: {name}");
             assert!(media["received"]["packets"].is_u64(), "{side}: {name}");
         }
-        assert!(!record.to_string().contains("sealed"), "{side}: a handle");
+        assert!(!record.to_string().contains("sealed:"), "{side}: a handle");
         secured.finish().await;
     }
 }

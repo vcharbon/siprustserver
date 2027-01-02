@@ -117,7 +117,7 @@ fn launch(
     let unanswered = Unanswered::default();
     let ways_in = WaysIn { commands, unanswered: unanswered.clone(), events, owners_gone };
     let last = Arc::default();
-    let handle = RelayHandle { commands: handles, unanswered, last: Arc::clone(&last) };
+    let handle = RelayHandle { commands: handles, unanswered, last: Arc::clone(&last), origin };
     let control = Control::new(Directory::new(config), net, ways_in, links, (outlet, last));
     Launched { control, handle, notices }
 }

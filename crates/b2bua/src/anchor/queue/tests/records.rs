@@ -107,6 +107,7 @@ fn carried() -> SessionReport {
     let side = |packets| SideReport {
         received: Tally { packets, bytes: packets * 172 },
         sent: Tally { packets: packets + 2, bytes: (packets + 2) * 172 },
+        ..SideReport::default()
     };
     SessionReport { caller: Some(side(10)), callee: Some(side(12)) }
 }
@@ -134,7 +135,7 @@ async fn each_release_is_recorded_and_counted_by_the_relay_s_answer() {
         ("w0|d@h|t#k4".to_string(), SessionEnd::Refused),
     ];
     assert_eq!(sink.ends(), ends);
-    let reported = &sink.0.lock().unwrap()[0];
+    let reported = sink.0.lock().unwrap()[0].clone();
     let report = |side: Option<SideRecord>| side.map(|side| side.report);
     let (caller, callee) = (report(reported.caller), report(reported.callee));
     assert_eq!(SessionReport { caller, callee }, carried());

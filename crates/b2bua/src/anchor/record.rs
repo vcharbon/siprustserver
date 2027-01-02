@@ -55,6 +55,10 @@ pub struct MediaRecord {
     /// the worker's clock.
     pub at: i64,
     pub end: SessionEnd,
+    /// When the call was first answered, in epoch milliseconds of its worker's
+    /// clock; `None`: never, or not known, as of a release given up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answered_at: Option<i64>,
     /// What the side facing the a-leg carried, as the relay reported it;
     /// `None` with no report of it.
     pub caller: Option<SideRecord>,
@@ -63,9 +67,8 @@ pub struct MediaRecord {
     pub callee: Option<SideRecord>,
 }
 
-/// What one side carried and how its media was secured, one object of the
-/// record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// What one side carried and how its media stood, one object of the record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SideRecord {
     #[serde(flatten)]
     pub report: SideReport,
@@ -291,6 +294,7 @@ impl Recorder {
             pair: self.pair.clone(),
             at: self.clock.now_ms(),
             end,
+            answered_at: None,
             caller: side(report.caller, release.caller),
             callee: side(report.callee, release.callee),
         };

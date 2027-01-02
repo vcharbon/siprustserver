@@ -183,7 +183,7 @@ impl RtpenginePort {
     }
 
     fn queried_in(&self, raw: &[u8]) -> Result<Queried, Unreachable> {
-        let frame = frame::read_passing(raw, reply::NOT_READ);
+        let frame = reply::read_passing(raw, reply::NOT_READ);
         let frame = frame.map_err(|e| self.unreadable(e.to_string()))?;
         match reply::outcome(&frame.body).map_err(|e| self.unreadable(e.to_string()))? {
             Outcome::Ok { .. } => reply::statistics(&frame.body)

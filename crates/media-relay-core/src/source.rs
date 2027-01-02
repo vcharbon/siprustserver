@@ -186,6 +186,7 @@ impl SideState {
         let hearing = |far: FarAddress| (far.rtp, far.rtcp, far.source);
         let keeps_sources = self.stated.is_some_and(|stated| hearing(stated) == hearing(far));
         self.stated = Some(far);
+        self.statistics.restated();
         if !keeps_sources {
             self.held_rtp = None;
             self.held_rtcp = None;

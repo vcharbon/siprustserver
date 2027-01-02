@@ -276,6 +276,7 @@ async fn a_release_is_a_delete_at_once_answered_with_each_sides_report_from_its_
     let side = |received: (u64, u64), sent: (u64, u64)| SideReport {
         received: Tally { packets: received.0, bytes: received.1 },
         sent: Tally { packets: sent.0, bytes: sent.1 },
+        ..SideReport::default()
     };
     assert_eq!(
         answer,

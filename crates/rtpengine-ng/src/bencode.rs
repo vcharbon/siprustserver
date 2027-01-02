@@ -156,10 +156,20 @@ pub fn decode(input: &[u8]) -> Result<Value<'_>, DecodeError> {
 /// the keys of its dictionaries not checked for repeats, and stands as
 /// [`Value::Passed`].
 pub fn decode_passing<'a>(input: &'a [u8], passed: &[&str]) -> Result<Value<'a>, DecodeError> {
+    decode_passing_within(input, passed, &[])
+}
+
+/// The one value `input` holds, as [`decode_passing`] reads it, the keys `within`
+/// of every dictionary inside the outermost one passed in the same way.
+pub fn decode_passing_within<'a>(
+    input: &'a [u8],
+    passed: &[&str],
+    within: &[&str],
+) -> Result<Value<'a>, DecodeError> {
     if input.len() > MAX_INPUT {
         return Err(DecodeError::TooLong(input.len()));
     }
-    let mut reader = Reader { input, at: 0, items: 0 };
+    let mut reader = Reader { input, at: 0, items: 0, within: within.get(..0).unwrap_or_default() };
     let depth = Depth::new(MAX_DEPTH);
     let value = if reader.peek()? == b'd' {
         reader.charge()?;
@@ -175,13 +185,15 @@ pub fn decode_passing<'a>(input: &'a [u8], passed: &[&str]) -> Result<Value<'a>,
 }
 
 /// A position in the input and the values read so far.
-struct Reader<'a> {
+struct Reader<'a, 'p> {
     input: &'a [u8],
     at: usize,
     items: usize,
+    /// The keys passed in every dictionary inside the outermost one.
+    within: &'p [&'p str],
 }
 
-impl<'a> Reader<'a> {
+impl<'a> Reader<'a, '_> {
     fn peek(&self) -> Result<u8, DecodeError> {
         self.input.get(self.at).copied().ok_or(DecodeError::Truncated)
     }
@@ -206,7 +218,8 @@ impl<'a> Reader<'a> {
             b'0'..=b'9' => self.string().map(Value::Bytes),
             b'l' => self.list(&depth.descend().map_err(DecodeError::TooDeep)?).map(Value::List),
             b'd' => {
-                self.dict(&depth.descend().map_err(DecodeError::TooDeep)?, &[]).map(Value::Dict)
+                let depth = depth.descend().map_err(DecodeError::TooDeep)?;
+                self.dict(&depth, self.within).map(Value::Dict)
             }
             _ => Err(DecodeError::Unexpected(self.at)),
         }

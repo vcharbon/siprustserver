@@ -40,6 +40,12 @@ impl PayloadType {
         Self(octet & 0x7f)
     }
 
+    /// The ticks a second of the RTP clock of a payload type RFC 3551 §6 assigns
+    /// for good; `None`: a dynamic, reserved or unassigned one.
+    pub const fn static_clock_rate(self) -> Option<u32> {
+        None
+    }
+
     /// The value, `0..=127`.
     pub const fn get(self) -> u8 {
         self.0

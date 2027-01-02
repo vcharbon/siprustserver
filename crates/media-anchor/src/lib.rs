@@ -57,6 +57,7 @@
 mod commands;
 mod figures;
 mod forward;
+mod reported;
 mod sampled;
 mod session_id;
 mod supervised;
@@ -78,7 +79,8 @@ use b2bua::anchor::{
 };
 use commands::Counters;
 use media_relay::{AllocateFailure, GrantedKey, RelayClosed, RelayHandle, SideGrant};
-use media_relay_core::{SessionId, Side};
+use media_relay_core::{SessionId, SessionReport, Side};
+use sip_clock::Clock;
 use srtp::Suite;
 use supervised::Running;
 use tokio::sync::watch;
@@ -95,6 +97,7 @@ pub struct RelayAnchor {
     /// Whether a relay that ends is followed by one that holds none of its sessions.
     supervised: bool,
     counters: Arc<Counters>,
+    clock: Clock,
 }
 
 impl RelayAnchor {
@@ -107,7 +110,8 @@ impl RelayAnchor {
     fn on(relay: Running, pair: impl Into<Arc<str>>) -> Self {
         let counters = Arc::default();
         let (pair, secures, every_interface) = (pair.into(), false, false);
-        Self { relay, pair, secures, every_interface, supervised: false, counters }
+        let clock = Clock::system();
+        Self { relay, pair, secures, every_interface, supervised: false, counters, clock }
     }
 
     /// This port, granting secured sides too
@@ -120,6 +124,11 @@ impl RelayAnchor {
     /// relay's, whose host tells no interface from another.
     pub fn serving_every_interface(self) -> Self {
         Self { every_interface: true, ..self }
+    }
+
+    /// This port, the instants of its reports read on `clock`.
+    pub fn on_clock(self, clock: Clock) -> Self {
+        Self { clock, ..self }
     }
 
     /// The commands the relay refused or could not take: a far address on
@@ -140,6 +149,17 @@ impl RelayAnchor {
     /// held, and its party's stream carries no media through the relay.
     pub fn unaddressed(&self) -> u64 {
         self.counters.unaddressed.load(Ordering::Relaxed)
+    }
+
+    /// The B2BUA's report of `report`, which `relay` gave, as a release on this port
+    /// answers it.
+    pub fn reported(
+        &self,
+        relay: &RelayHandle,
+        report: &SessionReport,
+    ) -> b2bua::anchor::SessionReport {
+        let epoch = reported::Epoch::of(self.clock.now_ms(), relay.since_origin());
+        reported::reported(report, epoch)
     }
 
     /// The relay that runs now.
@@ -223,7 +243,9 @@ impl AnchorPort for RelayAnchor {
     }
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
-        let answer = commands::perform(self.running().ok().as_ref(), command, &self.counters).await;
+        let running = self.running().ok();
+        let answer =
+            commands::perform(running.as_ref(), command, &self.counters, &self.clock).await;
         answer.or_else(|closed| if self.supervised { Ok(Answer::NotHeld) } else { Err(closed) })
     }
 

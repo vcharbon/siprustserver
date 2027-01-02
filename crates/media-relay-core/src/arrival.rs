@@ -87,8 +87,8 @@ impl MediaSessions {
     /// is [sealed](Self::seal) toward a secured one. One dropped, or not sealed,
     /// is none.
     ///
-    /// A session whose sides are both in the clear is read no byte of, its RTP
-    /// told from RTCP by the port. Where either side is secured they are told by
+    /// A session whose sides are both in the clear has its RTP told from RTCP by
+    /// the port, and its bytes read for the statistics alone. Where either side is secured they are told by
     /// their bytes (RFC 5761 §4), so RTCP on a shared port is not withheld,
     /// nor RTP on the RTCP port let through.
     pub fn arrive(
@@ -138,7 +138,7 @@ impl Session {
     ) -> Option<Crossing> {
         if self.security.is_none() {
             let Arrived { place, src, now } = *arrived;
-            return Some(match self.decide(place, src, datagram.len(), now, config)? {
+            return Some(match self.decide(place, src, datagram, now, config)? {
                 Ok((from, to)) => Crossing::Send { from, to, carried: Carried::AsGiven },
                 Err(reason) => Crossing::Drop(reason),
             });
@@ -166,7 +166,7 @@ impl Session {
             return self.arrive_secured(arrived, datagram, room, config);
         }
         let Arrived { place, src, now } = *arrived;
-        Some(match self.decide(place, src, datagram.len(), now, config)? {
+        Some(match self.decide(place, src, datagram, now, config)? {
             Err(reason) => Arrival::Drop(reason),
             Ok((from, to)) => {
                 let leaving = Leaving::in_the_clear(place, now);
@@ -201,6 +201,8 @@ impl Session {
         };
         let is_rtcp = kind == Demux::Rtcp;
         arrival.counters.took(datagram.len(), is_rtcp);
+        let plain = carried.bytes(datagram, room);
+        arrival.statistics.took(kind, datagram.len(), plain, now);
         let Some(departure) = departure.as_mut() else {
             return refused(arrival, DropReason::NoDestination);
         };
@@ -212,8 +214,8 @@ impl Session {
             Err(reason) => return refused(arrival, reason),
         };
         if toward.outbound.is_none() {
-            let len = carried.bytes(datagram, room).len();
-            departure.counters.sends(len, is_rtcp);
+            departure.counters.sends(plain.len(), is_rtcp);
+            departure.statistics.sends(kind, plain.len());
             self.last_activity = self.last_activity.max(now);
         }
         let leaving = Leaving::toward(place, toward.epoch, Said { arrived: now, party });

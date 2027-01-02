@@ -84,7 +84,10 @@ impl Session {
         }
         if let Some(state) = self.side_slot(side) {
             match sealed {
-                Ok(kind) => state.counters.sends(room.len(), kind == Demux::Rtcp),
+                Ok(kind) => {
+                    state.counters.sends(room.len(), kind == Demux::Rtcp);
+                    state.statistics.sends(kind, room.len());
+                }
                 Err(why) => state.counters.unsealed.count(why),
             }
         }

@@ -1,5 +1,5 @@
 //! A relay session's state: its two sides, each with its ports, the far
-//! address its controller states and its counters; and the session's last
+//! address its controller states, its counters and its statistics; and the session's last
 //! activity.
 
 use std::net::SocketAddr;
@@ -12,6 +12,7 @@ use crate::facing::Facing;
 use crate::ids::{Component, LocalPorts, Side};
 use crate::security::Security;
 use crate::source::{Held, Window};
+use crate::statistics::SideStatistics;
 
 /// The far address a side's controller states: where the far party said it
 /// receives, and so sends from (symmetric RTP, RFC 4961): the connection
@@ -86,6 +87,7 @@ pub(crate) struct SideState {
     pub(crate) held_rtcp: Option<Held>,
     pub(crate) window: Window,
     pub(crate) counters: SideCounters,
+    pub(crate) statistics: Box<SideStatistics>,
 }
 
 impl SideState {
@@ -98,6 +100,7 @@ impl SideState {
             held_rtcp: None,
             window: Window::default(),
             counters: SideCounters::default(),
+            statistics: Box::default(),
         }
     }
 
@@ -119,7 +122,14 @@ impl SideState {
             rtp: self.held_rtp.map(|h| h.source),
             rtcp: self.held_rtcp.map(|h| h.source),
         };
-        SideReport { ports: self.ports, stated: self.stated, learned, counters: self.counters }
+        SideReport {
+            ports: self.ports,
+            stated: self.stated,
+            learned,
+            counters: self.counters,
+            statistics: *self.statistics,
+            overflowed: None,
+        }
     }
 }
 
@@ -175,6 +185,10 @@ pub struct SideReport {
     pub stated: Option<FarAddress>,
     pub learned: Learned,
     pub counters: SideCounters,
+    pub statistics: SideStatistics,
+    /// The datagrams its ports had no room for, stated at a release by the relay
+    /// that owns them, never by this crate.
+    pub overflowed: Option<u64>,
 }
 
 /// What a session is at a query or a release: each allocated side, the

@@ -53,9 +53,19 @@ pub fn read(datagram: &[u8]) -> Result<Frame<'_>, FrameError> {
 /// `datagram` read as a frame, the values of its body's keys `passed` read
 /// for their form only ([`bencode::decode_passing`]).
 pub fn read_passing<'a>(datagram: &'a [u8], passed: &[&str]) -> Result<Frame<'a>, FrameError> {
+    read_passing_within(datagram, passed, &[])
+}
+
+/// `datagram` read as a frame as [`read_passing`] does, the keys `within` of every
+/// dictionary its body holds passed over too ([`bencode::decode_passing_within`]).
+pub fn read_passing_within<'a>(
+    datagram: &'a [u8],
+    passed: &[&str],
+    within: &[&str],
+) -> Result<Frame<'a>, FrameError> {
     let cookie = cookie_of(datagram)?;
     let body = datagram.get(cookie.len().saturating_add(1)..).ok_or(FrameError::NoCookie)?;
-    match bencode::decode_passing(body, passed).map_err(FrameError::Body)? {
+    match bencode::decode_passing_within(body, passed, within).map_err(FrameError::Body)? {
         bencode::Value::Dict(body) => Ok(Frame { cookie, body }),
         _ => Err(FrameError::NotDict),
     }

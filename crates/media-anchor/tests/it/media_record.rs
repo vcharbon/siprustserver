@@ -72,11 +72,14 @@ fn the_record(sink: &Kept) -> MediaRecord {
     record.clone()
 }
 
-/// What `side`, whose media was in the clear, carried.
+/// The datagrams `side`, whose media was in the clear, carried.
 fn in_the_clear(side: Option<SideRecord>) -> Option<SideReport> {
     side.map(|side| {
-        assert_eq!(side.media, SideMedia::default());
-        side.report
+        assert_eq!(
+            side.media,
+            SideMedia { direction: side.media.direction, ..SideMedia::default() }
+        );
+        SideReport { statistics: None, ..side.report }
     })
 }
 
@@ -132,11 +135,11 @@ async fn a_call_released_with_a_report_leaves_one_record_of_what_each_party_sent
     assert_eq!(record.end, SessionEnd::Released);
     assert_eq!(
         in_the_clear(record.caller),
-        Some(SideReport { received: from_alice, sent: from_bob })
+        Some(SideReport { received: from_alice, sent: from_bob, statistics: None })
     );
     assert_eq!(
         in_the_clear(record.callee),
-        Some(SideReport { received: from_bob, sent: from_alice })
+        Some(SideReport { received: from_bob, sent: from_alice, statistics: None })
     );
     let counts = scene.b2bua.relay_counts().expect("the worker is given the relay");
     assert_eq!((counts.sessions_opened, counts.releases_reported), (1, 1));
@@ -399,8 +402,8 @@ async fn a_late_grant_leaves_a_second_record_of_the_same_incarnation_released() 
     assert_eq!(ends, [SessionEnd::NotHeld, SessionEnd::Released], "{records:#?}");
     assert_eq!(records[0].incarnation, records[1].incarnation);
     let nothing = SideReport::default();
-    let sides = (in_the_clear(records[1].caller), in_the_clear(records[1].callee));
-    assert_eq!(sides, (Some(nothing), Some(nothing)));
+    let sides = (in_the_clear(records[1].caller.clone()), in_the_clear(records[1].callee.clone()));
+    assert_eq!(sides, (Some(nothing.clone()), Some(nothing)));
     let counts = scene.b2bua.relay_counts().expect("the worker is given the relay");
     assert_eq!((counts.sessions_opened, counts.releases()), (0, 2), "two releases, no opening");
     every_release_recorded(&anchored);

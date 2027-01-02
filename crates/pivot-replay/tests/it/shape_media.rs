@@ -81,7 +81,7 @@ impl AnchorPort for Reporting {
         }
         let answer = self.anchor.send(command).await?;
         if let Answer::Released(report) = &answer {
-            self.released.lock().unwrap().push(*report);
+            self.released.lock().unwrap().push(report.clone());
         }
         Ok(answer)
     }
@@ -352,8 +352,10 @@ fn each_endpoint_hears_the_other_through_the_relay_and_its_figures_are_the_relay
     }
     let [report] = released.as_slice() else { panic!("one session released: {released:?}") };
     let legs = media["figures"]["legs"].as_array().expect("its legs");
-    let sides =
-        [report.caller.expect("the caller's side"), report.callee.expect("the callee's side")];
+    let sides = [
+        report.caller.clone().expect("the caller's side"),
+        report.callee.clone().expect("the callee's side"),
+    ];
     for (leg, side) in legs.iter().zip(sides) {
         assert_eq!(leg["sent"].as_u64(), Some(side.received.packets), "{leg} {side:?}");
         assert_eq!(leg["heard"].as_u64(), Some(side.sent.packets), "{leg} {side:?}");
@@ -488,7 +490,10 @@ fn a_g729_stream_crosses_the_relay_as_opaque_frames_of_its_size_and_timing() {
         .collect();
     assert_eq!(figures, [(true, 30, 30, 0), (true, 30, 30, 0)], "{media:#}");
     let [report] = released.as_slice() else { panic!("one session released: {released:?}") };
-    for side in [report.caller.expect("the caller's side"), report.callee.expect("the callee's")] {
+    for side in [
+        report.caller.as_ref().expect("the caller's side"),
+        report.callee.as_ref().expect("the callee's"),
+    ] {
         assert_eq!((side.sent.packets, side.sent.bytes), (30, 30 * (12 + 20)), "{side:?}");
     }
     let text = std::fs::read_to_string(bundles[0].join("verifications.json")).expect("its lines");

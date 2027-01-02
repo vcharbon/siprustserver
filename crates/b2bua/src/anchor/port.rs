@@ -11,6 +11,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use srtp::{sdes, MasterKey};
 
+use super::statistics::SideStatistics;
 use super::{AnchorCommand, AnchorSideId, SideSecurity, Unbuilt};
 
 /// Open the session `session` of two sides on the relay pair `pair`: the
@@ -190,7 +191,7 @@ pub enum Answer {
 /// What a released session carried, side by side; `None`: a side never
 /// allocated, or not reported. A report of no side is a release the relay
 /// reported nothing of.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionReport {
     pub caller: Option<SideReport>,
     pub callee: Option<SideReport>,
@@ -198,10 +199,13 @@ pub struct SessionReport {
 
 /// What one side of a session carried: `received` from its party, `sent` to
 /// it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct SideReport {
     pub received: Tally,
     pub sent: Tally,
+    /// What more the relay knows of it; `None`: nothing.
+    #[serde(flatten)]
+    pub statistics: Option<Box<SideStatistics>>,
 }
 
 /// Datagrams and their bytes.

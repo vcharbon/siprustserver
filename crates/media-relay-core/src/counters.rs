@@ -11,7 +11,7 @@ pub struct Flow {
 }
 
 impl Flow {
-    fn add(&mut self, len: usize) {
+    pub(crate) fn add(&mut self, len: usize) {
         self.absorb(&Self { packets: 1, bytes: u64::try_from(len).unwrap_or(u64::MAX) });
     }
 
@@ -30,8 +30,9 @@ impl Flow {
 /// `received` and in no `sent`.
 ///
 /// RTCP is told from RTP by its bytes where either side is secured. In a session
-/// in the clear no byte is read: what the RTCP ports carry is RTCP, and RTCP on
-/// a shared port (RFC 5761) counts as RTP.
+/// in the clear it is told by the port, and RTCP on a shared port (RFC 5761)
+/// counts as RTP here; [`SideStatistics`](crate::SideStatistics) tells it by its
+/// bytes there too.
 ///
 /// On a secured side `received` counts protected datagrams once they
 /// authenticated, and `sent` protected ones once they were sealed.

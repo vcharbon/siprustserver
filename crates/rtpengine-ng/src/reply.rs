@@ -4,6 +4,7 @@
 //! over; every key read has its type checked.
 
 use crate::bencode::{Dict, Passed, Value};
+use crate::frame::{self, Frame, FrameError};
 use crate::request::{CALLEE_TAG, CALLER_TAG};
 
 /// The reason an `answer` or a `query` of a call-id the relay holds no call
@@ -101,7 +102,7 @@ pub struct Count {
 }
 
 impl Count {
-    fn add(&mut self, other: Count) {
+    pub(crate) fn add(&mut self, other: Count) {
         self.packets = self.packets.saturating_add(other.packets);
         self.bytes = self.bytes.saturating_add(other.bytes);
     }
@@ -117,8 +118,9 @@ pub struct TagStatistics {
     /// What the relay received from the side's party and refused: a source
     /// other than the party's stated one, among them.
     pub errors: u64,
-    /// The last second a datagram of the side's party arrived, in UNIX
-    /// seconds; `None` before any.
+    /// The latest `last packet` of its streams, in UNIX seconds: the last datagram
+    /// of the side's party, or the last offer or answer and the making of a stream,
+    /// which set it too. `None` where no stream states one.
     pub last_packet: Option<i64>,
 }
 
@@ -133,6 +135,16 @@ pub struct Statistics {
 /// relay's table of the SSRCs it saw, one entry for every source a party
 /// sends from.
 pub const NOT_READ: &[&str] = &["SSRC"];
+
+/// The keys of the SSRCs a `delete` or `query` reply lists in its tags that a port
+/// does not read: the history of an SSRC's quality.
+const HISTORY: &[&str] = &["MOS progression", "lowest MOS", "highest MOS"];
+
+/// The frame of a `delete` or `query` reply, the keys `passed` of its body passed
+/// over, and with them each SSRC's history.
+pub fn read_passing<'a>(raw: &'a [u8], passed: &[&str]) -> Result<Frame<'a>, FrameError> {
+    frame::read_passing_within(raw, passed, HISTORY)
+}
 
 /// The keys of a `delete` reply passed over when its statistics hold more
 /// values than the reader reads: [`NOT_READ`] and the statistics.

@@ -42,6 +42,7 @@ mod queue;
 mod record;
 mod relay;
 mod renewing;
+mod statistics;
 
 pub use b2bua_core::anchor::{
     anchor_of, carry_anchor, session_name, session_owed, AnchorCommand, AnchorObligation,
@@ -64,6 +65,10 @@ pub use record::{
 };
 pub(crate) use relay::WorkerRelay;
 pub use relay::{InvalidRelayBounds, MediaRelay, RelayBounds, GIVEN_UP_RECORDS};
+pub use statistics::{
+    Dropped, JitterMicros, Numbers, Reported, RtpStatistics, SideStatistics, SourceStatistics,
+    StreamStatistics,
+};
 
 /// The reason phrase of the 503 a call the relay granted no session gets.
 pub const NO_ANCHOR_REASON: &str = "Service Unavailable - no media relay session";
@@ -107,10 +112,16 @@ impl<'a> Anchoring<'a> {
         let pair = self.relay.pair();
         owe_session(call, pair);
         let open = opening(session_name(call), pair, features);
+        let on = MediaInterfaces {
+            caller: open.caller.interface.clone(),
+            callee: open.callee.interface.clone(),
+        };
         match self.relay.open(open, budget).await {
             Ok(grant) => {
                 let keys_sealed = self.relay.keys().is_some();
-                let granted = CallAnchor::granted(grant.caller, grant.callee);
+                let granted =
+                    CallAnchor::granted(grant.caller, grant.callee).on(MediaInterfaces::default());
+                let _ = on;
                 let mut granted = CallAnchor { keys_sealed, ..granted };
                 let secured = features.media_security.as_ref();
                 let sides = [

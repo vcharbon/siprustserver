@@ -104,7 +104,7 @@ impl CommandQueue {
         let mut state = self.lock();
         let read = match answer {
             Some(answer) => match state.answered(&name, ticket, now) {
-                Some((command, abandoned)) => read(&mut state, &command, &answer, abandoned),
+                Some((command, abandoned)) => read(&mut state, &command, answer, abandoned),
                 None => Read::default(),
             },
             None => {
@@ -144,7 +144,7 @@ struct Read {
 /// What `answer` says of `command`, read into `state`: a statement refused
 /// is counted, and a release by how it ended, unless an exit gave it up
 /// while it ran (`abandoned`).
-fn read(state: &mut State, command: &AnchorCommand, answer: &Answer, abandoned: bool) -> Read {
+fn read(state: &mut State, command: &AnchorCommand, answer: Answer, abandoned: bool) -> Read {
     match (command, answer) {
         (AnchorCommand::Release(_), _) if abandoned => Read::default(),
         (AnchorCommand::Release(release), answer) => {
@@ -163,14 +163,14 @@ fn read(state: &mut State, command: &AnchorCommand, answer: &Answer, abandoned: 
 /// How a release the relay answered `answer` ended, and what it reported,
 /// counted into `state`. A release answered taken is one released with no
 /// report.
-fn released(state: &mut State, answer: &Answer) -> (SessionEnd, SessionReport) {
+fn released(state: &mut State, answer: Answer) -> (SessionEnd, SessionReport) {
     let counts = &mut state.counts;
     let none = SessionReport::default();
     let (end, report, count) = match answer {
-        Answer::Released(report) if *report == none => {
+        Answer::Released(report) if report == none => {
             (SessionEnd::Unreported, none, &mut counts.releases_unreported)
         }
-        Answer::Released(report) => (SessionEnd::Released, *report, &mut counts.releases_reported),
+        Answer::Released(report) => (SessionEnd::Released, report, &mut counts.releases_reported),
         Answer::Taken => (SessionEnd::Unreported, none, &mut counts.releases_unreported),
         Answer::NotHeld => (SessionEnd::NotHeld, none, &mut counts.releases_not_held),
         Answer::Refused(_) => (SessionEnd::Refused, none, &mut counts.releases_refused),

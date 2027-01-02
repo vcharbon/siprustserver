@@ -7,6 +7,7 @@
 //!   `query`), written as bencode;
 //! - [`reply`]: the outcome of a reply, the relay port it describes, the
 //!   names a `list` gives, a session's statistics;
+//! - [`heard`]: what of a session's statistics is a party's RTP;
 //! - [`description`]: the session description the port writes;
 //! - [`secured`]: what a side secured by SDES adds to both;
 //! - [`cookie`]: the cookie mint and the retry table;
@@ -49,6 +50,7 @@ pub mod callback;
 pub mod cookie;
 pub mod description;
 pub mod frame;
+pub mod heard;
 pub mod reply;
 pub mod request;
 pub mod secured;

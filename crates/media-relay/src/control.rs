@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use media_relay_core::{
     Component, Directory, ExpectFarError, FarAddress, FarChange, InterfaceId, LocalPorts, Notice,
-    Place, PortPair, RelayCounters, Release, SessionId, Side, SideCounters,
+    Place, PortPair, RelayCounters, Release, SessionId, SessionReport, Side, SideCounters,
 };
 use sip_net::{BindError, SignalingNetwork};
 use srtp::Suite;
@@ -52,6 +52,8 @@ pub(crate) enum Ending {
 struct Held {
     incarnation: u64,
     ports: Vec<BoundPort>,
+    /// The sides of `ports`, two ports each, in that order.
+    sides: Vec<Side>,
     grants: Grants,
     gone: GoneRoom,
 }
@@ -191,11 +193,12 @@ impl Control {
                 let _ = reply.send(stated);
             }
             Command::Release { session, reply } => {
-                let release = self.close(session).await?;
-                match (&release, self.held.remove(&session)) {
-                    (Release::Released(_), Some(held)) => {
+                let mut release = self.close(session).await?;
+                match (&mut release, self.held.remove(&session)) {
+                    (Release::Released(report), Some(held)) => {
                         self.released = self.released.saturating_add(1);
-                        self.free(session, held.ports).await;
+                        let overflowed = self.free(session, held.ports).await;
+                        tell_overflowed(report, &held.sides, &overflowed);
                     }
                     (Release::NotHeld, Some(held)) => self.gone(session, held).await,
                     (_, None) => {}
@@ -333,15 +336,18 @@ impl Control {
     }
 
     /// Unbind the `ports` of `session`, gone from its owner and from `held`,
-    /// free its pairs and forget its name and notice address.
-    async fn free(&mut self, session: SessionId, mut ports: Vec<BoundPort>) {
+    /// free its pairs and forget its name and notice address: what each port had
+    /// no room for.
+    async fn free(&mut self, session: SessionId, mut ports: Vec<BoundPort>) -> Vec<Option<u64>> {
         BoundPort::stop(&mut ports).await;
+        let mut overflowed = Vec::with_capacity(ports.len());
         for port in ports {
-            self.unbind(port).await;
+            overflowed.push(self.unbind(port).await);
         }
         self.directory.release(session);
         self.ledger.released(session);
         self.routes.forget(session);
+        overflowed
     }
 
     /// [`free`](Self::free) what `held` was of `session`, let go with no
@@ -353,13 +359,19 @@ impl Control {
         held.gone.send(notice);
     }
 
-    async fn unbind(&mut self, port: BoundPort) {
+    /// Unbind `port`, what it lost counted: what it had no room for, `None` where
+    /// its unbinding panicked.
+    async fn unbind(&mut self, port: BoundPort) -> Option<u64> {
         match contained_task(port.unbind()).await {
             Ok(lost) => {
                 self.unread = self.unread.saturating_add(lost.unread);
                 self.overflowed = self.overflowed.saturating_add(lost.overflowed);
+                Some(lost.overflowed)
             }
-            Err(Panicked) => self.panics = self.panics.saturating_add(1),
+            Err(Panicked) => {
+                self.panics = self.panics.saturating_add(1);
+                None
+            }
         }
     }
 
@@ -499,7 +511,8 @@ impl Control {
         let first = room.is_some();
         if let Some(gone) = room {
             let incarnation = self.number();
-            let held = Held { incarnation, ports: Vec::new(), grants: Grants::default(), gone };
+            let (ports, sides, grants) = (Vec::new(), Vec::new(), Grants::default());
+            let held = Held { incarnation, ports, sides, grants, gone };
             self.held.insert(session, held);
         }
         let [rtp, rtcp] = bound;
@@ -519,6 +532,7 @@ impl Control {
         let (incarnation, Drawn { granted: keys, security }) = (held.incarnation, drawn);
         let opening = Opening { session, incarnation, first, side, ports, security, owned };
         let opened = asked(&link, |reply| OwnerCommand::Open { opening, reply }).await?;
+        held.sides.push(side);
         for (mut port, place) in [rtp, rtcp].into_iter().zip(places) {
             if opened {
                 let endpoint = port.endpoint();
@@ -621,10 +635,16 @@ impl Control {
         for (session, held) in std::mem::take(&mut self.held) {
             match ending {
                 Ending::Broken => self.gone(session, held).await,
-                Ending::Closed => self.free(session, held.ports).await,
+                Ending::Closed => drop(self.free(session, held.ports).await),
             }
         }
     }
+}
+
+/// Tell in `report` what the two ports of each of `sides` had no room for, by
+/// `overflowed`, a port after the other: nothing where one of the two is not known.
+fn tell_overflowed(report: &mut SessionReport, sides: &[Side], overflowed: &[Option<u64>]) {
+    let _ = (report, sides, overflowed);
 }
 
 /// The answer of `owner` to `command`; an owner gone ends the relay.

@@ -242,6 +242,9 @@ pub struct AnchorSide {
     /// The keys of the side; `None`: it is plain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secured: Option<SecuredSide>,
+    /// The relay interface the side was asked on; `None`: the relay's choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interface: Option<String>,
 }
 
 impl AnchorSide {
@@ -253,6 +256,7 @@ impl AnchorSide {
             rtcp_mux: false,
             stated: None,
             secured: None,
+            interface: None,
         }
     }
 }
@@ -313,6 +317,13 @@ impl CallAnchor {
     /// it.
     pub fn with_keys(mut self, side: AnchorSideId, ours: Vec<OurKey>) -> Self {
         self.side_mut(side).secured = Some(SecuredSide::granted(ours));
+        self
+    }
+
+    /// This grant, each side on the relay interface `asked` names for it.
+    pub fn on(mut self, asked: MediaInterfaces) -> Self {
+        self.caller.interface = asked.caller;
+        self.callee.interface = asked.callee;
         self
     }
 

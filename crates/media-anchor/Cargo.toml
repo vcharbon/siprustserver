@@ -23,6 +23,7 @@ media-relay = { path = "../media-relay" }
 media-relay-core = { path = "../media-relay-core" }
 # The forwarder of the relay's notices is taken up by any free thread.
 shared-loop = { path = "../shared-loop" }
+sip-clock = { path = "../sip-clock" }
 srtp = { path = "../srtp" }
 task-restart = { path = "../task-restart" }
 tokio = { workspace = true }

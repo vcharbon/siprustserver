@@ -3,6 +3,8 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use rtp_wire::demux;
+
 use crate::answers::DropReason;
 use crate::config::RelayConfig;
 use crate::counters::SideCounters;
@@ -10,14 +12,14 @@ use crate::ids::{Component, LocalPort, Place, Side};
 use crate::session::Session;
 
 impl Session {
-    /// Where a datagram of `len` bytes leaves from and goes, or why it is
+    /// Where `datagram` leaves from and goes, or why it is
     /// dropped, counted, in a session whose sides are both in the clear; `None`
     /// when its side holds no port.
     pub(crate) fn decide(
         &mut self,
         Place { side, component, .. }: Place,
         src: SocketAddr,
-        len: usize,
+        datagram: &[u8],
         now: Duration,
         config: &RelayConfig,
     ) -> Option<Result<(LocalPort, SocketAddr), DropReason>> {
@@ -30,7 +32,9 @@ impl Session {
             return Some(Err(dropped(&mut arrival.counters, reason)));
         }
         let is_rtcp = component == Component::Rtcp;
+        let (len, kind) = (datagram.len(), demux(datagram));
         arrival.counters.took(len, is_rtcp);
+        arrival.statistics.took(kind, len, datagram, now);
         let Some(departure) = departure.as_mut() else {
             return Some(Err(dropped(&mut arrival.counters, DropReason::NoDestination)));
         };
@@ -39,6 +43,7 @@ impl Session {
             Err(reason) => return Some(Err(dropped(&mut arrival.counters, reason))),
         };
         departure.counters.sends(len, is_rtcp);
+        departure.statistics.sends(kind, len);
         self.last_activity = self.last_activity.max(now);
         Some(Ok((departure.ports.port(component), to)))
     }

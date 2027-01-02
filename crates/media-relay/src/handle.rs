@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use media_relay_core::{
     ExpectFarError, FarAddress, FarChange, PortPair, RelayCounters, Release, SessionId,
@@ -11,6 +12,7 @@ use media_relay_core::{
 use sip_net::BindError;
 use srtp::Suite;
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 
 use crate::grants::{GrantedKey, SideGrant, StatedKeys, StatedSecurity};
 use crate::ledger::Names;
@@ -248,9 +250,15 @@ pub struct RelayHandle {
     pub(crate) commands: mpsc::Sender<Asked>,
     pub(crate) unanswered: Unanswered,
     pub(crate) last: Arc<OnceLock<LastCounts>>,
+    pub(crate) origin: Instant,
 }
 
 impl RelayHandle {
+    /// How long the relay runs, on the clock every instant it reports is on.
+    pub fn since_origin(&self) -> Duration {
+        self.origin.elapsed()
+    }
+
     async fn ask<T>(
         &self,
         command: impl FnOnce(oneshot::Sender<T>) -> Command,

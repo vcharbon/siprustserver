@@ -5,11 +5,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use b2bua::anchor::{
     AnchorCommand, AnchorSideId, Answer, Direction, FarKeys, FarSecurity, MediaSource,
-    NoticeAddress, SessionReport, SideReport, Tally, Unreachable,
+    NoticeAddress, Unreachable,
 };
 use media_relay::{ExpectFarFailure, RelayClosed, RelayHandle, StatedKeys};
-use media_relay_core::{ExpectFarError, FarAddress, Flow, Release, Side, Source};
+use media_relay_core::{ExpectFarError, FarAddress, Release, Side, Source};
+use sip_clock::Clock;
 
+use crate::reported::{reported, Epoch};
 use crate::session_id;
 
 /// The port a side that carries nothing is stated at: any but 0 (RFC 863).
@@ -29,11 +31,13 @@ pub(crate) struct Counters {
 
 /// What `relay`, `None` when none runs, made of `command`, its session known by
 /// its name alone, counted on `counters`: each command refused or not taken, each far
-/// address of a session not held, and each side unaddressed.
+/// address of a session not held, and each side unaddressed. A report's instants are
+/// on `clock`.
 pub(crate) async fn perform(
     relay: Option<&RelayHandle>,
     command: &AnchorCommand,
     counters: &Counters,
+    clock: &Clock,
 ) -> Result<Answer, Unreachable> {
     let Some(relay) = relay else {
         counters.refused.fetch_add(1, Ordering::Relaxed);
@@ -83,7 +87,10 @@ pub(crate) async fn perform(
         }
         AnchorCommand::Release(release) => {
             match relay.release(session_id::of(&release.session)).await {
-                Ok(Release::Released(report)) => Ok(Answer::Released(reported(&report))),
+                Ok(Release::Released(report)) => {
+                    let epoch = Epoch::of(clock.now_ms(), relay.since_origin());
+                    Ok(Answer::Released(reported(&report, epoch)))
+                }
                 Ok(Release::NotHeld) => return Ok(Answer::NotHeld),
                 Err(closed) => Err(Unreachable(closed.to_string())),
             }
@@ -113,21 +120,6 @@ fn stated_keys(keys: &FarKeys) -> Result<StatedKeys, &'static str> {
         return Err("a key of the side is of another suite");
     }
     Ok(StatedKeys { tag: keys.relay_tag, ours: ours.clone(), party: party.clone() })
-}
-
-/// The B2BUA's report of the relay's `report`, its side A the caller's.
-fn reported(report: &media_relay_core::SessionReport) -> SessionReport {
-    let side = |side| {
-        report.side(side).map(|s| SideReport {
-            received: tally(s.counters.received),
-            sent: tally(s.counters.sent),
-        })
-    };
-    SessionReport { caller: side(Side::A), callee: side(Side::B) }
-}
-
-fn tally(flow: Flow) -> Tally {
-    Tally { packets: flow.packets, bytes: flow.bytes }
 }
 
 /// The relay's direction of the B2BUA's `direction`, as the party states it.

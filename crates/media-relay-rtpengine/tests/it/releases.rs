@@ -48,6 +48,7 @@ async fn a_release_reply_of_as_many_sources_as_the_reader_keeps_is_released_with
     let side = |received: (u64, u64), sent: (u64, u64)| SideReport {
         received: Tally { packets: received.0, bytes: received.1 },
         sent: Tally { packets: sent.0, bytes: sent.1 },
+        ..SideReport::default()
     };
     assert_eq!(
         answer,

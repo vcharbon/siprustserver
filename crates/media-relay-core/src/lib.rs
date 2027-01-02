@@ -7,8 +7,8 @@
 //! their ranges apart, or hold the same numbers on two IPs, of one family or both.
 //! The sides of a session are each on the one it was opened on. A datagram that arrives on one side's port leaves from the
 //! other side's port of the same component, unchanged between two sides in the
-//! clear: the relay reads no byte of it, so any codec, SRTP and RTCP pass
-//! alike.
+//! clear: nothing of it decides where it goes, so any codec, SRTP and RTCP pass
+//! alike. Its RTP header is read for the side's statistics alone (`statistics`).
 //!
 //! A side may be **secured** (`security`): the relay ends SRTP and SRTCP there
 //! (RFC 3711), and the other side is in the clear or secured under keys of its
@@ -81,6 +81,7 @@ mod datagram;
 mod direction;
 mod directory;
 mod facing;
+mod followed;
 mod ids;
 mod inactivity;
 mod inbound;
@@ -93,6 +94,7 @@ mod security;
 mod session;
 mod sessions;
 mod source;
+mod statistics;
 mod usable;
 
 pub use answers::{
@@ -113,3 +115,6 @@ pub use security::{FarKeys, OurKey, SideSecurity, MAX_SOURCES};
 pub use session::{FarAddress, Learned, SessionReport, SideReport, Source};
 pub use sessions::MediaSessions;
 pub use source::LEARNING_WINDOW;
+pub use statistics::{
+    JitterFigures, Numbers, PayloadTypes, SideStatistics, StreamStatistics, FOLLOWED_SOURCES,
+};

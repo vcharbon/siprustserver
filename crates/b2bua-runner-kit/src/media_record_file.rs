@@ -115,12 +115,14 @@ mod tests {
         let report = SideReport {
             received: Tally { packets: 200, bytes: 34_400 },
             sent: Tally { packets: 198, bytes: 34_056 },
+            ..SideReport::default()
         };
         MediaRecord {
             incarnation: incarnation.into(),
             pair: "pair-a".into(),
             at: 1_000,
             end,
+            answered_at: None,
             caller: Some(SideRecord { report, media: SideMedia::default() }),
             callee: None,
         }
