@@ -142,6 +142,14 @@ impl Drawn {
         }
     }
 
+    /// Whether the B2BUA was told to relay each 18x as it comes.
+    pub(super) fn relays_18x(&self) -> bool {
+        match self {
+            Drawn::Cell(_) => true,
+            Drawn::Failover(cell, side) => side.of(cell).mode == Mode::Transparent,
+        }
+    }
+
     /// How long past the call's end the B2BUA may still try a destination of
     /// it: one that answers nothing takes no CANCEL (RFC 3261 §9.1), so its
     /// INVITE goes on to Timer B (§17.1.1.2).

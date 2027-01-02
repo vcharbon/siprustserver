@@ -11,7 +11,8 @@
 //! no in-dialog request of a party may be refused in its peer's place
 //! ([`unrelayed`]). `CALLFUZZ_SHAPE=failover` draws instead calls the B2BUA
 //! moves to a second destination ([`shape`]), judged by
-//! [`callfuzz::switched`] too.
+//! [`callfuzz::switched`] too. Where the B2BUA relays ringing as it comes,
+//! [`callfuzz::relayed_18x`] judges each 18x the callees sent.
 //!
 //! The fuzzer is random and runs only when asked: with `CALLFUZZ_CALLS`
 //! unset the test returns at once. `CALLFUZZ_SEED` is the run seed (default
@@ -83,6 +84,7 @@ use std::time::Duration;
 
 use b2bua_harness::{model_gate, settle_until, B2buaScene, B2BUA_PORT};
 use callfuzz::out::{seed_text, Call, Datagram, Finding, Keep, Output, Run, Section};
+use callfuzz::relayed_18x::{self, Relayed, Tolerated, RELAYED_18X};
 use callfuzz::switched::{self, SWITCHED};
 use callfuzz::{Dim, FuzzConfig, Rng};
 use futures::FutureExt;
@@ -126,7 +128,8 @@ fn knob(name: &str) -> Option<u64> {
 }
 
 /// How far a call's judging went: its nets, the reap check, the RFC audit of
-/// the finished call. Each stage runs the checks of [`CHECKS`] before it.
+/// the finished call. Each stage runs the checks of [`CHECKS`] before it, the
+/// last one, [`RELAYED_18X`], judged apart.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Stage {
     #[default]
@@ -141,7 +144,7 @@ impl Stage {
         match self {
             Stage::Nets => &CHECKS[..6],
             Stage::Reaped => &CHECKS[..7],
-            Stage::Audit => &CHECKS[..],
+            Stage::Audit => &CHECKS[..8],
         }
     }
 }
@@ -164,6 +167,13 @@ impl Reached {
         let parties: Vec<(SocketAddr, &str)> =
             parties.iter().map(|(a, n)| (*a, n.as_str())).collect();
         output::datagrams(&sip_net_testkit::to_sip_entries(events), sut, &parties)
+    }
+
+    /// What the B2BUA did with the 18x of the call `sent` of `cell`, none
+    /// judged where it was told to hide or change them.
+    fn relayed(&self, cell: &Drawn, sent: &[Datagram]) -> Relayed {
+        let sut = self.sut.get().filter(|_| cell.relays_18x());
+        sut.map(|sut| relayed_18x::judge(sent, sut, SIMULATED_TRANSIT_DELAY_MS)).unwrap_or_default()
     }
 }
 
@@ -318,11 +328,14 @@ fn raw_audit(findings: Vec<sip_net_testkit::RfcFinding>, b2bua: SocketAddr) -> S
 }
 
 /// One fuzzed call as the run's output takes it: the stage its judging
-/// reached, its findings (each naming the call), its datagrams and what it
-/// was drawn as.
+/// reached, its findings (each naming the call), the 18x it owed the caller
+/// and those only the run's share fails for, its datagrams and what it was
+/// drawn as.
 struct Judged {
     stage: Stage,
     findings: Vec<Finding>,
+    owed_18x: u64,
+    tolerated: Tolerated,
     call: Call,
     draw: String,
 }
@@ -404,19 +417,20 @@ async fn fuzzed(cell: Drawn, config: FuzzConfig, faults: Faults, echo: u64, seed
             .unwrap_or_default();
     let stage = reached.stage.get();
     let findings = outcome.err().map(|p| panic_findings(p, stage)).unwrap_or_default();
-    let findings = findings
-        .into_iter()
-        .map(|f| Finding {
-            shape: Some(label.clone()),
-            seed: Some(seed_text(seed)),
-            call_id: Some(call_id.clone()),
-            draw: Some(draw.clone()),
-            ..f
-        })
-        .collect();
     let datagrams = reached.datagrams(&recording.channel().snapshot());
+    let relayed = reached.relayed(&cell, &datagrams);
+    let of_call = |f: Finding| Finding {
+        shape: Some(label.clone()),
+        seed: Some(seed_text(seed)),
+        call_id: Some(call_id.clone()),
+        draw: Some(draw.clone()),
+        ..f
+    };
+    let findings = findings.into_iter().chain(relayed.breaches).map(of_call).collect();
+    let Tolerated { owed, missing } = relayed.tolerated;
+    let tolerated = Tolerated { owed, missing: missing.into_iter().map(of_call).collect() };
     let call = Call { seed: Some(seed), call_id, datagrams };
-    Judged { stage, findings, call, draw }
+    Judged { stage, findings, owed_18x: relayed.owed, tolerated, call, draw }
 }
 
 /// The rates this lane draws apart from the table's defaults: a late copy and
@@ -490,6 +504,7 @@ fn fuzzed_calls_through_the_b2bua() {
         out.judged(section, check, 0);
     }
     let wall = std::time::Instant::now();
+    let (mut tolerated, mut ringing_kept) = (Tolerated::default(), Vec::new());
     for i in from..from + calls {
         let judged = fuzz_one(family, config, faults, echo, config.seed_of(&format!("fz-{i}")));
         let moved = switched::moved(&judged.call.datagrams);
@@ -503,8 +518,19 @@ fn fuzzed_calls_through_the_b2bua() {
         for f in judged.findings {
             out.finding(f).expect("every finding is of a check of CHECKS");
         }
-        out.call(judged.call);
+        out.judged(Section::BlackBox, RELAYED_18X, judged.owed_18x);
+        let kept = !judged.tolerated.missing.is_empty();
+        tolerated.add(judged.tolerated);
+        if kept {
+            ringing_kept.push(judged.call);
+        } else {
+            out.call(judged.call);
+        }
     }
+    for f in tolerated.breaches() {
+        out.finding(f).expect("every finding is of a check of CHECKS");
+    }
+    ringing_kept.into_iter().for_each(|call| out.call(call));
     out.run().wall_s = wall.elapsed().as_secs_f64();
     let verdict = out.write().unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     println!(

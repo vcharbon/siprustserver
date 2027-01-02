@@ -1,11 +1,13 @@
 //! What each net of a fuzzed call found, as the run's findings
 //! ([`callfuzz::out::Finding`]): the scenario's failure, the caller's identity,
 //! the refusals no peer gave, the echo cap, the switch of destination and the
-//! model invariants on the call itself, then the reap and the RFC audit when it finishes. The check names and their sections
-//! are [`CHECKS`].
+//! model invariants on the call itself, then the reap and the RFC audit when
+//! it finishes, and the 18x relayed on its wire. The check names and their
+//! sections are [`CHECKS`].
 
 use b2bua_harness::model_gate::Head;
 use callfuzz::out::{Finding, Section, TIMEOUT};
+use callfuzz::relayed_18x::RELAYED_18X;
 use callfuzz::switched::SWITCHED;
 use scenario_harness::actor::FailedAt;
 use scenario_harness::StepError;
@@ -30,7 +32,7 @@ pub(super) const MODEL: &str = "model";
 pub(super) const REAPED: &str = "reaped";
 
 /// Every check of a call, in the order it runs, with its section.
-pub(super) const CHECKS: [(Section, &str); 8] = [
+pub(super) const CHECKS: [(Section, &str); 9] = [
     (Section::BlackBox, SCENARIO),
     (Section::BlackBox, IDENTITY),
     (Section::BlackBox, RELAY),
@@ -39,6 +41,7 @@ pub(super) const CHECKS: [(Section, &str); 8] = [
     (Section::SutInternal, MODEL),
     (Section::SutInternal, REAPED),
     (Section::BlackBox, RFC_AUDIT),
+    (Section::BlackBox, RELAYED_18X),
 ];
 
 /// The findings a call's nets fail it with: the payload of its panic.
