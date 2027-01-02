@@ -14,13 +14,8 @@ use sip_message::sdp_codecs::{
 const PTIME: NonZeroU16 = NonZeroU16::new(20).unwrap();
 
 /// Every edit of `sdp`, the formats another description states, `other`, being
-/// those left out. One that holds a character the reader stands for a byte with
-/// (U+10FF00 to U+10FFFF) is not driven: its bytes that are no UTF-8 read
-/// otherwise once an edit took that character out.
+/// those left out.
 pub fn edits(sdp: &[u8], other: &[u8]) {
-    if String::from_utf8_lossy(sdp).chars().any(|c| c >= '\u{10FF00}') {
-        return;
-    }
     let held = audio_formats(sdp);
     let free = (0..=127).rev().find(|n| held.as_ref().is_none_or(|h| !h.numbers.contains(n)));
     let encoding = Some(AudioEncoding { name: "opus".into(), clock: 48000, channels: 2 });
@@ -55,9 +50,16 @@ pub fn edits(sdp: &[u8], other: &[u8]) {
     }
 }
 
-/// `edited` states `want`, and differs from `given` in one stream at most.
+/// `edited` states `want`, and differs from `given` in one stream at most. Not
+/// judged where `given` holds a character the reader stands for a byte with
+/// (U+10FF00 to U+10FFFF): its bytes that are no UTF-8 read otherwise once an
+/// edit took that character out.
 fn assert_reads(edited: &[u8], want: &AudioFormats, given: &[u8]) {
-    assert_eq!(audio_formats(edited).as_ref(), Some(want));
+    let read = audio_formats(edited);
+    if String::from_utf8_lossy(given).chars().any(|c| c >= '\u{10FF00}') {
+        return;
+    }
+    assert_eq!(read.as_ref(), Some(want));
     let (edited, given) = (parse_sdp_body(edited).unwrap(), parse_sdp_body(given).unwrap());
     assert_eq!(edited.media.len(), given.media.len());
     let changed = edited.media.iter().zip(&given.media).filter(|(now, before)| now != before);
