@@ -298,7 +298,8 @@ impl Control {
             return;
         }
         match what {
-            Told::Notice(notice) => {
+            Told::Notice(notice, untaken) => {
+                drop(untaken);
                 let notice = self.noticed(notice);
                 self.outlet.inactive(notice, self.held.len());
             }

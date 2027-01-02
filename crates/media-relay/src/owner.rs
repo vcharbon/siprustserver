@@ -115,25 +115,45 @@ pub(crate) struct OwnerCounts {
 }
 
 /// What an owner tells the control task of the holding `incarnation` of
-/// `session`: once at most that it is idle, once at most that it ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// `session`: that it is idle, one such notice at most waiting to be taken, and
+/// once at most that it ended.
+#[derive(Debug)]
 pub(crate) struct OwnerEvent {
     pub(crate) session: SessionId,
     pub(crate) incarnation: u64,
     pub(crate) what: Told,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) enum Told {
-    /// The session raised its inactivity notice.
-    Notice(Notice),
+    /// The session raised an inactivity notice.
+    Notice(Notice, Untaken),
     /// A step for the session panicked, or a port of it receives no more: the
     /// owner holds it no more.
     Ended,
 }
 
+/// Held by a notice until the control task takes it.
+#[derive(Debug)]
+pub(crate) struct Untaken {
+    _place: Arc<()>,
+}
+
+/// The place a session has for one notice the control task has not taken.
+#[derive(Default)]
+struct NoticePlace(Arc<()>);
+
+impl NoticePlace {
+    /// The place, unless a notice waits in it.
+    fn take(&mut self) -> Option<Untaken> {
+        Arc::get_mut(&mut self.0)?;
+        Some(Untaken { _place: self.0.clone() })
+    }
+}
+
 struct Hosted {
     incarnation: u64,
+    notice_place: NoticePlace,
     /// Whether its notice waits for what was still to be sealed as it fell due.
     notice_waits: bool,
     ports: Vec<HostedPort>,
@@ -225,7 +245,8 @@ impl Owner {
         if !first && !self.hosted.contains_key(&session) {
             return false;
         }
-        let hosted = Hosted { incarnation, notice_waits: false, ports: Vec::new() };
+        let notice_place = NoticePlace::default();
+        let hosted = Hosted { incarnation, notice_place, notice_waits: false, ports: Vec::new() };
         self.hosted.entry(session).or_insert(hosted).ports.extend(owned.map(HostedPort::new));
         let now = self.since_origin(Instant::now());
         let opened = self.step(session, |media| {
@@ -337,7 +358,8 @@ impl Owner {
     /// Raise the notice of each session due now that is idle, once what waits
     /// at its ports is decided, for the ports' tasks to send. What is then still
     /// to be sealed is activity only if it is: the notice waits [`SEALED_WITHIN`]
-    /// for it, once, and not for what comes meanwhile.
+    /// for it, once, and not for what comes meanwhile. One that falls due while
+    /// the last is not taken yet is dropped.
     pub(crate) fn raise_due(&mut self) {
         let now = self.since_origin(Instant::now());
         for session in self.media.due(now) {
@@ -348,9 +370,12 @@ impl Owner {
                 continue;
             }
             let raised = self.step(session, |media| media.inactive(session, now)).ok().flatten();
-            let incarnation = self.hosted.get(&session).map(|hosted| hosted.incarnation);
-            if let (Some(notice), Some(incarnation)) = (raised, incarnation) {
-                self.tell(OwnerEvent { session, incarnation, what: Told::Notice(notice) });
+            let (Some(notice), Some(hosted)) = (raised, self.hosted.get_mut(&session)) else {
+                continue;
+            };
+            let incarnation = hosted.incarnation;
+            if let Some(untaken) = hosted.notice_place.take() {
+                self.tell(OwnerEvent { session, incarnation, what: Told::Notice(notice, untaken) });
             }
         }
     }

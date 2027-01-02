@@ -1,7 +1,8 @@
 //! Inactivity: the deadline index and the notices it raises.
 //!
-//! The index holds one instant per armed session, never later than the
-//! session's true deadline (its last activity plus the inactivity time): a
+//! The index holds one instant per session held, never later than the
+//! session's true deadline (the inactivity time after its last activity or its
+//! last notice, whichever is later): a
 //! forwarded datagram moves the session's last activity and leaves the index
 //! alone. A due entry is checked against the true deadline and armed again
 //! there when activity moved it, so a busy session costs the index nothing
@@ -68,24 +69,23 @@ impl MediaSessions {
     }
 
     /// The notice `session`, [due](Self::due) at `now`, raises: when its last
-    /// activity is the inactivity time or more before `now`, once. The
-    /// session stays held, and raises no other notice.
+    /// activity and its last notice are the inactivity time or more before
+    /// `now`. The session stays held, and is due again an inactivity time
+    /// after.
     pub fn inactive(&mut self, session: SessionId, now: Duration) -> Option<Notice> {
         let Some(held) = self.sessions.get_mut(&session) else {
             self.deadlines.disarm(session);
             return None;
         };
-        if held.notified {
-            self.deadlines.disarm(session);
-            return None;
-        }
-        let deadline = held.last_activity.saturating_add(self.config.inactivity());
+        let inactivity = self.config.inactivity();
+        let heard = held.notified_at.map_or(held.last_activity, |at| at.max(held.last_activity));
+        let deadline = heard.saturating_add(inactivity);
         if deadline > now {
             self.deadlines.arm(session, deadline);
             return None;
         }
-        held.notified = true;
-        self.deadlines.disarm(session);
+        held.notified_at = Some(now);
+        self.deadlines.arm(session, now.saturating_add(inactivity));
         Some(Notice::Inactive { session, idle_since: held.last_activity })
     }
 }

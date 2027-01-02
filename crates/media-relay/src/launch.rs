@@ -79,7 +79,7 @@ type OwnerRun = Pin<Box<dyn Future<Output = ()> + Send>>;
 ///
 /// The queues are bounded by the ranges. The owners' events have two places for
 /// each session held, and for the one a command opens: the control task takes
-/// every event before its next command, and a holding tells two at most.
+/// every event before its next command, and two of a holding wait at most.
 fn launch(
     net: Arc<dyn SignalingNetwork>,
     config: RelayConfig,

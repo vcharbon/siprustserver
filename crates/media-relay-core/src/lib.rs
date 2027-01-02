@@ -38,11 +38,12 @@
 //! and sends it RTCP whatever its direction (RFC 3264 §5.1). What a party
 //! sends against its own direction is forwarded as any other datagram.
 //!
-//! A session raises one [`Notice::Inactive`] and stays until it is released.
+//! A silent session raises a [`Notice::Inactive`] each inactivity time and stays
+//! until it is released.
 //! A notice is due when the relay forwarded no datagram of the session, RTP
 //! or RTCP, for the configured **inactivity** time. A datagram that arrives at the
 //! instant the notice is due may be forwarded after the notice was raised:
-//! the notice stands, and the session is notified once.
+//! the notice stands, and the datagram starts the inactivity time anew.
 //!
 //! Two states, neither of which reads the other. The [`Directory`] holds the
 //! ranges: which session holds which pairs, and the pair the next side takes.

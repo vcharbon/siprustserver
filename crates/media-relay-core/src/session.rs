@@ -152,13 +152,14 @@ pub(crate) struct Session {
     /// RTCP, the relay forwarded between its sides, sealed toward a secured
     /// one; it never goes back.
     pub(crate) last_activity: Duration,
-    pub(crate) notified: bool,
+    /// When its last inactivity notice was raised.
+    pub(crate) notified_at: Option<Duration>,
     pub(crate) security: Option<Box<Security>>,
 }
 
 impl Session {
     pub(crate) fn new(now: Duration) -> Self {
-        Self { a: None, b: None, last_activity: now, notified: false, security: None }
+        Self { a: None, b: None, last_activity: now, notified_at: None, security: None }
     }
 
     pub(crate) fn side_slot(&mut self, side: Side) -> &mut Option<SideState> {
@@ -173,7 +174,7 @@ impl Session {
             a: self.a.as_ref().map(SideState::report),
             b: self.b.as_ref().map(SideState::report),
             last_activity: self.last_activity,
-            notified: self.notified,
+            notified: self.notified_at.is_some(),
         }
     }
 }
@@ -192,8 +193,8 @@ pub struct SideReport {
 }
 
 /// What a session is at a query or a release: each allocated side, the
-/// instant of its last activity, and whether its inactivity notice was
-/// raised.
+/// instant of its last activity, and whether it ever raised an inactivity
+/// notice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionReport {
     pub a: Option<SideReport>,

@@ -1,12 +1,17 @@
 //! What the end of an owner, or its failing to start, costs; and that an owner
 //! of its own thread is watched.
 
+use std::future::poll_fn;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::task::Poll;
 use std::time::Duration;
 
 use media_relay_core::{Notice, SessionId, Side};
 use poll_watchdog::{schedstat, Watchdog};
+use sip_clock::testkit::advance_settled;
 use sip_net::BindUdpOpts;
 use sip_net_testkit::SimulatedSignalingNetwork;
 use tokio::task::JoinHandle;
@@ -54,6 +59,43 @@ async fn an_owner_that_dies_ends_the_relay_and_each_session_is_told_gone() {
         let rebind = net.bind_udp(BindUdpOpts::new(SocketAddr::new(RELAY_IP, port), 8)).await;
         assert!(rebind.is_ok(), "port {port} is free on the network");
     }
+}
+
+/// The control task stalls while its one session stays silent over more
+/// inactivity times than the owners' events have places: the owner leaves one
+/// notice, the relay serves once the task goes on, and the next notice comes
+/// an inactivity time after the last one due.
+#[tokio::test(start_paused = true)]
+async fn a_silent_session_leaves_a_stalled_control_task_one_notice() {
+    let start = |task: OwnerRun| {
+        tokio::spawn(task);
+        Ok(Handle::current())
+    };
+    let Launched { control, handle, mut notices } = launch(fabric(), config(), TWO, start);
+    let stalled = Arc::new(AtomicBool::new(false));
+    let stalls = stalled.clone();
+    tokio::spawn(async move {
+        let mut serving = pin!(control.run());
+        poll_fn(|cx| match stalls.load(Ordering::SeqCst) {
+            true => Poll::Pending,
+            false => serving.as_mut().poll(cx),
+        })
+        .await;
+    });
+    handle.open(SessionId(1), "call-1", Side::A).await.unwrap();
+
+    stalled.store(true, Ordering::SeqCst);
+    for _ in 0..20 {
+        advance_settled(Duration::from_secs(30)).await;
+    }
+    stalled.store(false, Ordering::SeqCst);
+    assert_eq!(handle.status().await.unwrap().counters.sessions, 1, "the relay serves");
+    let silent = Notice::Inactive { session: SessionId(1), idle_since: Duration::ZERO };
+    assert_eq!(notices.try_recv().map(|notice| notice.notice), Ok(silent));
+    assert!(notices.try_recv().is_err(), "one notice waited");
+    advance_settled(Duration::from_secs(30)).await;
+    assert_eq!(notices.try_recv().map(|notice| notice.notice), Ok(silent));
+    handle.close().await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]

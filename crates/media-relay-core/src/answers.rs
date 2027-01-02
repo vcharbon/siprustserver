@@ -141,8 +141,8 @@ pub enum Release {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Notice {
     /// The relay forwarded no datagram of `session` for the configured
-    /// inactivity time since `idle_since`. Raised once per session; the
-    /// session stays until it is released.
+    /// inactivity time since `idle_since`. Raised again each inactivity
+    /// time the session stays silent; it stays until it is released.
     Inactive { session: SessionId, idle_since: Duration },
     /// The relay let `session` go with no release from its controller: its
     /// pairs are free as a release frees them. Raised by the relay that
