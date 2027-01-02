@@ -632,6 +632,9 @@ Its command sequences are those of `rtpengine_ng::webrtc`.
 - **Order**: the answer to the WebRTC party's offer exists only once the daemon
   took that offer. A party that answers may start DTLS before its answer is
   stated, which the daemon fails for good: nothing here prevents it.
+- **Grant**: the plain side is stated again after the session's first
+  WebRTC party, whose reply tells whether the daemon kept the WebRTC side's port
+  and credentials; a later change shows at the next statement of the plain side.
 - **Later offers**: the same ICE credentials, a hold or a resume; new ones, an
   ICE restart; new ones with another fingerprint or `tls-id`, another party in
   the side's place. The plain side's port stays through each.

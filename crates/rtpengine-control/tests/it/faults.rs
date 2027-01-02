@@ -31,7 +31,8 @@ async fn a_lost_reply_is_answered_again_and_its_request_applied_once() {
         NEXT.offers(&mut session).await;
         bench.lose_replies(1);
         assert!(matches!(session.release().await, Ok(Ended::Released(_))));
-        let applied = ["offer", "offer", "answer", "answer", "query", "offer", "answer", "delete"];
+        let applied =
+            ["offer", "offer", "answer", "answer", "answer", "query", "offer", "answer", "delete"];
         assert_eq!(bench.applied(0), applied, "{place:?}");
         assert_eq!(bench.received(), applied.len() + 6);
         assert_eq!(bench.control.pending(), 0);
@@ -55,7 +56,7 @@ async fn a_silent_relay_ends_a_command_at_its_bound_and_its_retry_is_not_applied
         assert_eq!(state_plain(&mut session).await, Err(SILENT));
         bench.mute(&[]);
         assert_eq!(state_plain(&mut session).await, Ok(()));
-        assert_eq!(bench.applied(before), ["answer", "answer"]);
+        assert_eq!(bench.applied(before), ["answer", "answer", "answer"]);
     }
 }
 
@@ -152,6 +153,23 @@ async fn a_grant_the_relay_changes_leaves_the_session_its_release_alone() {
             assert_eq!(session.offering().map(|_| ()), Err(why));
             assert_eq!(bench.received(), sent);
             assert!(matches!(session.release().await, Ok(Ended::Released(_))));
+        }
+    }
+}
+
+/// The party is given no answer of a side the relay changed as the party was
+/// stated.
+#[tokio::test(start_paused = true)]
+async fn a_grant_changed_as_the_first_party_is_stated_gives_it_no_answer() {
+    for place in PLACES {
+        for is_plain_known in [false, true] {
+            let (bench, mut session) = Bench::opened(place).await;
+            if is_plain_known {
+                state_plain(&mut session).await.expect("taken");
+            }
+            bench.relay(|relay| relay.renumber(SESSION, place));
+            let found = session.party_offered(&PARTY.offer()).await.map(|_| ());
+            assert!(matches!(found, Err(SessionError::Changed(_))), "{found:?}");
         }
     }
 }

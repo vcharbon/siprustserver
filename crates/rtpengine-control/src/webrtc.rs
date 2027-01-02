@@ -137,6 +137,8 @@ pub struct WebrtcSession {
     granted: Granted,
     plain_at: SocketAddr,
     party: Option<Told>,
+    /// Whether the relay's grant was read again once a party was stated.
+    is_confirmed: bool,
     awaiting: Awaiting,
     plain: Option<(Stream, Learning)>,
     changed: Option<&'static str>,
@@ -210,6 +212,7 @@ impl WebrtcSession {
             granted,
             plain_at: SocketAddr::new(opening.plain, port),
             party: None,
+            is_confirmed: false,
             awaiting: Awaiting::Nothing,
             plain: None,
             changed: None,
@@ -316,11 +319,7 @@ impl WebrtcSession {
             return Err(SessionError::Restarting);
         }
         self.plain = Some((stream, learning));
-        let grant = self.restate_plain().await?;
-        if grant.ice != self.granted.ice {
-            return self.change("the ICE credentials of the WebRTC side");
-        }
-        Ok(())
+        self.confirm().await
     }
 
     /// What the session carried so far.
@@ -380,14 +379,28 @@ impl WebrtcSession {
         Ok(Told { association: before.association.saturating_add(1), ..stated })
     }
 
-    /// The party `told` stated by an `answer`.
+    /// The party `told` stated by an `answer`. After the session's first, the
+    /// plain side is stated again too, whose reply tells whether the relay's
+    /// grant to the WebRTC side outlived it.
     async fn state_party(&mut self, told: Told) -> Result<(), SessionError> {
         let sdp = self.description(&told, false);
         self.party = Some(told);
         self.awaiting = Awaiting::Statement;
         let request = Request::answer(&self.name, self.webrtc, &sdp, false).facing(Kind::Plain);
         self.stated(&request).await?;
+        if !self.is_confirmed {
+            self.confirm().await?;
+            self.is_confirmed = true;
+        }
         self.awaiting = Awaiting::Nothing;
+        Ok(())
+    }
+
+    /// The plain side stated again, the WebRTC side's grant the one held.
+    async fn confirm(&mut self) -> Result<(), SessionError> {
+        if self.restate_plain().await?.ice != self.granted.ice {
+            return self.change("the ICE credentials of the WebRTC side");
+        }
         Ok(())
     }
 
@@ -413,6 +426,7 @@ impl WebrtcSession {
         }
         let tls_id = std::mem::take(&mut self.granted.tls_id);
         self.granted = Granted { tls_id, ..grant };
+        self.is_confirmed = true;
         self.awaiting = Awaiting::Nothing;
         Ok(())
     }
