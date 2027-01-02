@@ -101,16 +101,28 @@ impl SideStatistics {
     /// The side took a datagram of `len` bytes at `now`: `kind` by its bytes,
     /// `plain` once opened.
     pub(crate) fn took(&mut self, kind: Demux, len: usize, plain: &[u8], now: Duration) {
-        let _ = (kind, len, plain, now);
+        match kind {
+            Demux::Rtcp => self.received_rtcp.add(len),
+            Demux::Rtp => {
+                if let Ok(packet) = RtpPacket::parse_opaque(plain) {
+                    self.heard(&packet, now);
+                }
+            }
+            Demux::Neither => {}
+        }
     }
 
     /// The side sends its party a datagram of `len` bytes, `kind` by its bytes.
     pub(crate) fn sends(&mut self, kind: Demux, len: usize) {
-        let _ = (kind, len);
+        if kind == Demux::Rtcp {
+            self.sent_rtcp.add(len);
+        }
     }
 
     /// The side is stated anew.
-    pub(crate) fn restated(&mut self) {}
+    pub(crate) fn restated(&mut self) {
+        self.followed.iter_mut().flatten().for_each(Followed::restated);
+    }
 
     fn heard(&mut self, packet: &RtpPacket<'_>, now: Duration) {
         let ssrc = packet.ssrc();

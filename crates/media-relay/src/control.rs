@@ -644,7 +644,15 @@ impl Control {
 /// Tell in `report` what the two ports of each of `sides` had no room for, by
 /// `overflowed`, a port after the other: nothing where one of the two is not known.
 fn tell_overflowed(report: &mut SessionReport, sides: &[Side], overflowed: &[Option<u64>]) {
-    let _ = (report, sides, overflowed);
+    for (side, ports) in sides.iter().zip(overflowed.chunks(2)) {
+        let told = match side {
+            Side::A => report.a.as_mut(),
+            Side::B => report.b.as_mut(),
+        };
+        if let Some(told) = told {
+            told.overflowed = ports.iter().copied().sum();
+        }
+    }
 }
 
 /// The answer of `owner` to `command`; an owner gone ends the relay.
