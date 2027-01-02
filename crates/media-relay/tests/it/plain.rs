@@ -39,6 +39,8 @@ pub struct Costs {
     pub send: Duration,
     /// A port whose bind takes a time of its own.
     pub bind: Option<(u16, Duration)>,
+    /// What each close of a port takes.
+    pub close: Duration,
     /// The address a send toward panics.
     pub panics_toward: Option<SocketAddr>,
     /// A port whose bind panics.
@@ -117,6 +119,9 @@ impl UdpEndpoint for CostlyEndpoint {
         self.inner.send_to(buf, dst).await
     }
     async fn close(&self) {
+        if !self.costs.close.is_zero() {
+            tokio::time::sleep(self.costs.close).await;
+        }
         self.inner.close().await
     }
     async fn recv(&self) -> Option<UdpPacket> {

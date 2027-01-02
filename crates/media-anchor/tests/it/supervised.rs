@@ -1,6 +1,6 @@
 //! A relay held by the process it serves in: when it ends its calls' worker is
-//! told of each session, its ports refuse what they are asked until the next
-//! runs, and they serve with that one then.
+//! told of each session, its ports open nothing until the next runs, what they are
+//! told of a session over is answered not held, and they serve with the next then.
 
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
@@ -13,7 +13,7 @@ use b2bua::anchor::{
     AnchorCommand, AnchorPort, AnchorSideId, Answer, Direction, Far, NoticeAddress, Open, Release,
     Renew, SideSecurity,
 };
-use media_anchor::{Figures, SupervisedRelay};
+use media_anchor::{Figures, RelayAnchor, Started, SupervisedRelay};
 use media_relay::RelayClosed;
 use media_relay_core::RelayConfig;
 use sip_clock::testkit::advance_settled;
@@ -27,8 +27,8 @@ use crate::scene::{ALICE_MEDIA, FIRST_PORT, PAIR, RELAY_IP};
 
 const NODE: &str = "192.0.2.1:5060";
 
-/// A network whose endpoints' counters panic while it `breaks`: the relay's
-/// control task, which reads them, dies of it.
+/// A network one of whose endpoints' counters panics, once it `breaks`, at the next
+/// reading: the relay's control task, which reads them, dies of it.
 struct Breaks {
     inner: SimulatedSignalingNetwork,
     breaks: Arc<AtomicBool>,
@@ -92,20 +92,35 @@ impl UdpEndpoint for Endpoint {
         self.inner.queue_max()
     }
     fn counters(&self) -> UdpEndpointCounters {
-        assert!(!self.breaks.load(Ordering::SeqCst), "the count made to panic");
+        assert!(!self.breaks.swap(false, Ordering::SeqCst), "the count made to panic");
         self.inner.counters()
     }
 }
 
-/// A relay of `pairs` pairs on a fabric whose `breaks` ends it at its next
-/// status.
-fn supervised(pairs: u16) -> (SupervisedRelay, Arc<AtomicBool>) {
+/// What starts a relay of `pairs` pairs on a fabric whose `breaks` ends the one that
+/// runs at its next status.
+fn breaking(pairs: u16) -> (impl FnMut() -> Started + Send + 'static, Arc<AtomicBool>) {
     let breaks = Arc::new(AtomicBool::new(false));
     let inner = SimulatedSignalingNetwork::new(1);
     let net: Arc<dyn SignalingNetwork> = Arc::new(Breaks { inner, breaks: breaks.clone() });
     let config = RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, Duration::from_secs(30)).unwrap();
-    let start = move || media_relay::spawn(net.clone(), config.clone());
+    (move || media_relay::spawn(net.clone(), config.clone()), breaks)
+}
+
+fn supervised(pairs: u16) -> (SupervisedRelay, Arc<AtomicBool>) {
+    let (start, breaks) = breaking(pairs);
     (SupervisedRelay::spawn(start), breaks)
+}
+
+/// `relay`, which holds a session, ends of `breaks`.
+async fn ends(relay: &SupervisedRelay, breaks: &AtomicBool) {
+    breaks.store(true, Ordering::SeqCst);
+    let run = relay.running().expect("it runs");
+    assert_eq!(run.status().await, Err(RelayClosed));
+}
+
+fn release(session: &str) -> AnchorCommand {
+    AnchorCommand::Release(Release::new(session))
 }
 
 fn facing_alice(session: &str) -> AnchorCommand {
@@ -123,11 +138,9 @@ async fn a_relay_that_ends_is_started_again_its_sessions_told_gone() {
         anchor.open(&Open::new(call, PAIR)).await.unwrap();
         assert_eq!(anchor.send(&facing_alice(call)).await, Ok(Answer::Taken));
     }
-    breaks.store(true, Ordering::SeqCst);
-    let first = relay.running().expect("it runs");
-    assert_eq!(first.status().await, Err(RelayClosed));
+    ends(&relay, &breaks).await;
+    assert_eq!(anchor.send(&release("two")).await, Ok(Answer::NotHeld), "as it ends");
     advance_settled(Duration::from_millis(900)).await;
-    breaks.store(false, Ordering::SeqCst);
 
     assert!(relay.running().is_none(), "none runs meanwhile");
     assert_eq!(relay.forwarder().forwarded(), 2, "the worker is told of each session");
@@ -139,7 +152,8 @@ async fn a_relay_that_ends_is_started_again_its_sessions_told_gone() {
         security: SideSecurity::Plain,
     };
     assert!(anchor.renew(&renew).await.is_err());
-    assert!(anchor.send(&facing_alice("one")).await.is_err(), "unreachable");
+    assert_eq!(anchor.send(&facing_alice("one")).await, Ok(Answer::NotHeld));
+    assert_eq!(anchor.send(&release("one")).await, Ok(Answer::NotHeld));
     assert!(anchor.list().await.is_err() && anchor.probe().await.is_err());
 
     advance_settled(Duration::from_millis(200)).await;
@@ -148,35 +162,103 @@ async fn a_relay_that_ends_is_started_again_its_sessions_told_gone() {
     let grant = anchor.open(&third).await.expect("the same port serves with the next relay");
     assert_eq!(grant.caller, SocketAddr::new(RELAY_IP, FIRST_PORT));
     assert_eq!(anchor.send(&facing_alice("one")).await, Ok(Answer::NotHeld));
-    let release = AnchorCommand::Release(Release::new("three"));
-    assert!(matches!(anchor.send(&release).await, Ok(Answer::Released(_))));
+    assert!(matches!(anchor.send(&release("three")).await, Ok(Answer::Released(_))));
 }
 
-/// A relay's figures are read at the rate asked, those of one that ended kept until
-/// the next is read.
+/// A release sent at any instant around the start of the next relay is answered not
+/// held, and a session of that relay is let be.
 #[tokio::test(start_paused = true)]
-async fn a_relays_figures_are_those_of_the_last_reading() {
+async fn a_release_of_a_session_over_is_not_held_as_the_next_relay_starts() {
+    let (relay, breaks) = supervised(8);
+    let anchor = relay.anchor(PAIR);
+    anchor.open(&Open::new("old", PAIR)).await.unwrap();
+    ends(&relay, &breaks).await;
+    let releasing = anchor.clone();
+    let releases = tokio::spawn(async move {
+        let mut answers = Vec::new();
+        for _ in 0..1_100 {
+            answers.push(releasing.send(&release("old")).await);
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        answers
+    });
+    advance_settled(Duration::from_millis(1_010)).await;
+    anchor.open(&Open::new("new", PAIR)).await.expect("the next relay serves");
+    advance_settled(Duration::from_millis(100)).await;
+
+    let answers = releases.await.unwrap();
+    assert!(answers.iter().all(|answer| *answer == Ok(Answer::NotHeld)), "{answers:?}");
+    assert!(matches!(anchor.send(&release("new")).await, Ok(Answer::Released(_))));
+}
+
+/// A relay no one starts again is out of reach once closed: its port cannot say what
+/// became of a session.
+#[tokio::test(start_paused = true)]
+async fn a_port_on_a_relay_not_supervised_is_unreachable_once_it_is_closed() {
+    let (mut start, _) = breaking(8);
+    let (relay, _notices) = start();
+    let anchor = RelayAnchor::new(relay.clone(), PAIR);
+    anchor.open(&Open::new("one", PAIR)).await.unwrap();
+    relay.close().await.unwrap();
+    for command in [facing_alice("one"), release("one")] {
+        assert!(anchor.send(&command).await.is_err(), "{command:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_that_fails_is_tried_again_and_is_no_restart() {
+    let (mut start, breaks) = breaking(8);
+    let mut starts = 0;
+    let relay = SupervisedRelay::spawn(move || {
+        starts += 1;
+        assert_ne!(starts, 2, "the start made to fail");
+        start()
+    });
+    relay.anchor(PAIR).open(&Open::new("one", PAIR)).await.unwrap();
+    ends(&relay, &breaks).await;
+    advance_settled(Duration::from_millis(1_500)).await;
+    assert!(relay.running().is_none());
+    assert_eq!(relay.restarts(), 0);
+    advance_settled(Duration::from_secs(1)).await;
+    assert!(relay.running().is_some());
+    assert_eq!(relay.restarts(), 1);
+}
+
+/// A relay's figures are read at the rate asked, and as it ends; what it counted is
+/// in those of each relay after it, what it held in none.
+#[tokio::test(start_paused = true)]
+async fn what_a_relay_counted_stays_and_what_it_held_goes_with_it() {
     const EVERY: Duration = Duration::from_secs(5);
     let (relay, breaks) = supervised(8);
     let config = RelayConfig::new(RELAY_IP, FIRST_PORT, 8, Duration::from_secs(30)).unwrap();
     let sampled = relay.sampled(EVERY, Figures::of(&config));
     let read = || {
-        let last = sampled.last();
-        (last.status.opened, last.interfaces.iter().map(|on| on.free_pairs).collect::<Vec<_>>())
+        let Figures { status, interfaces } = sampled.last().clone();
+        let counted = [status.opened, status.released, status.gone, status.panics];
+        let free: Vec<_> = interfaces.iter().map(|on| on.free_pairs).collect();
+        (counted, status.counters.sessions, free)
     };
-    assert_eq!(read(), (0, vec![8]), "before the first reading");
+    let anchor = relay.anchor(PAIR);
+    assert_eq!(read(), ([0; 4], 0, vec![8]), "before the first reading");
     advance_settled(Duration::from_millis(1)).await;
-    relay.anchor(PAIR).open(&Open::new("one", PAIR)).await.unwrap();
+    anchor.open(&Open::new("one", PAIR)).await.unwrap();
     advance_settled(EVERY - Duration::from_millis(2)).await;
-    assert_eq!(read(), (0, vec![8]), "no reading since");
+    assert_eq!(read(), ([0; 4], 0, vec![8]), "no reading since");
     advance_settled(Duration::from_millis(1)).await;
-    assert_eq!(read(), (1, vec![6]));
+    assert_eq!(read(), ([1, 0, 0, 0], 1, vec![6]));
 
-    breaks.store(true, Ordering::SeqCst);
+    anchor.open(&Open::new("two", PAIR)).await.unwrap();
+    assert!(matches!(anchor.send(&release("one")).await, Ok(Answer::Released(_))));
+    ends(&relay, &breaks).await;
+    advance_settled(Duration::from_millis(1)).await;
+    assert!(relay.running().is_none());
+    let over = ([2, 1, 1, 1], 0, vec![8]);
+    assert_eq!(read(), over, "what it counted since the last reading too");
+    advance_settled(Duration::from_secs(1)).await;
+    assert!(relay.running().is_some());
+    assert_eq!(read(), over, "the next holds nothing");
+
+    anchor.open(&Open::new("three", PAIR)).await.unwrap();
     advance_settled(EVERY).await;
-    breaks.store(false, Ordering::SeqCst);
-    assert!(relay.running().is_none(), "the reading ended it");
-    assert_eq!(read(), (1, vec![6]), "the last it gave");
-    advance_settled(EVERY).await;
-    assert_eq!(read(), (0, vec![8]), "the next relay's");
+    assert_eq!(read(), ([3, 1, 1, 1], 1, vec![6]));
 }

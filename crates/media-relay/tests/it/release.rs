@@ -9,6 +9,7 @@ use media_relay_core::{Release, SessionId, Side};
 use sip_net::BindUdpOpts;
 
 use crate::keyring::{on_both, Media};
+use crate::plain::{self, Costs, Plain};
 use crate::scene::{recorded, Scene, ALICE, BOB, FIRST_PORT, HOP, PAIRS, SESSION};
 
 on_both!(a_release_frees_the_ports_for_the_next_session);
@@ -52,4 +53,23 @@ async fn a_release_frees_the_ports_for_the_next_session(media: Media) {
     scene.h.advance(Duration::from_millis(1)).await;
     let report = scene.finish().await;
     assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);
+}
+
+/// A controller that gave up waiting for the answer of a release has its session let
+/// go all the same, once the relay comes to it.
+#[tokio::test(start_paused = true)]
+async fn a_release_given_up_is_applied_once_the_relay_goes_on() {
+    let held_up = Duration::from_secs(60);
+    let bind = Some((plain::FIRST_PORT + 2, held_up));
+    let scene = Plain::new(Costs { bind, ..Costs::default() });
+    scene.relay.open(SESSION, "given up", Side::A).await.unwrap();
+    let (binding, releasing) = (scene.relay.clone(), scene.relay.clone());
+    let opened = tokio::spawn(async move { binding.open(SessionId(2), "two", Side::A).await });
+    tokio::task::yield_now().await;
+    let given_up = tokio::time::timeout(Duration::from_secs(1), releasing.release(SESSION)).await;
+    assert!(given_up.is_err(), "no answer in time");
+
+    opened.await.unwrap().unwrap();
+    assert_eq!(scene.relay.query(SESSION).await.unwrap(), None);
+    assert_eq!(scene.relay.status().await.unwrap().released, 1);
 }

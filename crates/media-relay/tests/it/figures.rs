@@ -2,8 +2,9 @@
 //! when a session goes, whatever ends it.
 
 use std::num::NonZeroUsize;
+use std::time::Duration;
 
-use media_relay::{InterfaceStatus, RelayClosed};
+use media_relay::{AllocateFailure, InterfaceStatus, RelayClosed};
 use media_relay_core::{Notice, SessionId, Side, SideCounters};
 use sip_clock::testkit::advance_settled;
 
@@ -83,4 +84,25 @@ async fn a_panic_of_the_control_task_ends_the_relay_and_tells_each_session_gone(
     for port in FIRST_PORT..FIRST_PORT + 4 {
         assert!(scene.is_free(port).await, "port {port} is free on the network");
     }
+}
+
+/// What is asked of a relay that ends, or waited as it broke, is refused at once,
+/// however long its ports take to close.
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_breaks_answers_nothing_more_while_it_ends() {
+    let close = Duration::from_secs(1);
+    let costs = Costs { panics_counting: Some(FIRST_PORT), close, ..Costs::default() };
+    let mut scene = Plain::new(costs);
+    scene.relay.open(SessionId(1), "one", Side::A).await.unwrap();
+    let soon = Duration::from_millis(10);
+    let waited = tokio::time::timeout(soon, async {
+        tokio::join!(scene.relay.status(), scene.relay.names())
+    });
+    assert_eq!(waited.await, Ok((Err(RelayClosed), Err(RelayClosed))));
+    let opening = scene.relay.open(SessionId(2), "two", Side::A);
+    let refused = tokio::time::timeout(soon, opening).await.expect("no wait");
+    assert!(matches!(refused, Err(AllocateFailure::Closed(RelayClosed))), "{refused:?}");
+    assert!(scene.notices.try_recv().is_err(), "it has not ended");
+    let gone = scene.notices.recv().await.expect("then the session is told gone");
+    assert_eq!(gone.notice, Notice::Gone { session: SessionId(1) });
 }
