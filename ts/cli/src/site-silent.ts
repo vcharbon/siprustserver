@@ -7,7 +7,7 @@ import * as FetchHttpClient from "effect/unstable/http/FetchHttpClient"
 import * as HttpClient from "effect/unstable/http/HttpClient"
 import * as HttpClientResponse from "effect/unstable/http/HttpClientResponse"
 
-/** The line for the links under `site`; undefined where a site answers there, or where `site` is empty. */
+/** The line for the links under `site`, a site too slow told apart from none; undefined where one answers there, or where `site` is empty. */
 export const siteSilent = (site: string): Effect.Effect<string | undefined> =>
   site === ""
     ? Effect.succeed(undefined)
@@ -15,6 +15,8 @@ export const siteSilent = (site: string): Effect.Effect<string | undefined> =>
       Effect.flatMap(HttpClientResponse.filterStatusOk),
       Effect.timeout("1 second"),
       Effect.as(undefined),
+      Effect.catchTag("TimeoutError", () =>
+        Effect.succeed(`the site at ${site}, which the links name, did not answer within 1 s`)),
       Effect.orElseSucceed(() =>
         `no site answers at ${site}, which the links name: start one there, or open their paths on a site of the same store`
       ),
