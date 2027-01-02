@@ -142,6 +142,7 @@ mod misread_after_the_reclaim;
 mod new_call_acceptance;
 mod new_call_queue_headroom;
 mod new_call_replication_window;
+mod new_call_to_a_lost_worker;
 mod no_worker_reads_ready;
 mod not_ready_member_stays_pulled;
 mod offer_2xx_after_the_copy_ends;

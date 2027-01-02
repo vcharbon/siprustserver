@@ -1,0 +1,96 @@
+//! **A new call the proxy sends to a worker that is already lost.** Nobody is
+//! told of the loss: until its probe reads the worker dead, the proxy still
+//! places new calls there. The caller's Timer A copies reach the other owner
+//! the cookie names once the verdict fell. It holds no record of the call, so
+//! it dials nobody and answers the bare 503: the caller hears one final,
+//! nothing else, and the previous hop reroutes the call.
+//!
+//! Beyond the failover sweep: the sweep's cells lose a worker that holds the
+//! call; here the worker is lost before the call arrives.
+
+use std::time::Duration;
+
+use b2bua::repl::SyncLevel;
+use failover_harness::cluster::{Cluster, ClusterRecipe};
+use failover_harness::sweep::{ALICE, BOB};
+use failover_harness::Incident;
+use sip_proxy::health::HealthProbeConfig;
+
+use crate::call_terminate_on_backup::OFFER;
+use crate::unwritten_invite_of_a_dead_primary::{
+    assert_bare, finals_to, responses_to, retransmit_until_a_final, TIMER_B,
+};
+
+/// How the worker is lost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lost {
+    /// Its process dies, its machine lives.
+    Process,
+    /// Its machine falls silent with it.
+    Machine,
+}
+
+/// A caller that names the proxy in a Route of her own (RFC 3261 §8.1.2), its
+/// outbound proxy, or not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Preloads {
+    Nothing,
+    TheProxy,
+}
+
+/// The silence of a caller whose first INVITE left `before` the proxy's dead
+/// verdict on the lost worker it goes to, from that INVITE to the bare 503,
+/// the one response she hears. Nobody is dialled and no worker keeps anything.
+async fn silence_before_the_503(lost: Lost, before: Duration, preloads: Preloads) -> Duration {
+    let name = format!("new-call-to-a-lost-worker-{lost:?}-{preloads:?}-{}", before.as_millis());
+    let verdict = HealthProbeConfig::default().verdict_within();
+    let recipe = ClusterRecipe::routing_to(BOB.parse().expect("bob's address"));
+    let mut cluster = Cluster::start_at(&name, &recipe, SyncLevel::Applied).await;
+    let alice = cluster.fh.agent("alice", ALICE).await;
+    let bob = cluster.fh.agent("bob", BOB).await;
+    let placement = cluster.place_next_call(&alice, "b1");
+    cluster.fh.strike(Incident::PrimaryKilledUnannounced);
+    match lost {
+        Lost::Process => cluster.kill_unannounced(&placement.primary),
+        Lost::Machine => cluster.vanish(&placement),
+    }
+    cluster.fh.advance(verdict - before).await;
+
+    let mut invite = alice.invite(&bob).with_sdp(OFFER).through(cluster.proxy.addr());
+    if preloads == Preloads::TheProxy {
+        invite = invite.with_header("Route", &format!("<sip:{};lr>", cluster.proxy.addr()));
+    }
+    let mut call = invite.send().await;
+    let reads_dead = Some((before, placement.primary.as_str()));
+    retransmit_until_a_final(&cluster, &call, &alice, reads_dead).await;
+    let (status, answered_at) = finals_to(&cluster, &alice)
+        .first()
+        .copied()
+        .unwrap_or_else(|| panic!("[{name}] the caller heard no final before her Timer B"));
+    assert_eq!(status, 503, "[{name}] the living worker refuses the call");
+    let sent = cluster.fh.sip_entries().iter().find(|e| e.from == alice.addr()).map(|e| e.sent_ms);
+    let silence = Duration::from_millis(answered_at - sent.expect("her first INVITE"));
+    assert_bare(&call.expect(503).await);
+    let responses = responses_to(&cluster, &alice);
+    assert!(responses.iter().all(|(status, _)| *status == 503), "[{name}] {responses:?}");
+
+    cluster.fh.linger_peers(&[&alice, &bob], TIMER_B).await;
+    assert!(!cluster.fh.sip_entries().iter().any(|e| e.to == bob.addr()), "no callee dialled");
+    let backup = cluster.node(&placement.backup);
+    assert!(backup.memory_clean() && backup.transactions() == 0, "[{name}] nothing is kept");
+    assert!(backup.cdr_records().is_empty(), "[{name}] no call was born: no CDR");
+    cluster.fh.assert_sip_rfc_clean(&name);
+    cluster.fh.tear_down().await;
+    silence
+}
+
+/// The Route names the proxy the INVITE goes to and carries no cookie: her
+/// copies follow the verdict as with no Route, and the answer comes as soon.
+#[tokio::test(start_paused = true)]
+async fn a_preloaded_route_to_the_proxy_delays_no_answer() {
+    for before in [Duration::from_millis(200), Duration::from_millis(3_000)] {
+        let plain = silence_before_the_503(Lost::Process, before, Preloads::Nothing).await;
+        let routed = silence_before_the_503(Lost::Process, before, Preloads::TheProxy).await;
+        assert_eq!(routed, plain, "the first INVITE left {before:?} before the verdict");
+    }
+}

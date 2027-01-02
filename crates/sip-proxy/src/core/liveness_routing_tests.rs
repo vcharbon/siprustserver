@@ -289,3 +289,23 @@ async fn a_retransmitted_initial_invite_follows_its_minted_cookie_once_its_worke
     f.registry.set_health(primary_id, WorkerHealth::Dead);
     assert_eq!(f.core.route_request_from(&invite, src()).await.target, backup, "dead: the backup");
 }
+
+/// A caller's INVITE that preloads a plain Route to the proxy carries no
+/// cookie: its retransmission goes by the one the proxy minted, as with no
+/// Route. To its first copy's worker while alive, else to the other owner,
+/// else nowhere, dropped and counted.
+#[tokio::test]
+async fn a_retransmitted_invite_with_a_plain_preloaded_route_follows_the_minted_cookie() {
+    let f = fixture().await;
+    let invite = initial("INVITE", &format!("Route: <sip:{PROXY_VIP}:5060;lr>\r\n"));
+    let first = f.core.route_request_from(&invite, src()).await.target;
+    let (primary_id, backup_id, backup) =
+        if first == w1() { ("w1", "w2", w2()) } else { ("w2", "w1", w1()) };
+    f.registry.set_acceptance(primary_id, Acceptance::Refuse);
+    assert_eq!(f.core.route_request_from(&invite, src()).await.target, first, "alive: repeated");
+    f.registry.set_health(primary_id, WorkerHealth::Dead);
+    assert_eq!(f.core.route_request_from(&invite, src()).await.target, backup, "dead: the backup");
+    f.registry.set_health(backup_id, WorkerHealth::Dead);
+    assert_eq!(f.core.route_request_from(&invite, src()).await.target, None, "none alive");
+    assert_eq!(f.metrics.no_target_dropped_count(NoTargetDrop::Initial), 1);
+}
