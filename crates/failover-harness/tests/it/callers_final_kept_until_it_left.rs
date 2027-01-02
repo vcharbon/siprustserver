@@ -9,6 +9,7 @@
 //!   bob 180 · his ring limit expired, the treatment answers · bob ─487─▶ P     her 480 queued
 //!   bob 486, his failure treatment asked · alice ─CANCEL─▶ P     that turn's own 487
 //!        each: S applies the last turn's write · ✗ P is lost, her final unsent
+//!   bob 486, treated, her 486 queued · alice ─CANCEL─▶ P ─487─▶ alice · ✗ P · S ─486─▶ alice
 //! ```
 //!
 //! The timing axes: each replication frame takes 20 ms each way, so the crossing
@@ -34,7 +35,8 @@ use b2bua::repl::SyncLevel;
 use failover_harness::cluster::{Cluster, ClusterRecipe};
 use failover_harness::sweep::{ALICE, BOB};
 use failover_harness::{
-    assert_call_fully_released, total_cdrs_for, HeldTurn, Placement, TurnAt, TurnPoint,
+    assert_call_fully_released, total_cdrs_for, HeldTurn, Incident, Placement, Tier, TurnAt,
+    TurnPoint,
 };
 use scenario_harness::{Agent, ClientInvite, ServerTxn};
 use sip_message::{sniff, Method};
@@ -260,5 +262,30 @@ async fn a_487_of_the_turn_that_ends_the_call_reaches_the_caller() {
     s.call.expect(487).await;
     s.her_cancel_goes_again().await;
     cancel.expect(200).await;
+    s.ends(1..=2).await;
+}
+
+/// His refusal, treated, is queued as her 486 when she hangs up. Her CANCEL
+/// takes that transaction's final at once, a 487. The primary dies before the
+/// backup hears of it, which sends the 486 it holds: a second refusal to her
+/// completed INVITE, which she acknowledges again (RFC 3261 §17.1.1.2).
+#[tokio::test(start_paused = true)]
+async fn a_caller_refused_as_she_cancels_may_get_a_second_refusal_from_the_backup() {
+    let mut s = Ringing::start("second-refusal").await;
+    s.uas.respond(486, "Busy Here").await;
+    s.bob.receive("ACK").await;
+    let treated = s.arm(1, TurnPoint::Applied);
+    let held = treated.await.expect("the backup applies the treatment's turn");
+    s.call.cancel().await.expect(200).await;
+    s.call.expect(487).await;
+    assert_eq!(s.finals_to_her_invite(), [487], "her 486 is still queued");
+    s.cluster.kill(&s.placement.primary, &s.placement.backup);
+    s.cluster.fh.strike(Incident::PrimaryKilled);
+    held.release();
+
+    s.cluster.fh.advance(SETTLED).await;
+    assert_eq!(s.finals_to_her_invite(), [487, 486]);
+    s.call.expect(486).await;
+    assert_eq!(s.cluster.fh.tier(), Some(Tier::Guaranteed));
     s.ends(1..=2).await;
 }
