@@ -19,9 +19,10 @@ clear forwards what is no RTP as before.
   counted as such, since loss may hide there.
 - **A restart and a change of source lose nothing.** An outage of 3,000 packets cannot be told from a
   restart, and shows as one.
-- **A packet behind the highest is an old one first**, up to 3,000 numbers, where appendix A.1 has two in
-  a row restart the source past 100: a burst held back would read as a restart, and the stream's return
-  as loss. The last 512 numbers are remembered, one farther being a copy. The source did start again once
+- **A packet behind the highest is an old one first**, where appendix A.1 has two in a row restart the
+  source past 100: a burst held back would read as a restart, and the stream's return as loss. That holds
+  for the last 512 numbers, which are remembered. One farther, to 3,000, stays lost and counts as a copy,
+  and a burst of them reads as a restart. The source did start again once
   32 numbers it already went through came with none past its highest, the first of them 100 behind or
   more: the run is then counted as its own numbering. These figures are provisional.
 - **A gap that leads back to the numbering left is another restart**, not loss: one from 100 numbers or more
