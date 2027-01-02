@@ -155,3 +155,21 @@ fn a_step_past_a_second_is_no_jitter() {
     let moved = leaping(8_000, 0).unwrap();
     assert_eq!((moved.highest_us, moved.steps), (62_500, 7));
 }
+
+/// 31 old packets in a row, then 32 and the numbering goes on: that is told for a
+/// restart, and for another.
+#[test]
+fn a_restart_is_told_at_its_32nd_number() {
+    let old = |last| numbers((1..=300).chain(150..=last).chain(301..=400));
+    assert_eq!(old(180), Numbers { duplicated: 31, ..taken(400) });
+    assert_eq!(old(181), Numbers { restarts: 2, ..taken(432) });
+}
+
+/// After a restart 200 behind, a gap that ends 4 numbers past the end of the numbering
+/// left takes it back, and one number on is loss.
+#[test]
+fn a_numbering_is_taken_back_4_numbers_past_its_end_at_most() {
+    let gap_to = |n| numbers((1..=2_000).chain(1_801..=1_900).chain(n..=2_050));
+    assert_eq!(gap_to(2_004), Numbers { restarts: 2, ..taken(2_147) });
+    assert_eq!(gap_to(2_005), Numbers { lost: 104, restarts: 1, ..taken(2_250) });
+}
