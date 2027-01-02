@@ -1,7 +1,7 @@
 //! What a context keeps of the master key it runs under: all but its sources.
 
 use crate::budget::Budget;
-use crate::identity::Identity;
+use crate::identity::KeyIdentity;
 use crate::key::{MasterKey, OtherKey, RekeyError, MAX_KEYS};
 use crate::mki::Mki;
 use crate::refusal::Refusal;
@@ -13,9 +13,9 @@ pub(crate) struct Session {
     pub(crate) transforms: Transforms,
     pub(crate) budget: Budget,
     mki: Option<Mki>,
-    identity: Identity,
+    identity: KeyIdentity,
     /// The keys the session ran under before this one.
-    retired: Vec<Identity>,
+    retired: Vec<KeyIdentity>,
 }
 
 impl Session {
@@ -24,7 +24,7 @@ impl Session {
             suite: key.suite(),
             transforms: Transforms::derive(key),
             budget: Budget::new(key.lifetime()),
-            identity: Identity::of(key),
+            identity: KeyIdentity::of(key),
             retired: Vec::new(),
             mki: key.mki().cloned(),
         }
@@ -46,6 +46,14 @@ impl Session {
         Ok(Self { retired, ..new })
     }
 
+    /// [`rekeyed`](Self::rekeyed), told of this key alone of those before.
+    pub(crate) fn succeeded(&self, key: &MasterKey) -> Result<Self, RekeyError> {
+        if self.holds(key) {
+            return Err(RekeyError::SameKey);
+        }
+        Ok(Self::open(key))
+    }
+
     /// Takes the MKI and the lifetime `key` states, once it is the key held.
     pub(crate) fn restated(&mut self, key: &MasterKey) -> Result<(), OtherKey> {
         if !self.holds(key) {
@@ -57,7 +65,7 @@ impl Session {
     }
 
     pub(crate) fn holds(&self, key: &MasterKey) -> bool {
-        self.identity == Identity::of(key)
+        self.identity == KeyIdentity::of(key)
     }
 
     /// The octets of the key's MKI, none when it states none.

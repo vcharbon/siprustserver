@@ -100,6 +100,14 @@ impl Unprotector {
         Ok(Self { session, sources: self.sources.silenced(Received::under_a_new_key) })
     }
 
+    /// [`rekeyed`](Self::rekeyed) for a session of any number of keys, whose
+    /// caller tells `key` from those before this one's
+    /// ([`KeyIdentity`](crate::KeyIdentity)). This one's own is refused.
+    pub fn succeeded(&self, key: impl Borrow<MasterKey>) -> Result<Self, RekeyError> {
+        let session = self.session.succeeded(key.borrow())?;
+        Ok(Self { session, sources: self.sources.silenced(Received::under_a_new_key) })
+    }
+
     /// Takes the key this context runs under as a new description states it, with
     /// another MKI or lifetime. Those two alone change: every counter, every
     /// number used and every packet counted stays, so a lifetime already spent

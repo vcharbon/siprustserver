@@ -1,7 +1,9 @@
 //! What the keys a session ran under before leave to the one it runs under:
 //! their sources' places and counters, and the refusal of each as a new key.
 
-use srtp::{MasterKey, Protector, Refusal, RekeyError, Suite, Unprotector, MAX_KEYS};
+use srtp::{
+    KeyIdentity, MasterKey, Mki, Protector, Refusal, RekeyError, Suite, Unprotector, MAX_KEYS,
+};
 
 use crate::common::{
     ends, key, one_source, protected_rtcp, protected_rtp, rtcp, rtp, sources, unprotected_rtcp,
@@ -226,4 +228,40 @@ fn a_source_carried_at_counter_0_is_found_past_its_rollover() {
         let packet = packet_after(suite, 2, A, &[65_500, 65_535], 14);
         assert_eq!(unprotected_rtp(&mut receiver, &packet), Ok(rtp(A, 14)), "{suite:?}");
     }
+}
+
+/// A receiver whose caller tells the keys apart runs under any number of them,
+/// its source's counter going on; its own key is refused.
+#[test]
+fn a_receiver_that_is_succeeded_has_no_last_key() {
+    for suite in Suite::ALL {
+        let mut receiver = Unprotector::new(nth(suite, 0), one_source());
+        let mut sender = Protector::new(nth(suite, 0), one_source());
+        for seq in OVER_TWO_ROLLOVERS {
+            let packet = protected_rtp(&mut sender, &rtp(A, seq)).expect("protected");
+            unprotected_rtp(&mut receiver, &packet).expect("taken");
+        }
+        for n in 1..=100 {
+            let same = receiver.succeeded(nth(suite, n - 1)).map(|_| ());
+            assert_eq!(same, Err(RekeyError::SameKey));
+            receiver = receiver.succeeded(nth(suite, n)).expect("one more key");
+        }
+        let packet = packet_after(suite, 100, A, &OVER_TWO_ROLLOVERS, 10_001);
+        assert_eq!(unprotected_rtp(&mut receiver, &packet), Ok(rtp(A, 10_001)), "{suite:?}");
+    }
+}
+
+/// An identity is its key's, whatever is stated beside the key, and no other's.
+#[test]
+fn an_identity_tells_a_key_from_every_other() {
+    for suite in Suite::ALL {
+        let own = KeyIdentity::of(&nth(suite, 1));
+        let named = nth(suite, 1).with_mki(Mki::new(&[9]).expect("an MKI"));
+        assert_eq!(own, KeyIdentity::of(&named));
+        assert_ne!(own, KeyIdentity::of(&nth(suite, 2)));
+        assert_eq!(format!("{own:?}"), "KeyIdentity { .. }");
+    }
+    let [one, other] =
+        [Suite::AeadAes128Gcm, Suite::AesCm128HmacSha1_80].map(|suite| nth(suite, 1));
+    assert_ne!(KeyIdentity::of(&one), KeyIdentity::of(&other));
 }

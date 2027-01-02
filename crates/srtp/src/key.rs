@@ -4,7 +4,7 @@ use core::fmt;
 
 use zeroize::Zeroizing;
 
-use crate::identity::Identity;
+use crate::identity::KeyIdentity;
 use crate::mki::Mki;
 use crate::suite::Suite;
 
@@ -112,7 +112,7 @@ impl MasterKey {
     /// Whether `other` has this suite, key and salt, whatever lifetime and MKI
     /// are stated beside either; told in constant time.
     pub fn is_same_key(&self, other: &Self) -> bool {
-        Identity::of(self) == Identity::of(other)
+        KeyIdentity::of(self) == KeyIdentity::of(other)
     }
 
     pub fn suite(&self) -> Suite {

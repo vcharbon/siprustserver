@@ -82,6 +82,7 @@ mod transform;
 mod unprotect;
 
 pub use budget::PacketsLeft;
+pub use identity::KeyIdentity;
 pub use index::{REPLAY_WINDOW, SHORT_WINDOW};
 pub use key::{KeyLengthError, Lifetime, MasterKey, OtherKey, RekeyError, MAX_KEYS};
 pub use mki::Mki;
