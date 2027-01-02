@@ -3015,6 +3015,7 @@ dependencies = [
  "alloc-counter",
  "proptest",
  "thiserror 2.0.21",
+ "wire-mutations",
 ]
 
 [[package]]

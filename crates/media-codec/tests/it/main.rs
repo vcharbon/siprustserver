@@ -5,4 +5,5 @@ mod description;
 mod g722;
 mod half_band;
 mod law_map;
+mod no_panic_lane;
 mod sounds;

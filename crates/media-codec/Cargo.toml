@@ -21,3 +21,4 @@ thiserror = { workspace = true }
 [dev-dependencies]
 alloc-counter = { path = "../alloc-counter" }
 proptest = { workspace = true }
+wire-mutations = { path = "../wire-mutations" }
