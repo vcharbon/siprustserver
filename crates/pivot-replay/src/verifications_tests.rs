@@ -105,6 +105,18 @@ fn a_gate_not_checked_keeps_its_reason_and_the_verdict_through_a_charge_and_the_
     assert_eq!(lines[2].detail, None);
 }
 
+/// A gate unanswered as its cell lands says in the file where its answer will be.
+#[test]
+fn a_pending_gate_names_the_result_store_its_answer_goes_to() {
+    let dir = cell("pending");
+    let verdict = RunVerdict::ok("case", "lane");
+    declare(&dir, &verdict, &[(RECORDS, Standing::Pending)], &TABLE).unwrap();
+    let lines = written(&dir);
+    assert_eq!(answers(&lines)[1], "records records-judge Pending");
+    let said = lines[1].message.clone().unwrap_or_default();
+    assert!(said.contains("is in the result store"), "{said}");
+}
+
 /// A reference left uncompared qualifies its gate's pass and stands beside
 /// it, informative, under the gate's source; the batch's end settles a
 /// pending gate and leaves an answered one as it is.

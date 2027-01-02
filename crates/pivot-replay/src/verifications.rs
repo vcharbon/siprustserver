@@ -50,6 +50,11 @@ pub const CALL: &str = "call";
 /// The interpreter's line of a leg claimed by arrival in place of its position claim.
 pub const CLAIM: &str = "claim";
 
+/// What a `pending` line says: the cell landed before its answer, which the
+/// file may never hold.
+pub const PENDING_SAID: &str = "not answered as the cell landed: an answer given since is in the \
+     result store, not always in verifications.json";
+
 /// The source of the `call` and `claim` lines.
 const INTERPRETER: &str = "interpreter";
 
@@ -257,7 +262,7 @@ impl Writer<'_> {
     /// the gate has one and it was not.
     fn uncharged(&self, gate: &str, standing: &Standing, reference: Option<&str>) -> Line {
         match standing {
-            Standing::Pending => self.bare(gate, Answer::Pending, None),
+            Standing::Pending => self.bare(gate, Answer::Pending, Some(PENDING_SAID.into())),
             Standing::Unchecked(why) => self.bare(gate, Answer::NotCheckable, Some(why.clone())),
             Standing::NotChecked(why) => self.bare(gate, Answer::NotChecked, Some(why.clone())),
             Standing::Judged => self.bare(
