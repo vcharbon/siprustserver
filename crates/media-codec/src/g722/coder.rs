@@ -1,5 +1,10 @@
 //! G.722 as a codec.
 
+use super::band::Band;
+use super::qmf::{limited, Join, Split};
+use super::tables::{
+    high_codeword, high_level, low_codeword, low_core, low_output, HIGH_DECISION, LOW_DECISIONS,
+};
 use crate::codec::{
     Codec, DecodeError, Decoder, EncodeError, Encoder, Kind, Malformed, Params, Rate, Rates,
     Stated, Unsupported,
@@ -48,16 +53,24 @@ impl Codec for G722 {
     }
 }
 
-/// The receiving end, silent.
-struct Receiver;
+/// The two sub-bands at the receiving end.
+struct Receiver {
+    low: Band,
+    high: Band,
+    join: Join,
+}
 
 impl Receiver {
     const fn new() -> Self {
-        Self
+        Self { low: Band::low(), high: Band::high(), join: Join::new() }
     }
 
-    fn take(&mut self, _octet: u8) -> [i16; 2] {
-        [0; 2]
+    fn take(&mut self, octet: u8) -> [i16; 2] {
+        let finer = self.low.at_scale(low_output(octet));
+        let low = limited(self.low.predicted().saturating_add(finer));
+        self.low.adapt(low_core(octet));
+        let high = limited(self.high.adapt(high_level(octet >> 6)));
+        self.join.join(low, high)
     }
 }
 
@@ -96,17 +109,48 @@ impl Decoder for G722Decoder {
     }
 }
 
-/// The sending end, silent.
-struct Sender;
+/// The two sub-bands at the sending end.
+struct Sender {
+    split: Split,
+    low: Band,
+    high: Band,
+}
 
 impl Sender {
     const fn new() -> Self {
-        Self
+        Self { split: Split::new(), low: Band::low(), high: Band::high() }
     }
 
-    fn octet(&mut self, _pair: [i16; 2]) -> u8 {
-        0
+    fn octet(&mut self, pair: [i16; 2]) -> u8 {
+        let [low, high] = self.split.split(pair);
+        let low = quantized_low(&self.low, low);
+        let high = quantized_high(&self.high, high);
+        self.low.adapt(low_core(low));
+        self.high.adapt(high_level(high));
+        (high << 6) | low
     }
+}
+
+/// The sign of what `sample` differs from its prediction by, and the
+/// magnitude, one less where it is negative.
+fn difference(band: &Band, sample: i16) -> (bool, i16) {
+    let difference = sample.saturating_sub(band.predicted());
+    (difference < 0, if difference < 0 { !difference } else { difference })
+}
+
+/// QUANTL: the last interval whose lower decision level the magnitude meets;
+/// the levels rise, at any scale.
+fn quantized_low(band: &Band, sample: i16) -> u8 {
+    let (negative, magnitude) = difference(band, sample);
+    let below = LOW_DECISIONS.partition_point(|level| magnitude >= band.at_scale(*level));
+    low_codeword(negative, u8::try_from(below).unwrap_or(0).saturating_add(1))
+}
+
+/// QUANTH.
+fn quantized_high(band: &Band, sample: i16) -> u8 {
+    let (negative, magnitude) = difference(band, sample);
+    let interval = if magnitude >= band.at_scale(HIGH_DECISION) { 2 } else { 1 };
+    high_codeword(negative, interval)
 }
 
 impl Encoder for Sender {
