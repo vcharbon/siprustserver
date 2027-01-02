@@ -24,5 +24,7 @@ mod secured;
 mod source;
 mod statistics;
 mod statistics_of_sources;
+mod statistics_property;
+mod statistics_taken_back;
 mod support;
 mod unusable_address;

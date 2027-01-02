@@ -177,7 +177,31 @@ fn a_release_tells_the_answer_the_interfaces_and_the_directions() {
         event(CdrEventType::Answer, 70),
         event(CdrEventType::Answer, 95),
     ]);
+    *call.a_leg.invite_final_sent_mut() = Some(200);
     assert_eq!(Release::of(&call), Release { answered_at: Some(70), ..unanswered });
+}
+
+/// A callee's 2xx that crossed the CANCEL of its leg, or that the caller's own CANCEL
+/// overtook, answered no caller. The leg that did after the first one's has the
+/// instant.
+#[test]
+fn a_release_tells_no_answer_the_caller_never_had() {
+    let event = |timestamp, reason: Option<&str>| CdrEvent {
+        event_type: CdrEventType::Answer,
+        timestamp,
+        leg_id: "b-1".into(),
+        status_code: Some(200),
+        reason: reason.map(str::to_owned),
+        decision_ordinal: 1,
+    };
+    let mut call = owed();
+    call.cdr_events.push(event(70, Some("cancel_crossing")));
+    assert_eq!(Release::of(&call).answered_at, None, "the callee's alone");
+    *call.a_leg.invite_final_sent_mut() = Some(487);
+    call.cdr_events.push(event(95, None));
+    assert_eq!(Release::of(&call).answered_at, None, "the caller had 487");
+    *call.a_leg.invite_final_sent_mut() = Some(200);
+    assert_eq!(Release::of(&call).answered_at, Some(95));
 }
 
 /// The creation write's slot, holding no grant, owes the release by the

@@ -5,6 +5,7 @@ mod admission;
 mod altered_path;
 mod basic_call;
 mod before_answer;
+mod cancelled;
 mod capture;
 mod core_slot;
 mod discarded_turn;

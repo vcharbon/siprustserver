@@ -125,6 +125,14 @@ fn ssrcs_that_may_not_be_all_tell_no_rtp() {
     assert_eq!(caller(&reply_of(&[stream("RTP", 50, 9)], &[])), Heard::default());
 }
 
+/// A stranger the relay refused has an SSRC listed, of no packet.
+#[test]
+fn an_ssrc_of_no_packet_is_no_source_of_the_party() {
+    let ssrcs = [ssrc(1, 20, &[]), ssrc(901, 0, &[]), ssrc(902, 0, &[])];
+    let heard = caller(&reply_of(&[stream("RTP", 20, 9)], &ssrcs));
+    assert_eq!(heard.rtp, rtp(&[(1, 20)]));
+}
+
 #[test]
 fn what_the_party_reported_is_the_mean_of_its_ssrcs_by_their_samples() {
     let ssrcs = [ssrc(1, 20, &quality(25, 20, 6, 3)), ssrc(2, 30, &quality(1, 8, 2, 3))];
