@@ -136,6 +136,7 @@ impl UdpEndpoint for HandPort {
     fn try_recv(&self) -> Option<UdpPacket> {
         let taken = self.queue.poll();
         if taken.is_some() {
+            assert_ne!(self.ways.panics_reading, Some(self.at.port()), "the read made to panic");
             self.kept.read_from.lock().unwrap().push(self.at.port());
         }
         taken

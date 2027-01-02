@@ -1,16 +1,19 @@
-//! A panic met by one port's task outside its endpoint's calls ends that
-//! port's session, on an owner of its own thread too, and leaves the owner's
-//! other ports served.
+//! A read that panics ends its port's session, on an owner of its own thread
+//! too and where a statement makes the read, and leaves the owner's other
+//! ports served.
 
 use std::time::Duration;
 
-use media_relay_core::{Notice, SessionId};
+use media_relay_core::{FarAddress, Notice, SessionId, Side};
 
 use crate::by_hand::{Hands, Ways};
 use crate::keyring::{on_both, Media};
 use crate::plain::FIRST_PORT;
 
-on_both!(a_port_task_that_panics_leaves_its_owners_other_ports_served);
+on_both!(
+    a_port_task_that_panics_leaves_its_owners_other_ports_served,
+    a_statement_whose_read_panics_ends_its_session_alone,
+);
 on_both!(
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     so_it_does_on_an_owner_of_its_own_thread
@@ -53,4 +56,25 @@ async fn a_port_task_that_panics_leaves_its_owners_other_ports_served(media: Med
 
 async fn so_it_does_on_an_owner_of_its_own_thread(media: Media) {
     a_port_panics_beside_others(media).await;
+}
+
+/// The port gives nothing to its task, so the statement reads what waits.
+async fn a_statement_whose_read_panics_ends_its_session_alone(media: Media) {
+    let port = Some(FIRST_PORT);
+    let ways = Ways { media, unawaited: port, panics_reading: port, ..Ways::default() };
+    let mut hands = Hands::new(ways);
+    let (a, _) = hands.call(DOOMED, [ALICE, BOB]).await;
+    let (other_a, _) = hands.call(OTHER, [CAROL, DAVE]).await;
+    hands.put(a.rtp, ALICE, 0);
+    let stated = hands.state(DOOMED, Side::A, FarAddress::new(CAROL.parse().unwrap())).await;
+    assert!(stated.is_err(), "{stated:?}");
+    let gone = tokio::time::timeout(Duration::from_secs(5), hands.notices.recv()).await;
+    assert_eq!(gone.unwrap().unwrap().notice, Notice::Gone { session: DOOMED });
+
+    hands.put(other_a.rtp, CAROL, 1);
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert_eq!(hands.sent().len(), 1);
+    let status = hands.relay.status().await.unwrap();
+    assert_eq!((status.panics, status.counters.sessions), (1, 1));
+    hands.relay.close().await.unwrap();
 }
