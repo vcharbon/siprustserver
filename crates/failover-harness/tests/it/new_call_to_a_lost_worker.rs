@@ -15,12 +15,14 @@ use std::time::Duration;
 use b2bua::repl::SyncLevel;
 use failover_harness::cluster::{Cluster, ClusterRecipe};
 use failover_harness::sweep::{ALICE, BOB};
-use failover_harness::Incident;
+use failover_harness::{Incident, WorkerHealth};
+use scenario_harness::callflow::hangup;
 use sip_proxy::health::HealthProbeConfig;
 
-use crate::call_terminate_on_backup::OFFER;
+use crate::call_terminate_on_backup::{ANSWER, OFFER};
 use crate::unwritten_invite_of_a_dead_primary::{
-    assert_bare, finals_to, first_invite_reaching, responses_to, retransmit_until_a_final, TIMER_B,
+    assert_bare, finals_to, first_invite_reaching, responses_to, retransmit_until_a_final, T1,
+    TIMER_B,
 };
 
 /// The most the harness sends a caller's copy behind its Timer A.
@@ -137,4 +139,73 @@ async fn a_dead_process_is_told_from_a_silent_machine_by_its_refused_connect() {
             assert!(heard.waited >= due - copy && heard.waited < due - copy + HOPS, "{case}");
         }
     }
+}
+
+/// How many callers' new calls wait in one dead worker's silence.
+const CALLERS: u16 = 12;
+/// The pace of the connects a burst shares, the replication's backoff floor.
+const CONNECT_PACE: Duration = Duration::from_millis(100);
+
+/// Twelve callers, 20 ms apart, ahead of one verdict: each hears the 503 one
+/// shared connect behind her own copy's receipt, and a call the living worker
+/// is asked meanwhile rings its callee as with none of them.
+#[tokio::test(start_paused = true)]
+async fn a_burst_to_a_dead_process_is_refused_at_once_and_delays_no_other_call() {
+    let name = "a-burst-to-a-dead-process";
+    let recipe = ClusterRecipe::routing_to(BOB.parse().expect("bob's address"));
+    let mut cluster = Cluster::start_at(name, &recipe, SyncLevel::Applied).await;
+    let bob = cluster.fh.agent("bob", BOB).await;
+    let mut callers = Vec::new();
+    for n in 0..CALLERS {
+        let (name, at) = (format!("caller{n}"), format!("127.0.0.1:{}", 5200 + n));
+        callers.push(cluster.fh.agent(&name, &at).await);
+    }
+    let served = cluster.fh.agent("alice", ALICE).await;
+    cluster.fh.strike(Incident::PrimaryKilledUnannounced);
+    cluster.kill_unannounced("b1");
+    let mut calls = Vec::new();
+    for caller in &callers {
+        cluster.place_next_call(caller, "b1");
+        let invite = caller.invite(&bob).with_sdp(OFFER).through(cluster.proxy.addr());
+        calls.push(invite.send().await);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    cluster.proxy.set_health("b1", WorkerHealth::Dead);
+    tokio::time::sleep(T1 - Duration::from_millis(20) * u32::from(CALLERS)).await;
+    let mut copies = Vec::new();
+    for (n, call) in calls.iter().enumerate() {
+        copies.push(cluster.fh.now_ms() as u64);
+        call.retransmit().await;
+        if n == calls.len() / 2 {
+            cluster.place_next_call(&served, "b2");
+            let invite = served.invite(&bob).with_sdp(OFFER).through(cluster.proxy.addr());
+            let asked = tokio::time::Instant::now();
+            let mut call = invite.send().await;
+            let mut uas = bob.receive("INVITE").await;
+            assert!(asked.elapsed() <= HOPS, "[{name}] rang in {:?}", asked.elapsed());
+            uas.respond(200, "OK").with_sdp(ANSWER).await;
+            call.expect(200).await;
+            let mut dialog = call.ack().await;
+            bob.receive("ACK").await;
+            hangup(&mut dialog, &bob).await;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(CONNECT_PACE + HOPS).await;
+    for (caller, sent) in callers.iter().zip(copies) {
+        let finals = finals_to(&cluster, caller);
+        let heard = finals.first().map(|(status, at)| (*status, at - sent));
+        let most = (CONNECT_PACE + HOPS).as_millis() as u64;
+        assert!(heard.is_some_and(|(s, after)| s == 503 && after <= most), "[{name}] {heard:?}");
+    }
+    for call in &mut calls {
+        assert_bare(&call.expect(503).await);
+    }
+    let parties: Vec<_> = callers.iter().chain([&served, &bob]).collect();
+    cluster.fh.linger_peers(&parties, TIMER_B).await;
+    let to_bob = cluster.fh.sip_entries().into_iter().filter(|e| e.to == bob.addr());
+    let rung = to_bob.filter(|e| e.opens_with("INVITE ")).count();
+    assert_eq!(rung, 1, "[{name}] the callee rings for the call served alone");
+    cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }

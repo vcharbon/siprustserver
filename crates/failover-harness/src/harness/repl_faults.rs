@@ -22,9 +22,10 @@ impl FailoverHarness {
     /// stream between them — the ones their pullers already opened, and any they
     /// try to open while the cut lasts. The fabric attributes each stream to
     /// the node that opened it (at `connect`, through the node's own handle)
-    /// and holds delivery on the owner pair; a connect across the cut is
-    /// refused, so a reconnect from a fresh ephemeral local does not slip
-    /// through and the puller never reads the peer as reached. A held
+    /// and holds delivery on the owner pair; a connect across the cut
+    /// fails as one whose packets are dropped, never as one refused: a
+    /// reconnect from a fresh ephemeral local does not slip through, the
+    /// puller never reads the peer as reached, nor its process as gone. A held
     /// direction buffers in order and flushes on [`heal`](Self::heal). Names
     /// each ordinal's current incarnation. Marker.
     pub fn partition(&mut self, a: &str, b: &str) {

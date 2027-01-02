@@ -49,7 +49,7 @@ impl super::FailoverHarness {
 
     /// The recorded replication network of the node listening at `listen_addr`:
     /// its own handle on the fabric. A stream it opens is attributed to its
-    /// listen address at `connect`, so a partition refuses the connect rather
+    /// listen address at `connect`, so a partition fails the connect rather
     /// than holding a stream the puller counts as reached, and an elder
     /// incarnation beside its replacement keeps its own streams. A reboot keeps
     /// the handle: it listens where the incarnation it replaces did.

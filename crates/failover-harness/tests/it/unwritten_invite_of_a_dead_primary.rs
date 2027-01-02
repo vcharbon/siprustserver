@@ -4,10 +4,11 @@
 //! the backup, and the caller holds no answer. The proxy places the caller's
 //! Timer A copies at the cookie's backup once it reads the primary dead. The
 //! backup holds no record of the call, so it cannot place the copy without
-//! dialling a second call; it answers the copy the bare 503 once the
-//! primary's death is confirmed there and the start bound of its receipt of
-//! the copy passed: the caller hears a final from the living worker that
-//! received her INVITE, not silence until her Timer B (RFC 3261 §17.1.1.2),
+//! dialling a second call; it answers the copy the bare 503 as soon as the
+//! dead primary's address refuses a connect, or, where it answers nothing or
+//! the primary left the set and no connect is made, once the start bound of
+//! its receipt of the copy passed: the caller hears a final from the living
+//! worker that received her INVITE, not silence until her Timer B (RFC 3261 §17.1.1.2),
 //! and the previous hop reroutes the call. No callee is dialled, no call is
 //! born, and nothing is left behind: the limiter admit the primary took,
 //! which no copy learnt of, is freed by its lease.
@@ -51,10 +52,12 @@ pub(crate) const T1: Duration = Duration::from_millis(500);
 /// RFC 3261 Timer B (64·T1): the caller's INVITE transaction times out.
 pub(crate) const TIMER_B: Duration = Duration::from_millis(32_000);
 /// How long after a copy first reaches the backup the caller's final may
-/// arrive: the start bound the backup waits out from its receipt of the copy
-/// (the primary may start the call until then), and the round trip to the
-/// caller.
-const FAST: Duration = Duration::from_millis(4_100);
+/// arrive: the refused connect to a killed member, and the hops to her.
+const AT_ONCE: Duration = Duration::from_millis(20);
+/// [`AT_ONCE`] where no connect is made to the primary or none is answered:
+/// the start bound the backup waits out from its receipt of the copy (the
+/// primary may start the call until then), and the hops to her.
+const PAST_THE_START_BOUND: Duration = Duration::from_millis(4_100);
 /// How long the routing decision takes: the primary dies before it answers.
 const DECISION_DELAY: Duration = Duration::from_secs(1);
 
@@ -72,7 +75,7 @@ async fn an_unannounced_dead_primarys_unwritten_invite_draws_the_bare_503_from_t
 /// How the primary dies.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kill {
-    /// The proxy and the backup are told at once.
+    /// The proxy and the backup are told at once, its endpoint leaving the set.
     Announced,
     /// Nobody is told: the proxy's probe reads it dead at its verdict.
     Unannounced,
@@ -95,16 +98,16 @@ async fn unwritten_invite_of_a_dead_primary(name: &str, kill: Kill) {
         .expect("the armed turn is handed over");
     assert_eq!(held.node, placement.primary, "[{name}] the first turn is the primary's");
     assert!(responses_to(&cluster, &alice).is_empty(), "[{name}] the caller heard nothing yet");
-    let probe_reads_dead = match kill {
+    let (probe_reads_dead, within) = match kill {
         Kill::Announced => {
             cluster.fh.strike(Incident::PrimaryKilled);
             cluster.kill(&placement.primary, &placement.backup);
-            None
+            (None, PAST_THE_START_BOUND)
         }
         Kill::Unannounced => {
             cluster.fh.strike(Incident::PrimaryKilledUnannounced);
             cluster.kill_unannounced(&placement.primary);
-            Some(HealthProbeConfig::default().verdict_within())
+            (Some(HealthProbeConfig::default().verdict_within()), AT_ONCE)
         }
     };
     held.release();
@@ -120,7 +123,7 @@ async fn unwritten_invite_of_a_dead_primary(name: &str, kill: Kill) {
         .unwrap_or_else(|| panic!("[{name}] the caller heard no final before her Timer B"));
     assert_eq!(status, 503, "[{name}] the backup refuses the copy");
     let waited = Duration::from_millis(answered_at.saturating_sub(first_copy));
-    assert!(waited <= FAST, "[{name}] the 503 came {waited:?} after the copy reached the backup");
+    assert!(waited <= within, "[{name}] the 503 came {waited:?} after the copy reached the backup");
     assert_bare(&call.expect(503).await);
     let responses = responses_to(&cluster, &alice);
     let only_the_503 = responses.iter().all(|(status, _)| *status == 503);
@@ -178,8 +181,9 @@ async fn a_copy_within_the_last_heard_window_of_a_primary_read_dead_is_held_then
     let finals = finals_to(&cluster, &alice);
     let answered = finals.first().copied();
     assert!(
-        answered.is_some_and(|(status, at)| status == 503 && at <= first_copy + FAST.as_millis() as u64),
-        "[{name}] the first copy is answered the bare 503 within {FAST:?}: {finals:?}"
+        answered.is_some_and(|(status, at)| status == 503
+            && at <= first_copy + PAST_THE_START_BOUND.as_millis() as u64),
+        "[{name}] the first copy is answered the bare 503 past the bound: {finals:?}"
     );
     assert_bare(&call.expect(503).await);
     let refused = backup.metrics().new_calls().rejected(Refusal::PrimaryDead, Class::Normal);
