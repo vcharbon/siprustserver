@@ -225,78 +225,7 @@ fn a_facing_advert(
 /// the CORE rules they displace, and each always consumes.
 pub fn promote_pem_rules() -> Vec<RuleDefinition> {
     vec![
-        // ── Rule 1: promote-183-pem (beats relay-provisional by layer) ───────
-        rule(
-            "promote-183-pem",
-            &[],
-            Match::response().method("INVITE").status_code(183).direction(Direction::FromB).filter(
-                |ctx| {
-                    // A promotion answers the caller: none once her INVITE
-                    // transaction carries its final (RFC 3261 §17.2.1), nor
-                    // from a leg with no relay peer — either 183 is absorbed.
-                    if !promote_pem_active(ctx) || promoted(ctx) || shown_to_no_one(ctx) {
-                        return false;
-                    }
-                    match ctx.response() {
-                        Some(r) => r.sdp().is_some() && has_p_early_media(r),
-                        None => false,
-                    }
-                },
-            ),
-            |ctx| {
-                let resp = ctx.response()?;
-                let leg = ctx.source_leg_id.to_string();
-                let promoted_sdp = resp.sdp().unwrap_or_default();
-
-                // 183 → 200 OK on the wire toward Alice: drop Require/RSeq and
-                // the RFC 5009 early-media authorization (the promoted answer is
-                // final media, not authorized early media), stamp Allow +
-                // Supported, keep the SDP. RelayFirstBare180 already mints the
-                // a-facing tag + fronts the callee dialog; here we relay as a 200
-                // carrying the body, so we mint the tag via the relay path's
-                // reliable-1xx tracking instead and pre-seed by reusing the
-                // default a-dialog tag continuity.
-                let transform = MessageTransform {
-                    status: Some(200),
-                    reason: Some("OK".to_string()),
-                    drop_body: false,
-                    drop_description: false,
-                    remove_headers: vec![
-                        HeaderName::Require,
-                        HeaderName::RSeq,
-                        HeaderName::PEarlyMedia,
-                    ],
-                    add_headers: a_facing_advert(
-                        ctx.call.features(),
-                        SentMessage::response(200, "INVITE", true),
-                        resp.headers(),
-                    ),
-                };
-
-                // The relayed 200 confirms Alice's dialog, so her ACK and
-                // in-dialog flow see a confirmed UAS dialog; b is still early.
-                let mut actions = vec![
-                    RuleAction::RelayToPeer { transform },
-                    RuleAction::AddCdrEvent {
-                        event_type: CdrEventType::Provisional,
-                        leg_id: leg.clone(),
-                        status_code: Some(200),
-                        reason: Some(PROMOTED.to_string()),
-                    },
-                ];
-                actions.push(RuleAction::SetPromotePem {
-                    state: Some(PromotePemState {
-                        promoted: true,
-                        promoted_sdp: promoted_sdp.to_vec(),
-                        window_open: true,
-                        resync_reinvite_cseq: None,
-                        caller_answer: None,
-                        pending_resync: None,
-                    }),
-                });
-                ok(actions)
-            },
-        ),
+        promote_183_pem(),
         // ── Rule 2: suppress-post-promote-18x (beats relay-provisional) ──────
         rule(
             "suppress-post-promote-18x",
@@ -395,55 +324,7 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
         ),
         resync_on_a_ack(),
         resync_on_update_final(),
-        // ── Rule 4: resync-reinvite-response (from-a INVITE response) ────────
-        rule(
-            "promote-resync-reinvite-response",
-            &[],
-            Match::response().method("INVITE").direction(Direction::FromA).filter(|ctx| {
-                let expected = ctx.call.promote_pem_state().and_then(|s| s.resync_reinvite_cseq);
-                match (ctx.response(), expected) {
-                    (Some(r), Some(c)) => answers_resync(ctx, r, c),
-                    _ => false,
-                }
-            }),
-            |ctx| {
-                let resp = ctx.response()?;
-                // Provisional — keep waiting; consume with no effects.
-                if resp.status() < 200 {
-                    return ok(vec![]);
-                }
-                if resp.status() < 300 {
-                    let mut actions = vec![
-                        RuleAction::AckLeg { leg_id: "a".to_string(), body: None },
-                        RuleAction::AddCdrEvent {
-                            event_type: CdrEventType::Answer,
-                            leg_id: "a".to_string(),
-                            status_code: Some(resp.status() as i64),
-                            reason: Some("promote-pem-to-200:resync-success".to_string()),
-                        },
-                        RuleAction::SetPromotePem { state: None },
-                    ];
-                    actions.extend(pending_reinvite::a_realign_freed_by_own_invite(ctx));
-                    return ok(actions);
-                }
-                // 3xx-6xx — Alice and Bob disagree on SDP. BYE both with Reason.
-                let reason = reason_header(resp.status(), resp.reason());
-                ok(vec![
-                    RuleAction::AddCdrEvent {
-                        event_type: CdrEventType::Reject,
-                        leg_id: "a".to_string(),
-                        status_code: Some(resp.status() as i64),
-                        reason: Some(format!("promote-pem-to-200:resync-failed:{reason}")),
-                    },
-                    RuleAction::SetPromotePem { state: None },
-                    RuleAction::BeginTermination {
-                        reason: Some(reason),
-                        cause: TerminationCause::RemoteFinal,
-                        by_leg: Some("a".to_string()),
-                    },
-                ])
-            },
-        ),
+        promote_resync_reinvite_response(),
         // ── Rule 5: reject A re-INVITE/UPDATE during window → 491, or the §14.2 /
         // RFC 3311 §5.2 refusal where an offer of alice's is open ─────────────
         rule(
@@ -537,6 +418,124 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
             },
         ),
     ]
+}
+
+/// `promote-183-pem` — the first 183 that holds a session description and states
+/// early media becomes the caller's 200, without `Require`, `RSeq` and
+/// `P-Early-Media`; her dialog is confirmed, the callee's stays early. None once
+/// her INVITE transaction carries its final (RFC 3261 §17.2.1), nor from a leg
+/// with no relay peer: that 183 is absorbed.
+fn promote_183_pem() -> RuleDefinition {
+    rule(
+        "promote-183-pem",
+        &[],
+        Match::response().method("INVITE").status_code(183).direction(Direction::FromB).filter(
+            |ctx| {
+                if !promote_pem_active(ctx) || promoted(ctx) || shown_to_no_one(ctx) {
+                    return false;
+                }
+                match ctx.response() {
+                    Some(r) => r.sdp().is_some() && has_p_early_media(r),
+                    None => false,
+                }
+            },
+        ),
+        |ctx| {
+            let resp = ctx.response()?;
+            let leg = ctx.source_leg_id.to_string();
+            let promoted_sdp = resp.sdp().unwrap_or_default();
+
+            let transform = MessageTransform {
+                status: Some(200),
+                reason: Some("OK".to_string()),
+                drop_body: false,
+                drop_description: false,
+                remove_headers: vec![
+                    HeaderName::Require,
+                    HeaderName::RSeq,
+                    HeaderName::PEarlyMedia,
+                ],
+                add_headers: a_facing_advert(
+                    ctx.call.features(),
+                    SentMessage::response(200, "INVITE", true),
+                    resp.headers(),
+                ),
+            };
+
+            let mut actions = vec![
+                RuleAction::RelayToPeer { transform },
+                RuleAction::AddCdrEvent {
+                    event_type: CdrEventType::Provisional,
+                    leg_id: leg.clone(),
+                    status_code: Some(200),
+                    reason: Some(PROMOTED.to_string()),
+                },
+            ];
+            actions.push(RuleAction::SetPromotePem {
+                state: Some(PromotePemState {
+                    promoted: true,
+                    promoted_sdp: promoted_sdp.to_vec(),
+                    window_open: true,
+                    resync_reinvite_cseq: None,
+                    caller_answer: None,
+                    pending_resync: None,
+                }),
+            });
+            ok(actions)
+        },
+    )
+}
+
+/// `promote-resync-reinvite-response` — the caller's answer to the resync: a 2xx is
+/// acknowledged and the call goes on; refused, the two disagree on the session and
+/// both legs end.
+fn promote_resync_reinvite_response() -> RuleDefinition {
+    rule(
+        "promote-resync-reinvite-response",
+        &[],
+        Match::response().method("INVITE").direction(Direction::FromA).filter(|ctx| {
+            let expected = ctx.call.promote_pem_state().and_then(|s| s.resync_reinvite_cseq);
+            match (ctx.response(), expected) {
+                (Some(r), Some(c)) => answers_resync(ctx, r, c),
+                _ => false,
+            }
+        }),
+        |ctx| {
+            let resp = ctx.response()?;
+            if resp.status() < 200 {
+                return ok(vec![]);
+            }
+            if resp.status() < 300 {
+                let mut actions = vec![
+                    RuleAction::AckLeg { leg_id: "a".to_string(), body: None },
+                    RuleAction::AddCdrEvent {
+                        event_type: CdrEventType::Answer,
+                        leg_id: "a".to_string(),
+                        status_code: Some(resp.status() as i64),
+                        reason: Some("promote-pem-to-200:resync-success".to_string()),
+                    },
+                    RuleAction::SetPromotePem { state: None },
+                ];
+                actions.extend(pending_reinvite::a_realign_freed_by_own_invite(ctx));
+                return ok(actions);
+            }
+            let reason = reason_header(resp.status(), resp.reason());
+            ok(vec![
+                RuleAction::AddCdrEvent {
+                    event_type: CdrEventType::Reject,
+                    leg_id: "a".to_string(),
+                    status_code: Some(resp.status() as i64),
+                    reason: Some(format!("promote-pem-to-200:resync-failed:{reason}")),
+                },
+                RuleAction::SetPromotePem { state: None },
+                RuleAction::BeginTermination {
+                    reason: Some(reason),
+                    cause: TerminationCause::RemoteFinal,
+                    by_leg: Some("a".to_string()),
+                },
+            ])
+        },
+    )
 }
 
 /// `promote-b-no-answer` — the ring deadline of a callee whose promoted early
