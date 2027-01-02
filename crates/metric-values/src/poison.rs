@@ -1,5 +1,5 @@
-//! The crate's named lock (ADR-0051 §7): every [`crate::OpenRows`] takes its
-//! rows under `open_rows`, and a poisoned one is recovered and counted
+//! The crate's named lock (ADR-0051 §7): every [`crate::OpenRows`] and
+//! [`crate::OpenDurations`] takes its rows under `open_rows`, and a poisoned one is recovered and counted
 //! (`metric_values_poisoned_lock_recoveries_total{lock}`).
 
 use std::sync::{Mutex, MutexGuard};
