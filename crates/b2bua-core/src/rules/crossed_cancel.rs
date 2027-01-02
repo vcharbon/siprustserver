@@ -12,10 +12,6 @@ use sip_message::SipHeader;
 use super::stated_headers;
 use crate::config::B2buaConfig;
 
-/// The reason the rule `cancel-200-crossing` gives the CDR's event of the 2xx, an
-/// answer of the callee's alone, and of that BYE.
-pub(crate) const CANCEL_CROSSING: &str = "cancel_crossing";
-
 /// The `Reason` lines (RFC 3326 §2) of that BYE on `leg`: the ones the CANCEL this
 /// stack sent its INVITE carried; where it sent none or it stated none, the
 /// deployment's default own cause, whatever ended the call, a CANCEL stating no

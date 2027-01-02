@@ -13,13 +13,15 @@ use call::{Call, CdrEvent, CdrEventType};
 use serde::{Deserialize, Serialize};
 use sip_message::SdpDirection;
 
-use crate::rules::crossed_cancel::CANCEL_CROSSING;
-
 use super::{anchor_of, session_name, AnchorSideId};
 
 mod security;
 
 pub use security::{FarKeys, FarSecurity, KeyRef};
+
+/// The reason the rule `cancel-200-crossing` gives the CDR's event of its 2xx, an
+/// answer of the callee's alone.
+const CANCEL_CROSSING: &str = "cancel_crossing";
 
 /// A field reserved for a later relay feature: always `None`, since no
 /// value of it exists.
