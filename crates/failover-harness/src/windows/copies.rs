@@ -86,7 +86,8 @@ pub(super) fn non_2xx_after_another_final(i: usize, capture: &CaptureIndex) -> b
 
 /// Whether the final at index `i` of `capture` is a second refusal to a caller
 /// whose first INVITE of the call a refusal of another status completed at or
-/// before `opened_at`, the kill. A caller any 2xx answered is none.
+/// before `opened_at`, the kill, and who sent a CANCEL of it before `i`. A
+/// caller any 2xx answered is none.
 pub(super) fn second_refusal_of_a_refused_setup(
     i: usize,
     capture: &CaptureIndex,
@@ -95,15 +96,16 @@ pub(super) fn second_refusal_of_a_refused_setup(
     let Some(resp) = capture.message(i).filter(|m| is_invite_non_2xx(m)) else { return false };
     let refused = |r: &Captured| is_invite_non_2xx(r) && r.status() != resp.status();
     let accepted = |r: &Captured| r.status().is_some_and(|s| (200..300).contains(&s));
-    let opens_the_call = |m: &Captured| {
-        m.method() == Some(&Method::Invite)
+    let of_the_setup = |m: &Captured, method: Method| {
+        m.method() == Some(&method)
             && m.to_tag.is_none()
             && m.cseq == resp.cseq
             && m.call_id == resp.call_id
     };
     answered_before(capture, i, opened_at, resp, None, refused)
         && !answered_before(capture, i, u64::MAX, resp, None, accepted)
-        && capture.before(i).any(|(_, _, m)| opens_the_call(m))
+        && capture.before(i).any(|(_, _, m)| of_the_setup(m, Method::Invite))
+        && capture.before(i).any(|(_, _, m)| of_the_setup(m, Method::Cancel))
 }
 
 /// Whether the BYE at index `i` of `capture` re-uses the CSeq number of

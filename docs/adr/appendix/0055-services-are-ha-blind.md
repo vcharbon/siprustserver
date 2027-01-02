@@ -1101,9 +1101,9 @@ the re-anchor deadband of each other.
     served before it, 64·T1 before the BYE or more: any other BYE of an early
     dialog keeps the finding;
   - `W-kill-second-refusal`, a kill of the primary, in every tier: the
-    refusal the copy holds for a caller whose setup the dead primary had
-    refused with another status. A caller any 2xx answered, a re-INVITE and a
-    provisional keep the finding;
+    refusal the copy holds for a caller who cancelled her setup and whom the
+    dead primary had refused with another status. A caller who sent no CANCEL
+    or whom any 2xx answered, a re-INVITE and a provisional keep the finding;
   - `W-stale-after-final`, a kill of the primary, a stall past the cap then
     a kill, and a split, healed or not, in the Degraded tier: a copy's
     provisional or non-2xx after the final the other owner sent the caller,

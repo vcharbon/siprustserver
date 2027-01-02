@@ -96,8 +96,9 @@ pub static TABLE: &[Row] = &[
         id: "W-kill-second-refusal",
         tier: Tier::Guaranteed,
         opens: Opens::any(PRIMARY_KILLS),
-        covers: "the refusal the copy holds for a caller whose setup the dead primary had refused \
-                 with another status, which her completed INVITE acknowledges again",
+        covers: "the refusal the copy holds for a caller who cancelled her setup and whom the \
+                 dead primary had refused with another status, which her completed INVITE \
+                 acknowledges again",
         kind: Kind::Rfc {
             rules: &[RULE_TAKEN_FINAL],
             once_per_dialog: false,
