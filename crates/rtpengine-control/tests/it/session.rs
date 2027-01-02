@@ -59,8 +59,14 @@ async fn a_party_that_answers_takes_either_role() {
             assert_eq!(offer.setup, Setup::ActPass);
             assert!(offer.tls_id.is_some() && offer.bundled);
             assert_eq!(offer.mid.as_deref(), Some(offering.mid()));
+            assert_eq!(offer.candidates, [], "the relay knows no certificate yet");
+            assert_eq!(offer.options, ["trickle"]);
             let party = Endpoint { setup, ..PARTY };
-            session.party_answered(&party.answer()).await.expect("taken");
+            let candidates = session.party_answered(&party.answer()).await.expect("taken");
+            assert_eq!(candidates.len(), 1);
+            let again = session.offering().expect("an offer");
+            let again = again.write(&formats(), SdpDirection::SendRecv);
+            assert_eq!(read_offer(&again).expect("an offer that reads").candidates, candidates);
             state_plain(&mut session).await.expect("taken");
             let fingerprint = party.fingerprint();
             assert!(bench.relay(|relay| relay.handshake(SESSION, place, &fingerprint)));
@@ -174,7 +180,7 @@ async fn a_description_not_served_is_refused_with_nothing_sent() {
             assert_eq!(answer, refused(why));
         }
         let restarted = Endpoint { ufrag: "nExT", setup: "active", ..PARTY };
-        let answer = session.party_answered(&restarted.answer()).await;
+        let answer = session.party_answered(&restarted.answer()).await.map(|_| ());
         assert_eq!(answer, refused(Unserved::RestartInAnswer));
         assert_eq!(bench.received(), sent);
         PARTY.offers(&mut session).await;

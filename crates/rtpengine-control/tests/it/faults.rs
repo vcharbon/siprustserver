@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use rtpengine_control::{Ended, NoReply, SessionError};
 use rtpengine_ng::{Direction, Learning};
+use sip_message::sdp_webrtc::read_offer;
 use sip_message::SdpDirection;
 
 use crate::bench::{plain, state_plain, Bench, PLACES, SESSION};
@@ -57,6 +58,23 @@ async fn a_silent_relay_ends_a_command_at_its_bound_and_its_retry_is_not_applied
         bench.mute(&[]);
         assert_eq!(state_plain(&mut session).await, Ok(()));
         assert_eq!(bench.applied(before), ["answer", "answer", "answer"]);
+    }
+}
+
+/// A party whose answer the relay did not acknowledge is offered no candidate
+/// still, and gets them by its answer given again.
+#[tokio::test(start_paused = true)]
+async fn an_answer_unacknowledged_gives_its_party_no_candidate() {
+    for place in PLACES {
+        let (bench, mut session) = Bench::opened(place).await;
+        let answer = Endpoint { setup: "active", ..PARTY }.answer();
+        bench.mute(&["answer"]);
+        assert_eq!(session.party_answered(&answer).await, Err(SILENT));
+        let offer = session.offering().expect("an offer");
+        let offer = offer.write(&formats(), SdpDirection::SendRecv);
+        assert_eq!(read_offer(&offer).expect("an offer that reads").candidates, []);
+        bench.mute(&[]);
+        assert_eq!(session.party_answered(&answer).await.expect("taken").len(), 1);
     }
 }
 

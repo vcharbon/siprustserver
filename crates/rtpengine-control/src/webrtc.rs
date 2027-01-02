@@ -3,11 +3,14 @@
 //! states.
 //!
 //! What a host writes to the WebRTC party comes from this session alone, and
-//! in one order: the answer to an offer is an [`Answering`], which
+//! in one order, so that the party cannot start DTLS before the relay knows its
+//! certificate: the relay fails for good a handshake that comes first. The
+//! answer to an offer is an [`Answering`], which
 //! [`WebrtcSession::party_offered`] gives once the relay took the party's
-//! description, so the party cannot start DTLS before the relay knows its
-//! certificate. A party that is offered a description may: its handshake can
-//! overtake its answer.
+//! description. An offer to a party the relay was not told of states no
+//! candidate: [`WebrtcSession::party_answered`] gives the candidates once the
+//! relay took its answer, and the host carries them to the party, which trickles
+//! (RFC 8838).
 //!
 //! A later description of the party with the credentials it had changes its
 //! direction. New ones in an offer are an ICE restart (RFC 8839 §4.4.1.1.1);
@@ -30,8 +33,8 @@ use rtpengine_ng::reply::{
 use rtpengine_ng::webrtc::{flowing, granted, of_nobody, of_party, Granted, Kind, Party};
 use rtpengine_ng::{secured, Direction, Learning, Profile, Request, Side, Slot, Stream};
 use sip_message::sdp_webrtc::{
-    write_answer, write_offer, Described, DtlsRole, Fingerprint, Format, IceCredentials, Setup,
-    Transport, WebrtcStream,
+    write_answer, write_offer, Candidate, Described, DtlsRole, Fingerprint, Format, IceCredentials,
+    Setup, Transport, WebrtcStream,
 };
 use sip_message::SdpDirection;
 
@@ -179,7 +182,8 @@ pub struct Offering {
 }
 
 impl Offering {
-    /// The offer's `mid`, which its answer is judged by.
+    /// The offer's `mid`, which its answer is judged by and the candidates that
+    /// follow it are of.
     pub fn mid(&self) -> &str {
         &self.mid
     }
@@ -282,20 +286,28 @@ impl WebrtcSession {
     }
 
     /// An offer to the WebRTC party, of the ICE credentials and the DTLS
-    /// association the side has. Its answer goes to
-    /// [`party_answered`](Self::party_answered).
+    /// association the side has; of its candidates too once the relay was told
+    /// of a party. Its answer goes to [`party_answered`](Self::party_answered).
     pub fn offering(&mut self) -> Result<Offering, SessionError> {
         self.sound()?;
         if self.awaiting == Awaiting::Restart {
             return Err(SessionError::Restarting);
         }
         let (origin, version) = (self.origin, self.next_version());
-        Ok(Offering { transport: self.transport(), mid: self.mid.clone(), origin, version })
+        let mut transport = self.transport();
+        if !self.is_confirmed {
+            transport.candidates.clear();
+        }
+        Ok(Offering { transport, mid: self.mid.clone(), origin, version })
     }
 
     /// The WebRTC party answers `answer` to an offer of this session: the
-    /// relay is told of it.
-    pub async fn party_answered(&mut self, answer: &WebrtcStream) -> Result<(), SessionError> {
+    /// relay is told of it. The side's candidates are given, for the party whose
+    /// offer stated none; to another they say nothing new.
+    pub async fn party_answered(
+        &mut self,
+        answer: &WebrtcStream,
+    ) -> Result<Vec<Candidate>, SessionError> {
         self.sound()?;
         if self.awaiting == Awaiting::Restart {
             return Err(SessionError::Restarting);
@@ -304,7 +316,8 @@ impl WebrtcSession {
             return Err(SessionError::Unserved(Unserved::RestartInAnswer));
         }
         let told = self.judged(answer)?;
-        self.state_party(told).await
+        self.state_party(told).await?;
+        Ok(self.granted.candidates.clone())
     }
 
     /// The plain party receives at `stream`, the relay learning its source as
