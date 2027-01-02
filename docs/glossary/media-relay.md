@@ -630,8 +630,9 @@ the WebRTC side in either place, its descriptions read and written by
 Its command sequences are those of `rtpengine_ng::webrtc`.
 
 - **Order**: the answer to the WebRTC party's offer exists only once the daemon
-  took that offer. A party that answers may start DTLS before its answer is
-  stated, which the daemon fails for good: nothing here prevents it.
+  took that offer. The session's first party, called, gets the candidates once
+  the daemon took its answer, so no DTLS of its own comes before. An offer after
+  that holds them, for the party already stated.
 - **Grant**: the plain side is stated again after the session's first
   WebRTC party, whose reply tells whether the daemon kept the WebRTC side's port
   and credentials; a later change shows at the next statement of the plain side.
@@ -639,10 +640,12 @@ Its command sequences are those of `rtpengine_ng::webrtc`.
   ICE restart; new ones with another fingerprint or `tls-id`, another party in
   the side's place. The plain side's port stays through each.
 - **Limits**: one `m=` line, of audio; one certificate; no lite agent; no ICE
-  restart asked of the party, and none taken in its answer; no candidate stated
-  to the daemon, which learns the party's address from its checks; the daemon's
-  callback address not stated. An opening given up before it ends may leave the
-  daemon a session until its own timeouts.
+  restart asked of the party, and none taken in its answer, so another party in
+  the side's place offers and is not called; a new peer connection that keeps its
+  certificate and states no `tls-id` is taken for an ICE restart; no candidate
+  stated to the daemon, which learns the party's address from its checks; the
+  daemon's callback address not stated. An opening given up before it ends may
+  leave the daemon a session until its own timeouts.
 
 **Media feature**:
 The cargo feature `media` of `sip-message`, `b2bua-core`, `b2bua` and

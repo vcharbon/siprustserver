@@ -20,7 +20,8 @@ enum Association {
     #[default]
     Awaited,
     Up,
-    /// A certificate was refused: no later handshake is taken.
+    /// A certificate was refused: no later handshake is taken until the party
+    /// stated has another.
     Failed,
 }
 
@@ -55,22 +56,25 @@ impl Agent {
             self.party = Some(told);
             return;
         };
-        let is_restart = before.ice != told.ice && !is_placeholder(&before);
+        let is_first = is_placeholder(&before);
+        let is_restart = before.ice != told.ice && !is_first;
         if is_restart && is_offer {
             self.identity = draw(drawn);
         }
         if is_restart && !is_offer {
             told.ice = before.ice;
         }
+        let is_recertified = before.fingerprint != told.fingerprint;
         let is_renewed = match (&before.tls_id, &told.tls_id) {
-            _ if before.fingerprint != told.fingerprint => true,
+            _ if is_recertified => true,
             (Some(before), now) => now.as_ref() != Some(before),
             (None, Some(_)) => false,
             (None, None) => is_restart && is_offer,
         };
         if is_renewed {
             self.association = draw(drawn);
-            if self.state == Association::Up {
+            let is_over = is_recertified && !is_first;
+            if self.state == Association::Up || is_over {
                 self.state = Association::Awaited;
             }
         }

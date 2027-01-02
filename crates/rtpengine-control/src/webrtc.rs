@@ -7,10 +7,11 @@
 //! certificate: the relay fails for good a handshake that comes first. The
 //! answer to an offer is an [`Answering`], which
 //! [`WebrtcSession::party_offered`] gives once the relay took the party's
-//! description. An offer to a party the relay was not told of states no
-//! candidate: [`WebrtcSession::party_answered`] gives the candidates once the
-//! relay took its answer, and the host carries them to the party, which trickles
-//! (RFC 8838).
+//! description. An offer to the session's first party states no candidate:
+//! [`WebrtcSession::party_answered`] gives the candidates once the relay took
+//! its answer, and the host carries them to the party, which trickles
+//! (RFC 8838). A later offer is for the party already stated: one that takes
+//! its place offers.
 //!
 //! A later description of the party with the credentials it had changes its
 //! direction. New ones in an offer are an ICE restart (RFC 8839 §4.4.1.1.1);
@@ -290,7 +291,10 @@ impl WebrtcSession {
 
     /// An offer to the WebRTC party, of the ICE credentials and the DTLS
     /// association the side has; of its candidates too once the relay was told
-    /// of a party. Its answer goes to [`party_answered`](Self::party_answered).
+    /// of a party, for whom alone the offer then is: another would start DTLS
+    /// on a certificate the relay does not know, its answer refused
+    /// ([`Unserved::RestartInAnswer`]), and is to offer. The answer goes to
+    /// [`party_answered`](Self::party_answered).
     pub fn offering(&mut self) -> Result<Offering, SessionError> {
         self.sound()?;
         if self.awaiting == Awaiting::Restart {
@@ -396,8 +400,8 @@ impl WebrtcSession {
     }
 
     /// The party `told` stated by an `answer`. After the session's first, the
-    /// plain side is stated again too, whose reply tells whether the relay's
-    /// grant to the WebRTC side outlived it.
+    /// plain side is stated again too, under a new cookie: its reply, which the
+    /// relay makes then, tells whether its grant to the WebRTC side outlived it.
     async fn state_party(&mut self, told: Told) -> Result<(), SessionError> {
         let sdp = self.description(&told, false);
         self.party = Some(told);
@@ -405,6 +409,7 @@ impl WebrtcSession {
         let request = Request::answer(&self.name, self.webrtc, &sdp, false).facing(Kind::Plain);
         self.stated(&request).await?;
         if !self.is_confirmed {
+            self.control.forget(&self.name);
             self.confirm().await?;
             self.is_confirmed = true;
         }
