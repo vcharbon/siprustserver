@@ -367,6 +367,23 @@ async fn a_message_for_a_worker_names_the_other_owner_of_its_call() {
     assert_eq!((dst, named(&whose)), (worker, Some(of(&worker.to_string()))));
 }
 
+/// The CANCEL of an INVITE whose Route names the proxy alone (RFC 3261
+/// §8.1.2) carries that Route too: the other owner is the one of the cookie
+/// the proxy minted for the INVITE.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_with_a_plain_route_names_the_other_owner_of_its_invite() {
+    let pop = pop(FirstView::given());
+    let minted = pop.route(OUTSIDE, WORKER);
+    let plain = format!("{};lr>\r\n", minted.split(';').next().expect("a Route"));
+    let from = (CALLER, Face::External);
+    let on = || on_connection(41, CARRIER);
+    let (_, _, worker, _) = pop.proxy.takes(asks("INVITE", "", &plain), from, on()).await;
+    let (_, whose, dst, _) = pop.proxy.takes(asks("CANCEL", "", &plain), from, on()).await;
+    assert_eq!(dst, worker);
+    let other = if worker == at(WORKER) { OTHER_WORKER } else { WORKER };
+    assert!(whose.ends_with(&format!(", else to {other}")), "{whose}");
+}
+
 fn handed_to_the_carrier() -> Handed {
     let peer = PeerName::new("carrier.example.com").ok();
     Handed { to: Some(at("203.0.113.20:5061")), peer, or_on: Vec::new() }
