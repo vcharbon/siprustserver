@@ -89,8 +89,9 @@ pub enum Fault {
         dst: SocketAddr,
     },
     /// Partition two endpoints: hold delivery in **both** directions (frames
-    /// buffer in order and flush on [`Fault::Heal`]) and refuse new `connect`s
-    /// between them until then. The streams the two nodes' pullers opened
+    /// buffer in order and flush on [`Fault::Heal`]) and fail new `connect`s
+    /// between them until then, whether or not a listener is bound, as packets
+    /// dropped do ([`ConnectError::Blocked`]): never as a refusal. The streams the two nodes' pullers opened
     /// from ephemeral locals are held too, at their next delivery.
     Partition {
         /// One endpoint.
