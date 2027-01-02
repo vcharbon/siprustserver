@@ -4,8 +4,8 @@
 //! count — and the tier that opens it.
 //!
 //! A cell, or a hand-written test, is placed in a [`Tier`] by what it
-//! measured ([`tier::measure`]): `Guaranteed` opens no row, `Degraded` opens
-//! every row but the off-only ones, `Off` opens every row. A test never picks
+//! measured ([`tier::measure`]): `Guaranteed` opens `W-kill-second-refusal`
+//! alone, `Degraded` every row but the off-only ones, `Off` every row. A test never picks
 //! a window: it strikes an incident ([`crate::FailoverHarness::strike`]) and
 //! is given that incident's rows. A row is open in its own tier and every
 //! weaker one; a finding two rows could take is taken by the first in table
@@ -40,7 +40,7 @@ use crate::turn_points::TurnPoint;
 pub enum Tier {
     /// Level `applied`, a kill, or proxies that disagree on a live primary,
     /// striking a call backed and bootstrapped at every turn up to the
-    /// strike, no entry hitting the cap: no row opens.
+    /// strike, no entry hitting the cap: one row opens, R1's exception 14.
     Guaranteed,
     /// Level `applied`, any other case.
     Degraded,
@@ -188,7 +188,6 @@ pub struct Row {
     /// (`W-…`), or a transitional row's (`T-…`).
     pub id: &'static str,
     /// The strongest tier the row opens in; it is open in every weaker one.
-    /// Never [`Tier::Guaranteed`].
     pub tier: Tier,
     /// The strikes that open it.
     pub opens: Opens,

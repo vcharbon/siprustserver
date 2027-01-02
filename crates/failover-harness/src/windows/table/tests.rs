@@ -8,6 +8,7 @@ const UNWITNESSED: &[&str] = &[
     "W-cdr-split",
     "W-kill-cancel-answered",
     "W-kill-effects-lost",
+    "W-kill-second-refusal",
     "W-kill-teardown-lost",
     "W-off-answer-lost",
     "W-off-reboot-two-servers",
@@ -16,6 +17,9 @@ const UNWITNESSED: &[&str] = &[
     "W-stale-resend-cseq-reuse",
     "W-stall-cancel-reason",
 ];
+
+/// The one row open in the Guaranteed tier: R1's exception 14.
+const GUARANTEED: &[&str] = &["W-kill-second-refusal"];
 
 /// The backticked `W-…` ids of ADR-0055 §11, read from its appendix, which holds the window table.
 fn adr_ids() -> BTreeSet<String> {
@@ -48,12 +52,13 @@ fn every_section_11_bullet_and_every_row_share_one_id() {
 }
 
 #[test]
-fn ids_are_unique_and_no_row_opens_in_the_guaranteed_tier() {
+fn ids_are_unique_and_one_row_opens_in_the_guaranteed_tier() {
     let mut seen = BTreeSet::new();
     for row in TABLE {
         assert!(seen.insert(row.id), "{} is twice in the table", row.id);
         assert!(row.id.starts_with("W-") || row.id.starts_with("T-"), "{}", row.id);
-        assert_ne!(row.tier, Tier::Guaranteed, "{} opens in the Guaranteed tier", row.id);
+        let guaranteed = row.tier == Tier::Guaranteed;
+        assert_eq!(guaranteed, GUARANTEED.contains(&row.id), "{}: {:?}", row.id, row.tier);
     }
 }
 

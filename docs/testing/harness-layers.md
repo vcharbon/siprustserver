@@ -74,7 +74,8 @@ Automatic (you cannot opt out, only waive per-rule):
   (`FailoverHarness::strike(incident)`), and the rows of that incident open
   their RFC windows and dialog-verdict waivers on the messages captured from
   then on. The run's measured tier decides, when the harness drops, which of
-  the rows that fired it accepts: none in the Guaranteed tier. What they
+  the rows that fired it accepts: `W-kill-second-refusal` alone in the
+  Guaranteed tier. What they
   accepted is listed in `accepted_rfc_deviations()` and `fired_rows()`, each
   with its row, and in the unified report as advisory; the rule keeps gating
   on establishment and on every fault-free run. A test never picks a window:

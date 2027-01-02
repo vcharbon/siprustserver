@@ -5,8 +5,8 @@ use scenario_harness::dialogs::{DIALOG_CSEQ_BACKWARDS, DIALOG_ENDED};
 
 use super::copies::{
     cancels_an_answered_invite, non_2xx_after_another_final, non_2xx_after_the_dead_owners_2xx,
-    provisional_after_a_final, second_bye_at_one_cseq, RULE_EARLY_BYE, RULE_NO_200_AFTER_CANCEL,
-    RULE_TAKEN_FINAL, RULE_UNACKED_NON_2XX,
+    provisional_after_a_final, second_bye_at_one_cseq, second_refusal_of_a_refused_setup,
+    RULE_EARLY_BYE, RULE_NO_200_AFTER_CANCEL, RULE_TAKEN_FINAL, RULE_UNACKED_NON_2XX,
 };
 use super::possibly_confirmed::of_a_dialog_another_node_served;
 use super::stale_notify::{on_a_subscription_another_node_ended, RULE_AFTER_TERMINATED};
@@ -91,6 +91,20 @@ pub static TABLE: &[Row] = &[
         },
         closes_when_over: false,
         witness: witness("refer", SyncLevel::Applied, Split, 1, TurnPoint::Applied),
+    },
+    Row {
+        id: "W-kill-second-refusal",
+        tier: Tier::Guaranteed,
+        opens: Opens::any(PRIMARY_KILLS),
+        covers: "the refusal the copy holds for a caller whose setup the dead primary had refused \
+                 with another status, which her completed INVITE acknowledges again",
+        kind: Kind::Rfc {
+            rules: &[RULE_TAKEN_FINAL],
+            once_per_dialog: false,
+            admits: Some(second_refusal_of_a_refused_setup),
+        },
+        closes_when_over: false,
+        witness: None,
     },
     Row {
         id: "W-stale-after-final",

@@ -38,8 +38,8 @@ Read a failure in this order:
    call backed at every turn with no cap hit, no held message the killed
    node sent at its bound before the kill, and no replication delay past
    90 % of the cap's round trip, at `applied`, is Guaranteed and opens no
-   row; any other cell at `applied` is Degraded, and every cell at `off` is
-   Off. The sweep cuts no point in a narrow window: between two sends of one
+   row but `W-kill-second-refusal`; any other cell at `applied` is Degraded,
+   and every cell at `off` is Off. The sweep cuts no point in a narrow window: between two sends of one
    turn's effects, less than 1 ms apart with no turn starting between them,
    which leave together. `just sweep-report` counts the rows and tiers of the
    last sweep.

@@ -84,6 +84,28 @@ pub(super) fn non_2xx_after_another_final(i: usize, capture: &CaptureIndex) -> b
     is_invite_non_2xx(resp) && answered_before(capture, i, u64::MAX, resp, None, other)
 }
 
+/// Whether the final at index `i` of `capture` is a second refusal to a caller
+/// whose first INVITE of the call a refusal of another status completed at or
+/// before `opened_at`, the kill. A caller any 2xx answered is none.
+pub(super) fn second_refusal_of_a_refused_setup(
+    i: usize,
+    capture: &CaptureIndex,
+    opened_at: u64,
+) -> bool {
+    let Some(resp) = capture.message(i).filter(|m| is_invite_non_2xx(m)) else { return false };
+    let refused = |r: &Captured| is_invite_non_2xx(r) && r.status() != resp.status();
+    let accepted = |r: &Captured| r.status().is_some_and(|s| (200..300).contains(&s));
+    let opens_the_call = |m: &Captured| {
+        m.method() == Some(&Method::Invite)
+            && m.to_tag.is_none()
+            && m.cseq == resp.cseq
+            && m.call_id == resp.call_id
+    };
+    answered_before(capture, i, opened_at, resp, None, refused)
+        && !answered_before(capture, i, u64::MAX, resp, None, accepted)
+        && capture.before(i).any(|(_, _, m)| opens_the_call(m))
+}
+
 /// Whether the BYE at index `i` of `capture` re-uses the CSeq number of
 /// another BYE of its Call-ID captured before it, under another branch: two
 /// copies each ended the dialog at one CSeq.
@@ -190,5 +212,79 @@ mod tests {
         let killed_at = trace.answer_to_proxy(DEAD, 200) as u64;
         let [_, refused] = trace.answer(COPY, 487);
         assert!(!non_2xx_after_the_dead_owners_2xx(refused, &trace.index(), killed_at));
+    }
+
+    /// The caller's INVITE, then what `answered` makes of it: whether each hop
+    /// of its last answer is a second refusal, for a kill at the entry it
+    /// names.
+    fn second_refusal(
+        to_tag: &str,
+        answered: impl FnOnce(&mut Trace) -> (usize, [usize; 2]),
+    ) -> [bool; 2] {
+        let mut trace = Trace::default();
+        trace.peer_invites(to_tag);
+        let (killed_at, last) = answered(&mut trace);
+        let capture = trace.index();
+        last.map(|i| second_refusal_of_a_refused_setup(i, &capture, killed_at as u64))
+    }
+
+    #[test]
+    fn a_copys_refusal_after_the_dead_owners_other_refusal_is_declared() {
+        let declared = second_refusal("", |t| {
+            let [_, killed_at] = t.answer(DEAD, 487);
+            (killed_at, t.answer(COPY, 486))
+        });
+        assert_eq!(declared, [true, true]);
+    }
+
+    #[test]
+    fn a_refusal_or_a_provisional_after_a_2xx_is_no_second_refusal() {
+        for last in [180, 486] {
+            let declared = second_refusal("", |t| {
+                let [_, killed_at] = t.answer(DEAD, 200);
+                (killed_at, t.answer(COPY, last))
+            });
+            assert_eq!(declared, [false, false], "{last}");
+        }
+    }
+
+    #[test]
+    fn a_2xx_or_a_provisional_after_a_refusal_is_no_second_refusal() {
+        for last in [180, 200] {
+            let declared = second_refusal("", |t| {
+                let [_, killed_at] = t.answer(DEAD, 487);
+                (killed_at, t.answer(COPY, last))
+            });
+            assert_eq!(declared, [false, false], "{last}");
+        }
+    }
+
+    #[test]
+    fn a_2xx_between_the_two_refusals_keeps_the_finding() {
+        let declared = second_refusal("", |t| {
+            let [_, killed_at] = t.answer(DEAD, 487);
+            t.answer(COPY, 200);
+            (killed_at, t.answer(COPY, 486))
+        });
+        assert_eq!(declared, [false, false]);
+    }
+
+    #[test]
+    fn two_refusals_after_the_kill_keep_the_finding() {
+        let declared = second_refusal("", |t| {
+            let [_, killed_at] = t.answer(DEAD, 180);
+            t.answer(COPY, 487);
+            (killed_at, t.answer(COPY, 486))
+        });
+        assert_eq!(declared, [false, false]);
+    }
+
+    #[test]
+    fn a_second_refusal_of_a_re_invite_keeps_the_finding() {
+        let declared = second_refusal(";tag=n1", |t| {
+            let [_, killed_at] = t.answer(DEAD, 487);
+            (killed_at, t.answer(COPY, 486))
+        });
+        assert_eq!(declared, [false, false]);
     }
 }

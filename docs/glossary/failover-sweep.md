@@ -74,9 +74,9 @@ trade-off".
 How much a cell may deviate, measured from its run (ADR-0055 §11).
 **Guaranteed**: level `applied`, a kill of a cluster whose every call was
 backed and bootstrapped at every turn up to the strike, no outbox entry hitting
-the cap, no replication stream or replica tampered with: no row opens, the
-evidence rule ends no call, but for a re-INVITE a proxy refuses after the kill,
-whose ACK the copy reads as evidence (ADR-0055 §11). **Degraded**: level `applied`, any other case,
+the cap, no replication stream or replica tampered with: no row opens but
+`W-kill-second-refusal`, the evidence rule ends no call, but for a re-INVITE a
+proxy refuses after the kill, whose ACK the copy reads as evidence (ADR-0055 §11). **Degraded**: level `applied`, any other case,
 every row but the off-only ones. **Off**: level `off`, every row.
 _Avoid_: "transparent" for Guaranteed (the transparent matrix is ADR-0013's).
 

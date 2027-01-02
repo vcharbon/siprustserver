@@ -883,8 +883,8 @@ the re-anchor deadband of each other.
     tampered with no replication stream or replica, and delayed none past
     90 % of the cap's round trip (R1's precondition); the incident is a kill,
     or proxies that disagree on a live primary. The cell is perfect: no row
-    of any kind opens, every party goal is met, the evidence rule (§4) ends no
-    call, the CDR count is §5's, and each party's transcript and the CDR
+    opens but `W-kill-second-refusal`, which no shape of the sweep fires,
+    every party goal is met, the evidence rule (§4) ends no call, the CDR count is §5's, and each party's transcript and the CDR
     disposition equal the uncut run's (`sweep::uncut`) but for R1's closed
     exceptions below. A call whose caller heard no 100 Trying at the kill is
     no accepted call: it is held to R6, a bare 5xx or a timeout no longer
@@ -941,12 +941,19 @@ the re-anchor deadband of each other.
     lost is refused 503 if it is taken over past its start bound: the backend
     is not asked again (ADR-0070 item 4).
 
+  The guide's list holds four more outcomes of a loss during a setup that no
+  shape of the sweep plays, so none is folded. Hand-written cells play each
+  with its edge (`accepted_outcomes_of_a_loss`,
+  `callers_final_kept_until_it_left`): the 481 to a request crossing an end
+  that is no BYE, the 500 to a request a later one overtook, the BYE with no
+  ACK to a callee who answers as he is cancelled, and a second refusal
+  (`W-kill-second-refusal`).
+
   **The window table** (`failover-harness`, `windows`). Every deviation an
   incident may cause is one row: an RFC-rule window, a dialog-verdict waiver,
   a party outcome, a clean-end goal drop or a CDR count. A row names the
-  strongest tier it opens in (it is open in every weaker one, never in
-  Guaranteed), its incidents and sub-points, what it covers, its scope and
-  its predicate; a predicate that differs by tier is a row of its own. A test
+  strongest tier it opens in (it is open in every weaker one), its
+  incidents and sub-points, what it covers, its scope and its predicate; a predicate that differs by tier is a row of its own. A test
   never picks a window: it strikes an incident and is given that incident's
   rows; its measured tier decides which of the rows that fired it accepts.
   Each accepted finding names its row, and of two rows that could take a
@@ -1093,6 +1100,10 @@ the re-anchor deadband of each other.
     meanwhile sends that BYE. The copy refused the INVITE another node had
     served before it, 64·T1 before the BYE or more: any other BYE of an early
     dialog keeps the finding;
+  - `W-kill-second-refusal`, a kill of the primary, in every tier: the
+    refusal the copy holds for a caller whose setup the dead primary had
+    refused with another status. A caller any 2xx answered, a re-INVITE and a
+    provisional keep the finding;
   - `W-stale-after-final`, a kill of the primary, a stall past the cap then
     a kill, and a split, healed or not, in the Degraded tier: a copy's
     provisional or non-2xx after the final the other owner sent the caller,

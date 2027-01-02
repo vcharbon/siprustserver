@@ -87,6 +87,16 @@ impl Trace {
         self.hop(PROXY, node, of(own));
     }
 
+    /// The peer's INVITE numbered 1, its To followed by `to_tag`, to the proxy.
+    pub(super) fn peer_invites(&mut self, to_tag: &str) -> usize {
+        let raw = format!(
+            "INVITE sip:b@x SIP/2.0\r\nVia: SIP/2.0/UDP {PEER};branch=z9hG4bK-i1\r\n\
+             Max-Forwards: 70\r\nFrom: <sip:a@x>;tag={PEER_TAG}\r\nTo: <sip:b@x>{to_tag}\r\n\
+             Call-ID: c1\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n"
+        );
+        self.hop(PEER, PROXY, raw)
+    }
+
     /// The answer of `status` `node` writes to the peer's INVITE numbered 1,
     /// untagged when it is a 100: its hop to the proxy, then the proxy's. The
     /// indices of both.
