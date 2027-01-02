@@ -408,6 +408,6 @@ fn a_side_that_heard_no_one_has_no_instant_and_a_refused_source_is_no_one() {
 
 /// What the relay keeps of each side's sources, for the life of its session.
 #[test]
-fn the_statistics_of_a_side_take_2_kib_at_most() {
-    assert!(std::mem::size_of::<SideStatistics>() <= 2_048);
+fn the_statistics_of_a_side_take_4_kib_at_most() {
+    assert!(std::mem::size_of::<SideStatistics>() <= 4_096);
 }

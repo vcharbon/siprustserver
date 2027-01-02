@@ -45,6 +45,17 @@ fn a_resume_keeps_the_estimate_and_forgets_the_transit() {
     assert_eq!(jitter.sixteenths(), 75, "a packet on time decays it by a sixteenth");
 }
 
+/// The step a packet would make is told before it is taken, and moves nothing.
+#[test]
+fn a_step_is_told_either_way_and_taken_by_none() {
+    let mut jitter = Jitter::on_clock(8_000);
+    assert_eq!(jitter.step(Duration::ZERO, Timestamp::new(0)), None);
+    jitter.observe(Duration::ZERO, Timestamp::new(0));
+    let late = jitter.step(Duration::from_millis(30), Timestamp::new(160));
+    let early = jitter.step(Duration::from_millis(10), Timestamp::new(160));
+    assert_eq!((late, early, jitter.sixteenths()), (Some(80), Some(80), 0));
+}
+
 /// 10 ms late from the third packet on, one change of transit: the estimate of 80
 /// sixteenths loses 5, then 5 again, a sixteenth of 75 rounding up.
 #[test]

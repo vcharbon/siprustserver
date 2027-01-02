@@ -3,8 +3,9 @@
 //! relay's. The sender numbers its packets on, and starts again at times, over the
 //! numbers it just used or far from them; the network loses packets one by one and
 //! in a row, doubles them, holds single ones and a burst back by up to 400 numbers.
-//! Around a restart it is kinder: what was held back comes before, and the 64 packets
-//! after come in order.
+//! Around a restart it is kinder: what was held back comes before, the 64 packets
+//! after come in order, and no burst held back ends by the last number of the
+//! numbering before, where it is one that source takes back.
 //! `STATISTICS_PROPERTY_SEED` replays one case.
 
 use std::collections::BTreeMap;
@@ -39,7 +40,8 @@ impl Draw {
 
 /// The `nth` of `all` numberings, from `first`: its numbers as they arrive. One alone
 /// has an outage too, and the last packet of one that another follows comes last.
-fn numbering(draw: &mut Draw, first: i64, (nth, all): (u64, u64)) -> Vec<i64> {
+/// `left` is the highest number of the one before.
+fn numbering(draw: &mut Draw, first: i64, left: i64, (nth, all): (u64, u64)) -> Vec<i64> {
     let count = 200 + draw.below(1_500);
     let in_order = if nth == 0 { 1 } else { SETTLED };
     let end = if nth + 1 == all { i64::MAX } else { count - 1 };
@@ -48,6 +50,7 @@ fn numbering(draw: &mut Draw, first: i64, (nth, all): (u64, u64)) -> Vec<i64> {
     let out = out..out + if all == 1 { draw.below(600) } else { 0 };
     let held = in_order + draw.below(1_000);
     let (held, by) = (held..held + draw.below(150), 150 + draw.below(250));
+    let held = if (first + held.end - left).abs() < 64 { held.start..held.start } else { held };
     let mut arriving: Vec<(i64, i64)> = Vec::new();
     for n in 0..count {
         let is_lost = out.contains(&n) || draw.below(100) < loss;
@@ -104,11 +107,11 @@ fn again(draw: &mut Draw, highest: i64) -> i64 {
 fn run_case(seed: u64) {
     let mut draw = Draw(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let (mut relay, mut sum) = (call().0, Numbers::default());
-    let mut first = draw.below(65_536);
+    let (mut first, mut left) = (draw.below(65_536), i64::MIN / 2);
     let numberings = 1 + draw.below(3) as u64;
     let mut ms = 0;
     for nth in 0..numberings {
-        let arrived = numbering(&mut draw, first, (nth, numberings));
+        let arrived = numbering(&mut draw, first, left, (nth, numberings));
         for number in &arrived {
             let mut packet = vec![0x80, 0];
             packet.extend((number.rem_euclid(65_536) as u16).to_be_bytes());
@@ -128,8 +131,8 @@ fn run_case(seed: u64) {
         };
         let counted = relay.query(SESSION).unwrap().side(Side::A).unwrap().statistics.rtp();
         assert_eq!(counted.numbers, sum, "STATISTICS_PROPERTY_SEED={seed}, numbering {nth}");
-        let highest = arrived.iter().max().copied().unwrap();
-        first = again(&mut draw, highest);
+        left = arrived.iter().max().copied().unwrap();
+        first = again(&mut draw, left);
     }
 }
 

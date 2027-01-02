@@ -3,9 +3,23 @@
 
 use std::time::Duration;
 
-use rtp_wire::{Arrival, Jitter, RtpPacket, SeqLimits, SeqTracker, Ssrc};
+use rtp_wire::{Arrival, ExtendedSeq, Jitter, RtpPacket, Seq, SeqLimits, SeqTracker, Ssrc};
 
+use crate::behind::Behind;
+use crate::remembered::{back, Late, Remembered};
 use crate::statistics::{JitterFigures, Numbers, PayloadTypes, StreamStatistics};
+
+/// As far behind the highest as ahead of it, a number is of the source's numbering:
+/// farther, two in a row start another ([`Behind`] tells one that is not).
+const LIMITS: SeqLimits = SeqLimits {
+    max_dropout: SeqLimits::RFC_3550.max_dropout,
+    max_misorder: SeqLimits::RFC_3550.max_dropout,
+};
+
+/// A numbering is taken back where a gap of it, from this many numbers before the end
+/// of the one left, ends at most [`TAKEN_BACK_WITHIN`] after it.
+const LEFT_BY: u16 = SeqLimits::RFC_3550.max_misorder;
+const TAKEN_BACK_WITHIN: u16 = 4;
 
 /// A source and its counts. Every number is in `expected` once, and is taken or
 /// `lost`; a copy is `duplicated` alone.
@@ -14,23 +28,16 @@ pub(crate) struct Followed {
     ssrc: Ssrc,
     tracker: SeqTracker,
     numbers: Numbers,
-    recent: Recent,
+    remembered: Remembered,
+    behind: Option<Behind>,
+    /// The highest number of the numbering before this one.
+    left: Option<Seq>,
     /// A statement of the side came since its last number in order.
     forgives: bool,
     first: Duration,
     last: Duration,
     payload_types: PayloadTypes,
     timed: Option<Timed>,
-}
-
-/// The numbers up to 127 behind the highest: bit `n` is of the one `n` behind, in
-/// `lost` once counted so, whether `taken` since or not.
-/// One in neither map was never counted: it is from before the first number, or
-/// of a gap forgiven.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Recent {
-    taken: u128,
-    lost: u128,
 }
 
 /// The jitter of a source on the clock of its first timed packet, and the sum of
@@ -48,9 +55,11 @@ impl Followed {
     pub(crate) fn starting(packet: &RtpPacket<'_>, now: Duration) -> Self {
         let mut followed = Self {
             ssrc: packet.ssrc(),
-            tracker: SeqTracker::start(packet.seq(), SeqLimits::RFC_3550),
+            tracker: SeqTracker::start(packet.seq(), LIMITS),
             numbers: Numbers { expected: 1, ..Numbers::default() },
-            recent: Recent { taken: 1, lost: 0 },
+            remembered: Remembered::starting(packet.seq()),
+            behind: None,
+            left: None,
             forgives: false,
             first: now,
             last: now,
@@ -87,51 +96,87 @@ impl Followed {
     /// Counts the number of `packet`, and answers whether it is timed: a copy is
     /// not, nor one too far from the others to be told from a stray.
     fn place(&mut self, packet: &RtpPacket<'_>) -> bool {
-        let numbers = &mut self.numbers;
-        match self.tracker.observe(packet.seq()) {
+        let seq = packet.seq();
+        let highest = self.tracker.highest().seq();
+        match self.tracker.observe(seq) {
             Arrival::InOrder { skipped, .. } => {
-                let forgiven = std::mem::take(&mut self.forgives) && skipped > 0;
-                let gap = if forgiven { 0 } else { u64::from(skipped) };
-                numbers.gaps_forgiven = numbers.gaps_forgiven.saturating_add(u64::from(forgiven));
-                numbers.expected = numbers.expected.saturating_add(gap).saturating_add(1);
-                numbers.lost = numbers.lost.saturating_add(gap);
-                self.recent.advance(skipped, !forgiven);
+                self.behind = None;
+                self.goes_on(highest, seq, skipped);
             }
             Arrival::Duplicate { .. } => {
-                numbers.duplicated = numbers.duplicated.saturating_add(1);
+                self.numbers.duplicated = self.numbers.duplicated.saturating_add(1);
                 return false;
             }
-            Arrival::Reordered { extended } => {
-                let behind = self.tracker.highest().get().abs_diff(extended.get());
-                match self.recent.late(behind) {
-                    Late::Copy => {
-                        numbers.duplicated = numbers.duplicated.saturating_add(1);
-                        return false;
-                    }
-                    Late::Lost => numbers.lost = numbers.lost.saturating_sub(1),
-                    Late::Uncounted => numbers.expected = numbers.expected.saturating_add(1),
-                }
-                numbers.out_of_order = numbers.out_of_order.saturating_add(1);
-            }
+            Arrival::Reordered { extended } => return self.comes_late(extended),
             Arrival::Jump => {
-                numbers.expected = numbers.expected.saturating_add(1);
+                self.numbers.expected = self.numbers.expected.saturating_add(1);
                 return false;
             }
             Arrival::Restart { .. } => {
-                numbers.expected = numbers.expected.saturating_add(1);
-                numbers.restarts = numbers.restarts.saturating_add(1);
-                self.forgives = false;
-                self.recent = Recent { taken: 0b11, lost: 0 };
-                if let Some(timed) = &mut self.timed {
-                    timed.jitter.resume();
-                }
+                self.numbers.expected = self.numbers.expected.saturating_add(1);
+                self.numbers.restarts = self.numbers.restarts.saturating_add(1);
+                let mut remembered = Remembered::starting(seq);
+                remembered.hold(back(seq, 1), true, false);
+                self.starts_again(highest, remembered);
             }
         }
         true
     }
 
+    /// The highest number moves from `highest` to `seq`, past `skipped`. Those are no
+    /// loss where the source takes back the numbering it left.
+    fn goes_on(&mut self, highest: Seq, seq: Seq, skipped: u16) {
+        let numbers = &mut self.numbers;
+        numbers.expected = numbers.expected.saturating_add(1);
+        if skipped > 0 && self.left.is_some_and(|left| takes_back(left, highest, skipped)) {
+            numbers.restarts = numbers.restarts.saturating_add(1);
+            return self.starts_again(highest, Remembered::starting(seq));
+        }
+        let forgiven = std::mem::take(&mut self.forgives) && skipped > 0;
+        let gap = if forgiven { 0 } else { u64::from(skipped) };
+        numbers.gaps_forgiven = numbers.gaps_forgiven.saturating_add(u64::from(forgiven));
+        numbers.expected = numbers.expected.saturating_add(gap);
+        numbers.lost = numbers.lost.saturating_add(gap);
+        self.remembered.advance(seq, skipped, !forgiven);
+    }
+
+    /// The number `at` comes behind the highest: late, a copy, or of a numbering that
+    /// starts again over numbers just used.
+    fn comes_late(&mut self, at: ExtendedSeq) -> bool {
+        let highest = self.tracker.highest();
+        let behind = highest.get().abs_diff(at.get());
+        let late = self.remembered.late(at.seq(), behind);
+        let numbers = &mut self.numbers;
+        match late {
+            Late::Copy => numbers.duplicated = numbers.duplicated.saturating_add(1),
+            Late::Lost => numbers.lost = numbers.lost.saturating_sub(1),
+            Late::Uncounted => numbers.expected = numbers.expected.saturating_add(1),
+        }
+        let is_late = late != Late::Copy;
+        numbers.out_of_order = numbers.out_of_order.saturating_add(u64::from(is_late));
+        self.behind = Behind::with(self.behind, at, behind, late);
+        let Some(restart) = self.behind.filter(Behind::is_a_restart) else { return is_late };
+        let (seq, remembered) = restart.restarts(numbers);
+        self.tracker = SeqTracker::start(seq, LIMITS);
+        self.starts_again(highest.seq(), remembered);
+        true
+    }
+
+    /// Another numbering began, of which `remembered` is held, the one before left at
+    /// `highest`.
+    fn starts_again(&mut self, highest: Seq, remembered: Remembered) {
+        self.left = Some(highest);
+        self.remembered = remembered;
+        self.behind = None;
+        self.forgives = false;
+        if let Some(timed) = &mut self.timed {
+            timed.jitter.resume();
+        }
+    }
+
     /// Times `packet` where its type's clock is known and the source's. The step
-    /// across a marker bit is none: a talkspurt begins.
+    /// across a marker bit is none, a talkspurt begins; nor is one past a second,
+    /// provisional: a clock that leapt or stood still, which no network does.
     fn time(&mut self, packet: &RtpPacket<'_>, now: Duration) {
         let Some(rate) = packet.payload_type().static_clock_rate() else { return };
         let timed = self.timed.get_or_insert(Timed {
@@ -143,7 +188,8 @@ impl Followed {
         if timed.jitter.rate() != rate {
             return;
         }
-        if packet.marker() {
+        let leaps = timed.jitter.step(now, packet.timestamp()).is_some_and(|step| step > rate);
+        if packet.marker() || leaps {
             timed.jitter.resume();
         }
         if timed.jitter.observe(now, packet.timestamp()) {
@@ -168,38 +214,12 @@ impl Followed {
     }
 }
 
-/// What a number behind the highest is.
-enum Late {
-    Lost,
-    Copy,
-    Uncounted,
-}
-
-impl Recent {
-    /// The highest moved on past `skipped` numbers, `counted` lost or not.
-    fn advance(&mut self, skipped: u16, counted: bool) {
-        let behind = u32::from(skipped).saturating_add(1);
-        let shifted = |map: u128| map.checked_shl(behind).unwrap_or(0);
-        let gap = 1_u128.checked_shl(behind).map_or(u128::MAX, |past| past.wrapping_sub(1)) & !1;
-        self.taken = shifted(self.taken) | 1;
-        self.lost = shifted(self.lost) | if counted { gap } else { 0 };
-    }
-
-    /// The number `behind` the highest arrives.
-    fn late(&mut self, behind: u64) -> Late {
-        let bit = u32::try_from(behind).ok().and_then(|behind| 1_u128.checked_shl(behind));
-        let bit = bit.unwrap_or(0);
-        if self.taken & bit != 0 {
-            return Late::Copy;
-        }
-        let was_lost = self.lost & bit != 0;
-        self.taken |= bit;
-        if was_lost {
-            Late::Lost
-        } else {
-            Late::Uncounted
-        }
-    }
+/// Whether a gap of `skipped` numbers after `highest` goes past `left`, the end of the
+/// numbering before, to land just after it.
+fn takes_back(left: Seq, highest: Seq, skipped: u16) -> bool {
+    let ahead = highest.distance(left).cast_unsigned();
+    let past = skipped.saturating_add(1).saturating_sub(ahead);
+    ahead >= LEFT_BY && ahead <= skipped && past <= TAKEN_BACK_WITHIN
 }
 
 impl Timed {

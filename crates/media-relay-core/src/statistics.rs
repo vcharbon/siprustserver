@@ -62,8 +62,8 @@ pub struct Numbers {
     pub duplicated: u64,
     /// The packets taken after one of a higher number, copies left out.
     pub out_of_order: u64,
-    /// The times it went on from another number. An outage of 3000 packets reads
-    /// as one.
+    /// The times it went on from another number, far from the last or over numbers it
+    /// used. An outage of 3000 packets reads as one.
     pub restarts: u64,
     /// The gaps across a statement of the side, in no other count: what the relay
     /// refused meanwhile, and any loss.
@@ -72,7 +72,7 @@ pub struct Numbers {
 
 /// The interarrival jitter (RFC 3550 §6.4.1) over the packets it was timed at:
 /// those of a payload type whose clock rate RFC 3551 fixes, but the first after a
-/// marker bit, a restart or a statement.
+/// marker bit, a restart or a statement, and but one whose step is past a second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JitterFigures {
     pub mean_us: u64,

@@ -2,7 +2,8 @@
 
 **Status:** accepted.
 
-**Owner:** `crates/media-relay-core/src/statistics.rs`, `crates/media-relay-core/src/followed.rs`,
+**Owner:** `crates/media-relay-core/src/statistics.rs`, `crates/media-relay-core/src/followed.rs`
+(with `remembered.rs`, `behind.rs`),
 `crates/b2bua/src/anchor/statistics.rs` (the record's).
 
 ## Decision
@@ -18,8 +19,14 @@ clear forwards what is no RTP as before.
   counted as such, since loss may hide there.
 - **A restart and a change of source lose nothing.** An outage of 3,000 packets cannot be told from a
   restart, and shows as one.
+- **A packet behind the highest is an old one first**, up to 3,000 numbers, where appendix A.1 has two in
+  a row restart the source past 100: a burst held back would read as a restart, and the stream's return
+  as loss. The last 512 numbers are remembered, one farther being a copy. The source did start again once
+  32 numbers it already went through came with none past its highest, the first of them 100 behind or
+  more: the run is then counted as its own numbering. All three figures are provisional.
+- **A gap that leads back to the numbering left is another restart**, not loss.
 - **Jitter is timed for the payload types RFC 3551 gives a clock**: the relay is told of no other's. The
-  step across a marker bit is none, and the estimate goes on from where it stood. A stream with no step
+  step across a marker bit is none, nor is one past 1 s (provisional), and the estimate goes on from where it stood. A stream with no step
   counted has no figure, not 0.
 - **A figure a relay does not know is left out of the record, never 0.**
 
