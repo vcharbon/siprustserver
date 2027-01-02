@@ -127,4 +127,5 @@ async fn what_a_relay_had_counted_is_left_as_it_ends() {
     let last = scene.relay.last_counts().expect("it ended");
     assert_eq!(last.interfaces, [InterfaceStatus { free_pairs: 8, ..held }]);
     assert_eq!((last.status.opened, last.status.gone), (1, 1));
+    assert_eq!(last.status.panics, 2, "the one that ended it, and its port's as it closed");
 }
