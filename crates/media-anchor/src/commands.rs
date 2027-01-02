@@ -32,12 +32,12 @@ pub(crate) struct Counters {
 /// What `relay`, `None` when none runs, made of `command`, its session known by
 /// its name alone, counted on `counters`: each command refused or not taken, each far
 /// address of a session not held, and each side unaddressed. A report's instants are
-/// on `clock`.
+/// on `clock`, left out without one.
 pub(crate) async fn perform(
     relay: Option<&RelayHandle>,
     command: &AnchorCommand,
     counters: &Counters,
-    clock: &Clock,
+    clock: Option<&Clock>,
 ) -> Result<Answer, Unreachable> {
     let Some(relay) = relay else {
         counters.refused.fetch_add(1, Ordering::Relaxed);
@@ -88,8 +88,7 @@ pub(crate) async fn perform(
         AnchorCommand::Release(release) => {
             match relay.release(session_id::of(&release.session)).await {
                 Ok(Release::Released(report)) => {
-                    let epoch = Epoch::of(clock.now_ms(), relay.since_origin());
-                    Ok(Answer::Released(reported(&report, epoch)))
+                    Ok(Answer::Released(reported(&report, Epoch::of(clock, relay))))
                 }
                 Ok(Release::NotHeld) => return Ok(Answer::NotHeld),
                 Err(closed) => Err(Unreachable(closed.to_string())),

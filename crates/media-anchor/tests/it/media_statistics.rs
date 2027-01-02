@@ -53,11 +53,16 @@ impl Scene {
     /// The session [`CALL`] between [`ALICE_MEDIA`] and [`BOB_MEDIA`], its relay
     /// 7 s old and its port's clock at [`EPOCH_MS`].
     async fn new() -> Self {
+        Self::driving(|port| port.on_clock(Clock::test_at(EPOCH_MS))).await
+    }
+
+    /// That session, its relay driven through what `of` makes of its port.
+    async fn driving(of: impl FnOnce(RelayAnchor) -> RelayAnchor) -> Self {
         let net = Arc::new(SimulatedSignalingNetwork::new(1));
         let config = RelayConfig::new(RELAY_IP, FIRST_PORT, 8, Duration::from_secs(30)).unwrap();
         let (relay, _notices) = media_relay::spawn(net.clone(), config);
         advance_settled(Duration::from_secs(7)).await;
-        let port = RelayAnchor::new(relay, PAIR).on_clock(Clock::test_at(EPOCH_MS));
+        let port = of(RelayAnchor::new(relay, PAIR));
         let grant = port.open(&Open::new(CALL, PAIR)).await.unwrap();
         let parties = [(AnchorSideId::Caller, ALICE_MEDIA), (AnchorSideId::Callee, BOB_MEDIA)];
         for (side, at) in parties {
@@ -83,6 +88,18 @@ impl Scene {
 /// The figures of `side`, each `None` but those of the side's RTP in all.
 fn statistics(side: &Option<SideReport>) -> &SideStatistics {
     side.as_ref().unwrap().statistics.as_ref().unwrap()
+}
+
+/// A port on no clock counts all the same, and tells no instant it cannot place.
+#[tokio::test(start_paused = true)]
+async fn a_port_on_no_clock_leaves_the_instants_out() {
+    let scene = Scene::driving(|port| port).await;
+    let alice = scene.party(ALICE_MEDIA).await;
+    alice.send_to(&rtp(0, 1, 77), scene.sides[0]).await.unwrap();
+    advance_settled(PTIME).await;
+    let report = scene.released().await;
+    let all = &statistics(&report.caller).rtp.as_ref().unwrap().all;
+    assert_eq!((all.packets, all.first_at, all.last_at), (1, None, None));
 }
 
 /// Alice sends 1, 2, 2, 5 and 4 at 20 ms, the last in A-law, a report among them,

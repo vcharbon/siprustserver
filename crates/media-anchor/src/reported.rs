@@ -7,23 +7,26 @@ use b2bua::anchor::{
     Dropped, JitterMicros, Numbers, RtpStatistics, SessionReport, SideReport, SideStatistics,
     SourceStatistics, StreamStatistics, Tally,
 };
+use media_relay::RelayHandle;
 use media_relay_core::{Flow, Side, SideCounters, Unseals};
+use sip_clock::Clock;
 
 /// Where the instants a relay reports stand on the wall clock.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Epoch {
-    /// The relay's origin, in epoch milliseconds.
-    origin_ms: i64,
+    /// The relay's origin, in epoch milliseconds; `None`: on no clock.
+    origin_ms: Option<i64>,
 }
 
 impl Epoch {
-    /// The relay having run `since_origin` at `now_ms`.
-    pub(crate) fn of(now_ms: i64, since_origin: Duration) -> Self {
-        Self { origin_ms: now_ms.saturating_sub(millis(since_origin)) }
+    /// That of `relay` on `clock`.
+    pub(crate) fn of(clock: Option<&Clock>, relay: &RelayHandle) -> Self {
+        let origin = |clock: &Clock| clock.now_ms().saturating_sub(millis(relay.since_origin()));
+        Self { origin_ms: clock.map(origin) }
     }
 
-    fn at(self, instant: Duration) -> i64 {
-        self.origin_ms.saturating_add(millis(instant))
+    fn at(self, instant: Option<Duration>) -> Option<i64> {
+        Some(self.origin_ms?.saturating_add(millis(instant?)))
     }
 }
 
@@ -82,8 +85,8 @@ fn stream(counted: &media_relay_core::StreamStatistics, epoch: Epoch) -> StreamS
             restarts,
             gaps_forgiven,
         }),
-        first_at: counted.first.map(|first| epoch.at(first)),
-        last_at: counted.last.map(|last| epoch.at(last)),
+        first_at: epoch.at(counted.first),
+        last_at: epoch.at(counted.last),
         jitter_us: counted
             .jitter
             .map(|jitter| JitterMicros { mean: jitter.mean_us, highest: jitter.highest_us }),

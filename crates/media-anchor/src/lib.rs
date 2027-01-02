@@ -97,7 +97,7 @@ pub struct RelayAnchor {
     /// Whether a relay that ends is followed by one that holds none of its sessions.
     supervised: bool,
     counters: Arc<Counters>,
-    clock: Clock,
+    clock: Option<Clock>,
 }
 
 impl RelayAnchor {
@@ -110,8 +110,7 @@ impl RelayAnchor {
     fn on(relay: Running, pair: impl Into<Arc<str>>) -> Self {
         let counters = Arc::default();
         let (pair, secures, every_interface) = (pair.into(), false, false);
-        let clock = Clock::system();
-        Self { relay, pair, secures, every_interface, supervised: false, counters, clock }
+        Self { relay, pair, secures, every_interface, supervised: false, counters, clock: None }
     }
 
     /// This port, granting secured sides too
@@ -126,9 +125,10 @@ impl RelayAnchor {
         Self { every_interface: true, ..self }
     }
 
-    /// This port, the instants of its reports read on `clock`.
+    /// This port, the instants of a release's report on `clock`, its worker's; without
+    /// one they are left out.
     pub fn on_clock(self, clock: Clock) -> Self {
-        Self { clock, ..self }
+        Self { clock: Some(clock), ..self }
     }
 
     /// The commands the relay refused or could not take: a far address on
@@ -158,8 +158,7 @@ impl RelayAnchor {
         relay: &RelayHandle,
         report: &SessionReport,
     ) -> b2bua::anchor::SessionReport {
-        let epoch = reported::Epoch::of(self.clock.now_ms(), relay.since_origin());
-        reported::reported(report, epoch)
+        reported::reported(report, reported::Epoch::of(self.clock.as_ref(), relay))
     }
 
     /// The relay that runs now.
@@ -245,7 +244,7 @@ impl AnchorPort for RelayAnchor {
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
         let running = self.running().ok();
         let answer =
-            commands::perform(running.as_ref(), command, &self.counters, &self.clock).await;
+            commands::perform(running.as_ref(), command, &self.counters, self.clock.as_ref()).await;
         answer.or_else(|closed| if self.supervised { Ok(Answer::NotHeld) } else { Err(closed) })
     }
 
