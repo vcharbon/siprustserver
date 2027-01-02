@@ -294,7 +294,7 @@ impl Recorder {
             pair: self.pair.clone(),
             at: self.clock.now_ms(),
             end,
-            answered_at: None,
+            answered_at: release.answered_at,
             caller: side(report.caller, release.caller),
             callee: side(report.callee, release.callee),
         };

@@ -279,7 +279,7 @@ pub(crate) fn in_the_clear<'a>(ext: Option<&call::ExtMap>, sdp: &'a [u8]) -> Cow
 impl AnchorSide {
     /// How the side's media stands.
     pub(super) fn media(&self) -> SideMedia {
-        let direction = self.far.map(|_| self.direction).filter(|_| false);
+        let direction = self.far.map(|_| self.direction);
         let plain = SideMedia { direction, ..SideMedia::default() };
         let Some(secured) = &self.secured else { return plain };
         let spoken = secured.spoken.map(|spoken| spoken.suite);

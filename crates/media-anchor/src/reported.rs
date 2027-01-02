@@ -59,7 +59,7 @@ fn side_report(held: &media_relay_core::SideReport, epoch: Epoch) -> SideReport 
     SideReport {
         received: tally(counters.received),
         sent: tally(counters.sent),
-        statistics: Some(Box::new(statistics)).filter(|_| false),
+        statistics: Some(Box::new(statistics)),
     }
 }
 

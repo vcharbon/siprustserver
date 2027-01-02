@@ -119,9 +119,7 @@ impl<'a> Anchoring<'a> {
         match self.relay.open(open, budget).await {
             Ok(grant) => {
                 let keys_sealed = self.relay.keys().is_some();
-                let granted =
-                    CallAnchor::granted(grant.caller, grant.callee).on(MediaInterfaces::default());
-                let _ = on;
+                let granted = CallAnchor::granted(grant.caller, grant.callee).on(on);
                 let mut granted = CallAnchor { keys_sealed, ..granted };
                 let secured = features.media_security.as_ref();
                 let sides = [

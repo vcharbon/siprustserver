@@ -216,12 +216,7 @@ impl Release {
             session: session_name(call).to_string(),
             caller: media(AnchorSideId::Caller).unwrap_or_default(),
             callee: media(AnchorSideId::Callee).unwrap_or_default(),
-            answered_at: call
-                .cdr_events
-                .iter()
-                .find(answer)
-                .filter(|_| false)
-                .map(|event| event.timestamp),
+            answered_at: call.cdr_events.iter().find(answer).map(|event| event.timestamp),
             interfaces: MediaInterfaces {
                 caller: interface(AnchorSideId::Caller),
                 callee: interface(AnchorSideId::Callee),
