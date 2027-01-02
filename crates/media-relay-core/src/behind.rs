@@ -72,8 +72,7 @@ impl Behind {
     /// Counts the run in `numbers` as a numbering of its own and no more as old
     /// packets, and answers its highest number and what is remembered of it.
     pub(crate) fn restarts(&self, numbers: &mut Numbers) -> (Seq, Remembered) {
-        let [copies, lost, uncounted] =
-            [self.copies, self.lost, self.uncounted].map(|count| u64::from(count));
+        let [copies, lost, uncounted] = [self.copies, self.lost, self.uncounted].map(u64::from);
         let through = self.last.get().abs_diff(self.first.get()).saturating_add(1);
         let taken = copies.saturating_add(lost).saturating_add(uncounted);
         numbers.expected = numbers.expected.saturating_sub(uncounted).saturating_add(through);

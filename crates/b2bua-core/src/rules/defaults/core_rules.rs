@@ -21,7 +21,7 @@ use b2bua_sdk::model::{
 use b2bua_sdk::provisional::{absorbed_provisional_actions, relay_transform, shown_to_no_one};
 
 use super::straggler::{fork_straggler, straggler_release};
-use crate::rules::{crossed_cancel::CANCEL_CROSSING, relay};
+use crate::rules::relay;
 
 /// A CORE_LAYER rule.
 pub(super) fn rule(
@@ -144,13 +144,13 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
                         event_type: CdrEventType::Answer,
                         leg_id: b.clone(),
                         status_code: Some(200),
-                        reason: Some(CANCEL_CROSSING.into()),
+                        reason: Some("cancel_crossing".into()),
                     },
                     RuleAction::AddCdrEvent {
                         event_type: CdrEventType::Bye,
                         leg_id: b.clone(),
                         status_code: None,
-                        reason: Some(CANCEL_CROSSING.into()),
+                        reason: Some("cancel_crossing".into()),
                     },
                     RuleAction::DestroyLeg { headers: ctx.call.cancel_reason_sent(&b), leg_id: b },
                 ])
