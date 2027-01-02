@@ -141,6 +141,11 @@ impl ForwardingRelay {
         self.named.names.lock().unwrap().clone()
     }
 
+    /// Opens `session` on the relay for no worker: a session no call owns.
+    pub(crate) async fn hold_unowned(&self, session: &str) {
+        self.anchor.open(&Open::new(session, PAIR)).await.expect("the relay has room");
+    }
+
     /// The sessions the relay holds now.
     pub(crate) async fn sessions(&self) -> usize {
         self.relay.status().await.unwrap().counters.sessions

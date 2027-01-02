@@ -32,6 +32,7 @@ mod anchored_relay_support;
 mod anchored_session_gone_on_a_copy;
 mod anchored_setup_on_a_stopped_node;
 mod anchored_silence_to_a_copy;
+mod anchored_silence_to_a_restarted_node;
 mod anchored_stuck_discharge;
 mod anchored_support;
 mod answer_ahead_of_its_meeting;
