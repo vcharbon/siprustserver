@@ -881,6 +881,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "media-codec"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "media-harness"
 version = "0.1.0"
 dependencies = [
@@ -1333,6 +1340,7 @@ dependencies = [
 name = "rtp-player-core"
 version = "0.1.0"
 dependencies = [
+ "media-codec",
  "rtp-wire",
  "thiserror",
 ]

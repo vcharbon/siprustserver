@@ -3009,6 +3009,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "media-codec"
+version = "0.1.0"
+dependencies = [
+ "alloc-counter",
+ "proptest",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "media-harness"
 version = "0.1.0"
 dependencies = [
@@ -4394,6 +4403,7 @@ dependencies = [
 name = "rtp-player-core"
 version = "0.1.0"
 dependencies = [
+ "media-codec",
  "proptest",
  "rtp-wire",
  "thiserror 2.0.21",

@@ -1,7 +1,6 @@
 mod determinism;
 mod event_cut;
 mod events;
-mod g711;
 mod hostile;
 mod listen;
 mod numbering;

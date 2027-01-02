@@ -51,7 +51,6 @@ mod codec;
 mod config;
 mod draws;
 mod event_out;
-mod g711;
 mod heard;
 mod listen;
 mod numbering;
@@ -68,9 +67,9 @@ pub use config::{
     ConfigError, Opening, ReportConfig, StreamConfig, EVENT_PAYLOAD_NUMBER, FRAME_SAMPLES,
     MAX_PTIME_MS, PTIME, REPORT_INTERVAL,
 };
-pub use g711::{alaw_decode, alaw_encode, mulaw_decode, mulaw_encode};
 pub use heard::{Flow, Heard, HeardEvent, HeardRtcp, HeardStream, Limits, ListenConfig};
 pub use listen::Listener;
+pub use media_codec::{alaw_decode, alaw_encode, mulaw_decode, mulaw_encode};
 pub use numbering::Numbering;
 pub use playout::{
     play_out, Played, PlayoutConfig, PlayoutCounts, LATE_IN_A_ROW_RESYNC, PLAYOUT_DEPTH,

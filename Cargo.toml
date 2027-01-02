@@ -42,6 +42,7 @@ members = [
     "crates/seq-report",
     "crates/scenario-harness",
     "crates/media",
+    "crates/media-codec",
     "crates/media-harness",
     "crates/media-relay-core",
     "crates/media-relay",

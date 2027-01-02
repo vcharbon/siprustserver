@@ -1,7 +1,9 @@
 //! G.711 against the values of ITU-T G.711's tables, and each code's
 //! decoded sample encoding back to that code.
 
-use rtp_player_core::{alaw_decode, alaw_encode, mulaw_decode, mulaw_encode};
+use media_codec::{alaw_decode, alaw_encode, mulaw_decode, mulaw_encode, Law};
+
+use crate::sounds::{hash, hash_pcm};
 
 #[test]
 fn mulaw_decodes_and_encodes_the_tables_values() {
@@ -48,4 +50,17 @@ fn louder_samples_take_codes_of_larger_magnitude() {
         assert!(mulaw_decode(mulaw_encode(pair[0])) <= mulaw_decode(mulaw_encode(pair[1])));
         assert!(alaw_decode(alaw_encode(pair[0])) <= alaw_decode(alaw_encode(pair[1])));
     }
+}
+
+/// The hashes are those of what the ITU-T G.191 tool `g711demo` makes of
+/// every 16-bit sample in rising order, and of its own codes.
+#[test]
+fn every_sample_is_coded_as_the_reference_tool_codes_it() {
+    let heard = |law: Law| {
+        let codes: Vec<u8> = (i16::MIN..=i16::MAX).map(|s| law.encode(s)).collect();
+        let samples: Vec<i16> = codes.iter().map(|c| law.decode(*c)).collect();
+        (hash(codes), hash_pcm(&samples))
+    };
+    assert_eq!(heard(Law::A), (0xf030_666e_b780_cf25, 0xe032_751e_d97c_f125));
+    assert_eq!(heard(Law::Mu), (0x04ec_1f08_3fd7_8c2d, 0xef15_83b4_0170_0e25));
 }

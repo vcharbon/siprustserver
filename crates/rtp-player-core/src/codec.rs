@@ -3,7 +3,7 @@
 //! listener decodes; and G.729 in its frame shape alone (§4.5.6), opaque
 //! frames of its size and timing whose octets encode no speech.
 
-use crate::g711::{alaw_decode, alaw_encode, mulaw_decode, mulaw_encode};
+use media_codec::{alaw_decode, alaw_encode, mulaw_decode, mulaw_encode};
 
 /// The samples of one G.729 frame: 10 ms at 8 kHz (RFC 3551 §4.5.6).
 pub const G729_FRAME_SAMPLES: usize = 80;

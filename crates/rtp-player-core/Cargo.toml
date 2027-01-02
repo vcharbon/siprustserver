@@ -16,6 +16,7 @@ side = "blind"
 workspace = true
 
 [dependencies]
+media-codec = { path = "../media-codec" }
 rtp-wire = { path = "../rtp-wire" }
 thiserror = { workspace = true }
 
