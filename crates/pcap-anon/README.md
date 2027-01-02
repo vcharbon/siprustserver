@@ -48,7 +48,8 @@ sipflow --to-pcap capture.anon.flows.json --out capture.anon.pcap
 
 - **Numbers.** Every `sip:`/`sips:`/`tel:` user part of four digits or more,
   in every header, in the bodies it reads, in a PASSporT's claims
-  (RFC 8224) and in a hex User-to-User payload (RFC 7433). The plan finds
+  (RFC 8224) and in a User-to-User payload that says numbers alone
+  (RFC 7433). The plan finds
   one number under all its forms (`+CC NSN`, `00CC NSN`, national `0 NSN`,
   a trunk dial form, a service prefix). Each form becomes the same fake, of
   the same width, in a reserved digit space. A run that the plan does not
@@ -98,12 +99,18 @@ sipflow --to-pcap capture.anon.flows.json --out capture.anon.pcap
   number's digits, adds keys of its own; shorter text only gets the keys the
   rest of the capture gives. A text that is itself base64 is read one level
   deep.
-- **User-to-User (RFC 7433).** An `encoding=hex` payload is decoded and its
-  ASCII digit runs are rewritten as dial forms, at the same width. An
-  `ascii`/`text` payload is its own bytes, and a `base64` one that decodes to
-  text is read as base64 text. Hex that decodes to no text is redacted to
-  zeros (`uui_redacted`). Any other encoding is left as found and counted
-  (`uui_skipped`).
+- **User-to-User (RFC 7433).** A payload that says numbers alone, as text,
+  hex or base64, takes their fakes at the same width. Any other payload is
+  redacted whole (`uui_redacted`), and so is every other parameter, name
+  included, and every bare token. `encoding`, `purpose` and `content` stay
+  when they state a token of two digits at most. With no `encoding`, a
+  payload is read as hex. The same holds for a prefixed name
+  (`X-User-to-User`), a URI header and a URI parameter, escaped or not.
+- **SDP media lines.** A name or a number in a `cname`, `msid`, `ssrc`,
+  `mid` or `group` value, in the host of a `c=`, `o=`, `a=candidate` or
+  `a=rtcp` line, and in an `a=fmtp` parameter that no payload format defines,
+  only where such a line names it. The value of a media key, an ICE
+  credential or a certificate fingerprint stays as captured.
 
 ## What it keeps
 
@@ -227,6 +234,9 @@ counts is not zero:
   Content-IDs merged.
 - **message ids stay in place**: an id keeps the left side it had, a
   letter or digit in it.
+- **User-to-User payloads stay as captured**: a value holds more than
+  redactions, numbers that the run wrote and the three parameters above. This
+  check finds the values by a scan of its own.
 - **domains, addresses, words, non-ASCII words and digit runs no fake
   explains**: the output is checked alone, against the set of fakes that
   the run wrote. A token that is not a fake, not protocol vocabulary, not a
@@ -238,8 +248,11 @@ These are documented and not handled:
 
 - An identity that a peer typed into protocol text, for example a name in a
   reason phrase.
-- A value that is hex-encoded outside a User-to-User payload, and the
-  letters of a text User-to-User payload.
+- A value that is hex-encoded outside a User-to-User value, one quoted in a
+  Reason text included, and a one-word `encoding`, `purpose` or `content`.
+- In SDP, a plain word as a media id or a group member, the foundation and
+  the extensions of a candidate, and the value of an `a=fmtp` parameter that
+  a payload format defines, or of the `sprop-` and `x-google-` families.
 - The shape of each line of a redacted part: its length, and where its
   spaces, digits and punctuation stand.
 - The path of a URL.
@@ -252,8 +265,8 @@ These are documented and not handled:
   vocabulary ones go through the identity passes like any header value: a
   free-text word there that no pass knows stays.
 - A digit run inside a media type stays, as vocabulary (RFC 6838).
-- A datagram that the parser refuses: only its addresses and digit runs are
-  rewritten. The leak check still reads all of it.
+- A datagram that the parser refuses: only its addresses, digit runs and
+  User-to-User values are rewritten. The leak check still reads all of it.
 
 Two different numbers can get the same fake, and a short fake can appear
 inside a long one. The run counts these cases and reports them. It does not
