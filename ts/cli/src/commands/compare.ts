@@ -14,7 +14,8 @@
  * (`@sip/corpus` `compare-request.ts`) and prints how to replay it.
  * `--ladder-changed` lists the calls whose two replay ladders differ once each
  * run's minted ids are normalised, an unchanged verdict included; it never
- * changes the exit code.
+ * changes the exit code. Where no site answers at the address the links name,
+ * a last line says so (`site-silent.ts`), on stderr under `--json`.
  */
 import { Identity } from "@sip/corpus"
 import * as CompareDocument from "@sip/corpus/report/compare-document"
@@ -29,6 +30,7 @@ import type { CliFacts } from "../facts.js"
 import { pathFlags } from "../flags.js"
 import { exits, meaning, wrapped } from "../help.js"
 import { exit } from "../runner.js"
+import { siteSilent } from "../site-silent.js"
 
 export const flags = (facts: CliFacts) => ({
   before: Argument.string("before").pipe(Argument.withDescription(`The before side: ${facts.selectorForms}`)),
@@ -119,13 +121,16 @@ export const handler = (facts: CliFacts, sweeps: boolean) => (input: Input) =>
       yield* Console.error(`[compare] refused: ${repeat}`)
       return yield* exit(2)
     }
-    const answer = yield* CompareDocument.compare({ ...input, sweeps, viewer: facts.viewer() })
+    const viewer = facts.viewer()
+    const answer = yield* CompareDocument.compare({ ...input, sweeps, viewer })
     if (answer._tag === "refused") {
       yield* Console.error(`[compare] refused: ${answer.reason}`)
       return yield* exit(2)
     }
     const doc = answer.document
     yield* Console.log(input.json ? JSON.stringify(doc, null, 2) : Report.render(doc, Math.max(0, input.limit)))
+    const silent = doc.calls.length === 0 ? undefined : yield* siteSilent(viewer)
+    if (silent !== undefined) yield* (input.json ? Console.error : Console.log)(`[compare] ${silent}`)
     if (input.request) for (const line of yield* requestLines(facts, answer.comparison, input)) yield* Console.error(line)
     yield* exit(doc.unexplained > 0 ? 1 : 0)
   })
