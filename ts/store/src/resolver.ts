@@ -45,13 +45,13 @@ export type Status =
   | "a-run"
   | "a-capture"
 
-/** One call the input names, as the newest reading naming it reads it. */
+/** One call the input names, as the newest reading naming it reads it, or the cut a run pinned. */
 export interface Call {
   readonly capture: string
   readonly caseId: string
   /** The capture's own name for the call; null where only a run, no reading, names it. */
   readonly callKey: string | null
-  /** The newest prep naming the case; null where only the frozen ids or a run do. */
+  /** The newest prep naming the case, or the one a run pinned; null where only the frozen ids or a run name it. */
   readonly prepId: number | null
   /** `refused` where that prep refused the call rather than cut it. */
   readonly kind: "case" | "refused"
@@ -168,6 +168,8 @@ interface CallRow {
   readonly prep_id: string | null
   readonly kind: "case" | "refused"
   readonly reasons: ReadonlyArray<string> | null
+  /** The newest prep naming the case, `prep_id` itself but where a run's pinned cut is read. */
+  readonly last_prep_id: string | null
   readonly standing: boolean
   readonly total: string
 }
@@ -233,7 +235,7 @@ export const layerWith = (grammar: Grammar) => Layer.effect(
           SELECT DISTINCT ON (capture, case_id) * FROM named
           ORDER BY capture, case_id, prep_id DESC NULLS LAST, rank
         )
-        SELECT n.capture, n.case_id, n.call_key, n.prep_id, n.kind, n.reasons,
+        SELECT n.capture, n.case_id, n.call_key, n.prep_id, n.prep_id AS last_prep_id, n.kind, n.reasons,
                n.prep_id IS NOT NULL
                  AND n.prep_id = (SELECT max(c.prep_id) FROM capture_cuts c WHERE c.capture = n.capture) AS standing,
                count(*) OVER () AS total
@@ -248,7 +250,8 @@ export const layerWith = (grammar: Grammar) => Layer.effect(
     /**
      * The call a capture's case id named in the cut a run pinned: the
      * capture's newest reading no later than the pin, its case or its
-     * refusal, off the cut rows or the case map.
+     * refusal, off the cut rows or the case map. The newest reading naming it,
+     * whatever its prep, says whether it stands.
      */
     const callAsOf = (capture: string, caseId: string, pin: number) =>
       sql<CallRow>`
@@ -274,11 +277,20 @@ export const layerWith = (grammar: Grammar) => Layer.effect(
           FROM case_maps m JOIN cut ON cut.prep_id = m.prep_id
           WHERE m.capture = ${capture} AND m.case_id = ${caseId}
         ),
-        newest AS (SELECT DISTINCT ON (capture, case_id) * FROM named ORDER BY capture, case_id, rank)
-        SELECT n.capture, n.case_id, n.call_key, n.prep_id, n.kind, n.reasons,
-               n.prep_id = (SELECT max(c.prep_id) FROM capture_cuts c WHERE c.capture = n.capture) AS standing,
+        newest AS (SELECT DISTINCT ON (capture, case_id) * FROM named ORDER BY capture, case_id, rank),
+        last AS (
+          SELECT max(prep_id) AS prep_id FROM (
+            SELECT prep_id FROM cut_cases WHERE capture = ${capture} AND case_id = ${caseId}
+            UNION ALL
+            SELECT prep_id FROM cut_refusals WHERE capture = ${capture} AND case_id = ${caseId}
+            UNION ALL
+            SELECT prep_id FROM case_maps WHERE capture = ${capture} AND case_id = ${caseId}
+          ) readings
+        )
+        SELECT n.capture, n.case_id, n.call_key, n.prep_id, last.prep_id AS last_prep_id, n.kind, n.reasons,
+               last.prep_id = (SELECT max(c.prep_id) FROM capture_cuts c WHERE c.capture = n.capture) AS standing,
                count(*) OVER () AS total
-        FROM newest n
+        FROM newest n, last
       `
 
     /** A case id no reading names but a run replayed: the run, or its summary, is the only witness. */
@@ -317,7 +329,7 @@ export const layerWith = (grammar: Grammar) => Layer.effect(
       const only = calls[0]!
       const where = only.prepId === null || only.standing
         ? ""
-        : ` (not in the capture's standing cut; last named by prep${only.prepId})`
+        : ` (not in the capture's standing cut; last named by prep${rows[0]!.last_prep_id})`
       return only.kind === "refused"
         ? {
           input,
