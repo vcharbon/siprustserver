@@ -1,0 +1,30 @@
+# A media relay counts its parties' streams, and decides nothing by it
+
+**Status:** accepted.
+
+**Owner:** `crates/media-relay-core/src/statistics.rs`, `crates/media-relay-core/src/followed.rs`,
+`crates/b2bua/src/anchor/statistics.rs` (the record's).
+
+## Decision
+
+Of the RTP it took from a side's party, once opened and under the party's own numbers, the relay
+counts by SSRC the numbers expected, lost, copied and late (RFC 3550 appendix A.1), the jitter
+(appendix A.8), the instants and the payload types. It counts after the decision: a session in the
+clear forwards what is no RTP as before.
+
+- **The state is fixed in size.** 8 sources a side are followed (provisional), later ones counted in the
+  side's sum alone, by their packets, instants and types. A packet allocates nothing.
+- **A gap across a statement of the side is forgiven**: the relay refused what came meanwhile. It is
+  counted as such, since loss may hide there.
+- **A restart and a change of source lose nothing.** An outage of 3,000 packets cannot be told from a
+  restart, and shows as one.
+- **Jitter is timed for the payload types RFC 3551 gives a clock**: the relay is told of no other's. The
+  step across a marker bit is none, and the estimate goes on from where it stood. A stream with no step
+  counted has no figure, not 0.
+- **A figure a relay does not know is left out of the record, never 0.**
+
+## Consequences
+
+- The statistics cost a session in the clear the reading of its RTP header.
+- An endpoint that marks every packet has no jitter.
+- What a relay's party says in RTCP of the media sent to it is not read here.

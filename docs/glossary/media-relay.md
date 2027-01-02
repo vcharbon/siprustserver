@@ -4,8 +4,8 @@ Full definitions of the terms [CONTEXT.md](../../CONTEXT.md) indexes under "Medi
 
 **Media relay**:
 What forwards a call's media datagrams between the call's two far parties.
-It interprets no byte of a datagram, so any codec, SRTP and RTCP (RFC 3550)
-pass alike. Its ports' buffers are sized for audio (ADR-0093 §3).
+In the clear no byte of a datagram decides where it goes, so any codec, SRTP and
+RTCP (RFC 3550) pass alike; its RTP header is read for the side's statistics. Its ports' buffers are sized for audio (ADR-0093 §3).
 `media-relay-core` holds its state, sans-IO: commands, datagrams and time
 come in as arguments, decisions go out as values. `media-relay`
 binds its ports on a `SignalingNetwork`, in one control task, and carries the
@@ -26,7 +26,9 @@ _Avoid_: "media session".
 One end of a relay session, `A` or `B`: a **port pair** facing one far party.
 A datagram that arrives on one side leaves from the other side's port of the
 same component. Its counters are per direction: what it received from its far
-party, what it sent to it, and what it dropped, by reason.
+party, what it sent to it, and what it dropped, by reason. Its statistics
+(`media_relay_core::SideStatistics`, ADR-0096) are of the RTP its far party
+sent: loss, order, jitter, instants and payload types, by source and in all.
 _Avoid_: "leg" (the call model's), "peer" (an HA node).
 
 **Relay interface**:
@@ -268,8 +270,10 @@ notices go to the worker their notice address names
 What one relay session carried and how its release ended
 (`b2bua::anchor::MediaRecord`): the session's name, which is the call's
 incarnation as its CDR carries it, the relay pair, the instant on the
-worker's clock, how it ended (`SessionEnd`), and each side's received and
-sent packets and bytes as the relay's report gives them. The release ends
+worker's clock, how it ended (`SessionEnd`), when the call was first answered,
+and each side's received and sent packets and bytes, its statistics
+(`b2bua::anchor::SideStatistics`) as far as the relay knows them, a figure it
+does not know left out, and how its media stood (`SideMedia`). The release ends
 `released` with a report, `unreported` when the relay reports no side,
 `not_held` when the relay held no session of that name, `refused`, or
 `given_up` when no send was answered within the retry bound or a planned
@@ -560,8 +564,10 @@ rtpengine 26.3.1.5.
   which a `delete` by that tag leaves held. Its statistics are the
   session's report: a side received what the relay received from its party
   (its tag's `stats`), and sent what the relay sent to it (`stats_out`).
+  A side's RTP is what its tag's SSRCs took in, the rest of its `stats` RTCP,
+  both left out at the 20 SSRCs a media keeps (`rtpengine_ng::heard`).
   The relay's table of the SSRCs it saw, one entry for every source a party
-  sends from, is passed over unread; a reply whose statistics themselves
+  sends from, is passed over unread, and so is the history of each SSRC's MOS; a reply whose statistics themselves
   hold more values than the reader reads is a release with no report,
   counted, unless they are no dictionary: such a reply is unreadable.
 - **Dispatch**: a reply goes to the request that awaits its cookie, by the
