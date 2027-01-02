@@ -164,11 +164,19 @@ pub trait Decoder: Send {
     /// written: those [`Decoder::inspect`] states.
     fn decode(&mut self, payload: &[u8], out: &mut [i16]) -> Result<usize, DecodeError>;
 
-    /// Fills a hole of `samples` into the head of `out`, in one call for the
-    /// whole hole, and returns the samples written: fewer than asked where
-    /// the codec conceals no further or `out` ends, and the rest of the hole
-    /// is then silence. `next` is the payload after the hole, still to be
-    /// decoded, for a codec that carries a copy of earlier sound.
+    /// Fills a hole of `samples`, at the decoder's rate, into the head of
+    /// `out`, in one call for the whole hole, and returns the samples
+    /// written: fewer than asked where the codec conceals no further or `out`
+    /// ends. The rest of the hole is silence, which the caller puts through
+    /// its rate filter like any sound.
+    ///
+    /// `next` is the payload after the hole, still to be decoded. A codec
+    /// that carries in it a copy of earlier sound writes the whole hole, the
+    /// copy at its end.
+    ///
+    /// The work of a call has a part that does not fall with `samples`: a
+    /// caller that bounds its work by the time it makes sound for counts the
+    /// shortest hole as 2.5 ms at least.
     fn lost(&mut self, samples: usize, next: Option<&[u8]>, out: &mut [i16]) -> usize;
 
     /// Continues the background noise last described for `samples`, and
@@ -188,8 +196,9 @@ pub trait Encoder: Send {
     /// The samples of one frame, at the encoder's rate.
     fn frame(&self) -> usize;
 
-    /// Encodes `pcm`, one packet's whole frames, into the head of `out` and
-    /// returns the octets written. None written means nothing to send: the
+    /// Encodes `pcm`, any count of whole frames up to 60 ms, as one payload
+    /// into the head of `out` and returns the octets written. As many octets
+    /// as samples always suffice. None written means nothing to send: the
     /// timestamp goes on.
     fn encode(&mut self, pcm: &[i16], out: &mut [u8]) -> Result<usize, EncodeError>;
 
