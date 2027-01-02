@@ -1,6 +1,6 @@
 /**
- * The one check vocabulary (`PCAP2TEST_PIVOT_V3.md` §9) and its check classes
- * (§9.1), mirroring `pivot_schema::check` and `pivot_schema::scoping`.
+ * The one check vocabulary and its check classes,
+ * mirroring `pivot_schema::check` and `pivot_schema::scoping`.
  *
  * A check is `{ field, op, value }`. It appears inline on an `expect`, where it
  * asserts over the matched message, and in `postconditions`, where it asserts

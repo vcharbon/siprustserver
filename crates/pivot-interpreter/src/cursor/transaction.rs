@@ -1,8 +1,7 @@
 //! The answers list order does not hold back because their transaction says
-//! when they come: an answer to a transaction this leg opened (§6.7c), the
-//! answers a CANCEL this leg received draws (§6.7e), and the ACK a final this
-//! leg took is owed and the answer a non-INVITE request it took is owed
-//! (§6.7h).
+//! when they come: an answer to a transaction this leg opened, the
+//! answers a CANCEL this leg received draws, and the ACK a final this
+//! leg took is owed and the answer a non-INVITE request it took is owed.
 
 use sip_message::Method;
 
@@ -11,7 +10,7 @@ use crate::plan::{CompiledStep, Discriminator};
 
 impl<'p> Cursor<'p> {
     /// Whether every step of an item answers a transaction THIS leg has already
-    /// opened (§6.7c): an `expect` naming its transaction (`status` plus
+    /// opened: an `expect` naming its transaction (`status` plus
     /// `cseq-method`), whose method no REQUIRED expect armed here answers and
     /// whose discriminator no armed tolerated absence shares (one
     /// discriminator armed twice would let either step take the other's
@@ -118,7 +117,7 @@ impl<'p> Cursor<'p> {
     }
 
     /// Whether every step of an item is an answer a CANCEL this leg RECEIVED
-    /// draws (§6.7e): the `200` to that CANCEL and the INVITE's non-2xx final
+    /// draws: the `200` to that CANCEL and the INVITE's non-2xx final
     /// (RFC 3261 §9.2). The transaction layer owes both at once, so neither
     /// waits behind an arrival of another transaction the leg stands on; the
     /// CANCEL must have completed, and each send still fires at its own dwell.
@@ -140,7 +139,7 @@ impl<'p> Cursor<'p> {
             })
     }
 
-    /// Whether every step of an item is owed by what this leg TOOK (§6.7h):
+    /// Whether every step of an item is owed by what this leg TOOK:
     /// the ACK to a final it took ([`Self::acked_final`]), or the answer to a
     /// non-INVITE request it took ([`Self::answered_request`]). What it is
     /// owed for has arrived, so it waits on no arrival of another transaction
@@ -210,7 +209,7 @@ impl<'p> Cursor<'p> {
             .then_some(last)
     }
 
-    /// When a pending `step` the leg sends past what it awaits (§6.7h) goes
+    /// When a pending `step` the leg sends past what it awaits goes
     /// out, where a required step before it on its leg is still pending:
     /// the ACK to a non-2xx final on that final's arrival, the ACK to a 2xx
     /// and the answer to a request at the document's offset.

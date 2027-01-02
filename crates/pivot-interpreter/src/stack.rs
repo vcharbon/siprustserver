@@ -1,12 +1,12 @@
 //! The per-leg **UA stack**: the tier-1 the document never stores.
 //!
 //! A leg owns one symbolic dialog, and this is where its Call-ID, tags, CSeq
-//! numbering, Via branches, Contact, remote target and route set live
-//! (`PCAP2TEST_PIVOT_V3.md` §8, tier 1). Every message is composed by
+//! numbering, Via branches, Contact, remote target and route set live.
+//! Every message is composed by
 //! `sip_message::generators` — the one place SIP is built in this tree — and the
 //! interpreter contributes only what the document states.
 //!
-//! The stack also owns the AUTOMATICS an `auto` step marks (§6.3): 100 Trying,
+//! The stack also owns the AUTOMATICS an `auto` step marks: 100 Trying,
 //! the ACK to a final, and the CSeq an ACK reuses. The document says the flow
 //! HAD them and the stack emits them; it never scripts one, and never reads an
 //! auto step's `cseq` as a CSeq to emit.
@@ -52,7 +52,7 @@ pub struct Answer<'a> {
     pub reason: &'a str,
     /// The CSeq method of the request it answers; `None` answers the newest.
     pub cseq_method: Option<&'a str>,
-    /// The fork it rings or answers under (§6.1), where the step names one.
+    /// The fork it rings or answers under, where the step names one.
     pub early_tag: Option<&'a str>,
 }
 

@@ -1,5 +1,5 @@
 //! A message the document states as it goes on the wire (`stated-lines`,
-//! `raw-message`, `PCAP2TEST_PIVOT_V3.md` §11): the bytes that leave, what the
+//! `raw-message`): the bytes that leave, what the
 //! leg does next, the leg an answer reaches, and the silence a case states.
 //!
 //! The system side is a scripted agent. Each breach is the scripted caller's,

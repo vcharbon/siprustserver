@@ -56,7 +56,7 @@ impl<'a, 'p> Runner<'a, 'p> {
 
     /// Whether `step` answers a tolerated absence that never came: a response
     /// its leg sends, anchored on an `optional` request expect of that leg the
-    /// run released (§6.5). The request it would answer was never received, so
+    /// run released. The request it would answer was never received, so
     /// the answer is moot.
     pub(super) fn answer_moot(&self, step: &CompiledStep) -> bool {
         if !step.is_send() || !matches!(step.discriminator, Discriminator::Response { .. }) {
@@ -72,7 +72,8 @@ impl<'a, 'p> Runner<'a, 'p> {
             })
     }
 
-    /// Emit one send step.
+    /// Emit one send step. A ladder this peer cannot pace is refused before the
+    /// first copy leaves.
     pub(super) async fn emit(
         &mut self,
         step: &CompiledStep,
@@ -133,7 +134,6 @@ impl<'a, 'p> Runner<'a, 'p> {
             self.complete(step);
             return true;
         }
-        // §6.5: an answer to a request that never came is never put on the wire.
         if !as_sent && self.answer_moot(step) {
             self.instance.recording().push(
                 &step.leg,
@@ -155,12 +155,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
         };
         let (wire, message) = (&emission.wire, emission.message.as_ref());
-        // An auto ACK's count is DRAWN by the wire, not paced (§6.3): one copy
-        // per repeat of the final its transaction drew.
         let draws = message.and_then(|message| drawn_key(step, message));
-        // A ladder this peer cannot pace refuses BEFORE the wire: emitting the
-        // first copy and then discovering the repeats have no interval would
-        // leave a half-reproduced ladder on the wire (§14).
         let ladder = match step.retransmits.filter(|n| *n > 0) {
             Some(_) if draws.is_some() => None,
             None => None,

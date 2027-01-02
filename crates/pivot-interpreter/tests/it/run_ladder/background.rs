@@ -1,8 +1,8 @@
-//! `background` policies (§5.1) beside an expect waiting for the same method.
+//! `background` policies beside an expect waiting for the same method.
 
 use super::*;
 
-/// **A relayed exchange of a policy-answered method** (§5.1): a `background`
+/// **A relayed exchange of a policy-answered method**: a `background`
 /// policy answers traffic OUTSIDE the flow, so it must not absorb the arrival a
 /// scripted expect is open on.
 ///
@@ -84,7 +84,7 @@ async fn a_background_policy_does_not_absorb_the_arrival_an_open_expect_waits_fo
     scene.finish().await;
 }
 
-/// **The same two readings, arriving in ONE instant** (§5.1): the system's own
+/// **The same two readings, arriving in ONE instant**: the system's own
 /// audit and the relay of the caller's poll both land on the callee leg while
 /// the scripted expect is open, and only the relay is the step's.
 ///

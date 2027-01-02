@@ -34,10 +34,36 @@ use pcap_anon::fake::address::Scope;
 use pcap_anon::reading::Reading;
 use pcap_anon::{anonymize, auto, model, plan, profile, reproduce, seeds, verify};
 
+/// What `--help` says past the commands: the files a run reads.
+const FILES: &str = "\
+The files a run reads, none with a default:
+  --plan       the numbering plan: how one number is written in the network (JSON, the
+               example in the crate's README)
+  --profile    the system under test's addresses and texts, kept so that a later cut finds
+               the system, and the body types the network adds (JSON)
+  --reading    the file `sipflow --reading` read the capture under
+  --seed-file  the 32 random bytes every fake is drawn from. They invert the mapping: keep
+               them like a password. Written with mode 600, refused where anyone else can
+               read it, never printed. A capture comes out byte-identical under its kept seed.
+
+Which addresses become fakes: the public ones, but for the profile's (the default); every one a
+peer can hold, the profile's too, for a document that leaves the network (--all-addresses); none
+(--keep-addresses).
+
+Left in clear, and not reported by --verify: the media keys, ICE credentials and certificate
+fingerprint of an SDP body (k=, a=crypto, a=ice-ufrag, a=ice-pwd, a=fingerprint). The document
+also keeps each RTP stream's SSRC, packet counts and instants. The crate's README lists what else a shared
+capture shows.
+
+A document already anonymised is refused: start again from the raw capture and its seed.
+`sipflow --to-pcap` turns the output back into a capture.";
+
 #[derive(Parser)]
 #[command(
     name = "pcap-anon",
-    about = "SIP capture anonymiser and callflow writer (see the crate's README)"
+    about = "SIP capture anonymiser: a flows document of `sipflow --json` with every identity \
+             replaced by a fake",
+    after_help = FILES
 )]
 struct Cli {
     #[command(subcommand)]
@@ -103,12 +129,14 @@ enum Cmd {
         /// left unmasked, and the output for any domain, address, free-text
         /// word, non-ASCII run or digit run no fake of the run explains, and
         /// fail, writing nothing, on any (counts are reported, never a value).
+        /// Two dialogs that became one, a part whose framing changed and a
+        /// part reference that names another part fail it too.
         #[arg(long)]
         verify: bool,
         /// Anonymise the raw input twice under one seed (the kept one with
         /// `--seed-file`, else one kept nowhere) and report how the outputs
         /// differ and every token the leak check cannot explain, by its site
-        /// and shape; exits 1 unless the outputs agree byte for byte and
+        /// and shape (`9` a digit, `a`/`A` a letter); exits 1 unless the outputs agree byte for byte and
         /// nothing leaks. Refuses an anonymised input. Writes nothing.
         #[arg(long, conflicts_with_all = ["out", "verify"])]
         check_reproducible: bool,
@@ -116,9 +144,10 @@ enum Cmd {
         #[arg(long, requires = "check_reproducible")]
         sample: Option<usize>,
     },
-    /// One capture's ingest: the anonymised flows document, `source.txt` and
-    /// an `auto.json` summary of the anonymisation. A capture that does not
-    /// land is summary data, not a process failure.
+    /// One capture's ingest: the anonymised flows document
+    /// (`<capture>.anon.flows.json`), `source.txt`, the callflow as text, and
+    /// `auto.json`, the counts of the run or its error. A capture that does
+    /// not land is summary data, not a process failure.
     Auto {
         /// flows.json produced by `sipflow <pcap> --json`.
         flows: PathBuf,
@@ -244,14 +273,13 @@ fn auto_cmd(
     if let Some(a) = &summary.anonymized {
         println!(
             "{capture}: {} identities rewritten ({} unrecognised, {} keys share a fake, {} fakes \
-             nest in a longer one, {} Call-IDs merged, {} UUI skipped, {} UUI redacted); {} hosts, {} charging ids, \
+             nest in a longer one, {} Call-IDs merged, {} UUI redacted); {} hosts, {} charging ids, \
              {} texts, {} addresses ({} share a fake), {} values and {} body parts redacted{}",
             a.identities,
             a.unrecognised,
             a.shared_keys,
             a.nested_fakes,
             a.merged_call_ids,
-            a.uui_skipped,
             a.uui_redacted,
             a.hosts,
             a.charging_ids,
@@ -301,7 +329,7 @@ fn anonymize_cmd(
     let names = NameCounts::of(&report.names);
     println!(
         "wrote {} ({} identities rewritten, {} unrecognised, {} keys share a fake, {} fakes nest \
-         in a longer one, {} Call-IDs merged, {} UUI skipped, {} UUI redacted; {} hosts, {} charging ids, {} texts, \
+         in a longer one, {} Call-IDs merged, {} UUI redacted; {} hosts, {} charging ids, {} texts, \
          {} addresses, {} sharing a fake, {} values and {} body parts redacted{})",
         out.display(),
         report.entries.len(),
@@ -309,7 +337,6 @@ fn anonymize_cmd(
         report.shared_keys(),
         report.nested_fakes(),
         report.merged_call_ids,
-        report.uui_skipped,
         report.uui_redacted,
         names.hosts,
         names.icids,

@@ -22,7 +22,9 @@ type Interval = Option<u64>;
 
 /// One path's sources: its latest packet's source, sequence number and
 /// instant, that source's pace since it took the path, and the sources
-/// before it with their pace, the most recent last.
+/// before it with their pace, the most recent last. No packet is read
+/// ahead: a source that stops within one pace of another's return reads as
+/// interleaved with it.
 #[derive(Debug, Clone)]
 struct PathState {
     latest: (Ssrc, Seq),

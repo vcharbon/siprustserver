@@ -13,10 +13,11 @@ use srtp::MasterKey;
 
 use super::contexts::Contexts;
 use super::description::{covered, secured, Cover};
-use super::dialogs::{Dialogs, InForce, Session};
+use super::dialogs::{Dialogs, Session};
 use super::endpoint::SecureEndpoint;
 use super::exchange::{negotiates, Answering, Asks, Crossed, DialogId, Exchange, Told};
 use super::frames::Frames;
+use super::in_force::{InForce, Served};
 use super::taken::{fault_of, of_answer, of_offer, Settled, Stated};
 use super::writer::{Held, Offer, Writer};
 use super::{KeyFault, LegSrtp, SrtpFigures};
@@ -30,7 +31,7 @@ pub(in crate::media) struct Secured {
 struct State {
     writer: Writer,
     exchange: Exchange,
-    dialogs: Dialogs,
+    dialogs: Dialogs<InForce>,
     contexts: Contexts,
     faults: Vec<KeyFault>,
 }
@@ -135,11 +136,11 @@ impl State {
         let Some(crossed) = crossed else { return };
         let Crossed { dialog, told, asks, made_by } = crossed;
         match told {
-            Some(Told::Offered(offer)) if dir == Dir::In => self.takes(&offer),
+            Some(Told::Offered { offer, .. }) if dir == Dir::In => self.takes(&offer),
             Some(Told::Answered { of, by, offer, answer }) => {
                 self.settles(&dialog, ((of, by), made_by), (&offer, &answer), dir);
             }
-            Some(Told::Offered(_)) | None => {}
+            Some(Told::Offered { .. }) | None => {}
         }
         match asks {
             Some(Asks::Accepted(place)) => {
@@ -186,7 +187,7 @@ impl State {
         };
         match followed {
             Ok((in_force, fault)) => {
-                self.dialogs.settles(dialog, of, in_force);
+                self.dialogs.settles(dialog, in_force);
                 self.fault(fault);
             }
             Err(fault) => self.fault(Some(fault)),
@@ -200,8 +201,8 @@ impl State {
 
 /// What the leg holds as a description is written in `session`.
 fn held<'h>(
-    session: Option<&'h Session>,
-    dialogs: &'h Dialogs,
+    session: Option<&'h Session<InForce>>,
+    dialogs: &'h Dialogs<InForce>,
     exchange: &'h Exchange,
     contexts: &'h Contexts,
 ) -> Held<'h> {
@@ -214,7 +215,7 @@ fn answered(
     writer: &mut Writer,
     answering: &Answering<'_>,
     own: &str,
-    (dialogs, exchange, contexts): (&Dialogs, &Exchange, &Contexts),
+    (dialogs, exchange, contexts): (&Dialogs<InForce>, &Exchange, &Contexts),
 ) -> String {
     let Answering { of, dialog, offer } = *answering;
     let held = held(dialogs.answered_in(dialog, of), dialogs, exchange, contexts);
@@ -224,7 +225,7 @@ fn answered(
 
 /// Whether the system takes its RTP elsewhere in its `offer` than in
 /// `session`.
-fn has_moved(session: Option<&Session>, offer: &[u8]) -> bool {
+fn has_moved(session: Option<&Session<InForce>>, offer: &[u8]) -> bool {
     let before = session.and_then(Session::in_force).and_then(|held| held.far_at);
     let now = Stated::of(offer).and_then(|offer| offer.rtp);
     before.zip(now).is_some_and(|(before, now)| before != now)
@@ -237,7 +238,7 @@ fn has_moved(session: Option<&Session>, offer: &[u8]) -> bool {
 fn follow(
     contexts: &mut Contexts,
     writer: &Writer,
-    session: &Session,
+    session: &Session<InForce>,
     of: u64,
     (settled, own_at, far_at): (Settled, Option<SocketAddr>, Option<SocketAddr>),
 ) -> Result<(InForce, Option<KeyFault>), KeyFault> {
@@ -252,13 +253,16 @@ fn follow(
     let receiving = receiving.map_err(unreadable)?;
     let from = from.filter(|_| !own_moved).map(|before| before.sending);
     let sending = contexts.sending((suite, &own), from).map_err(unreadable)?;
-    let kept = far_moved && session.had(of, far_at, receiving);
     let detail = "the system takes its audio elsewhere under a key it had before";
-    let fault = kept.then(|| KeyFault::of("key-kept-on-move", detail));
+    let far_at = far_at.or(was_at);
+    let now = Served { of, at: far_at, receiving };
+    let kept = before.filter(|before| far_moved && before.had(now));
+    let fault = kept.map(|_| KeyFault::of("key-kept-on-move", detail));
     let written = writer.stating(&own, suite);
     let (text, draw) = written.map(|of| (of.text.clone(), of.draw)).unwrap_or_default();
-    let far_at = far_at.or(was_at);
-    let in_force = InForce { suite, own, far, text, draw, own_at, far_at, sending, receiving };
+    let served = before.map_or_else(|| vec![now], |before| before.served_with(now));
+    let in_force =
+        InForce { suite, own, far, text, draw, own_at, far_at, sending, receiving, served };
     Ok((in_force, fault))
 }
 

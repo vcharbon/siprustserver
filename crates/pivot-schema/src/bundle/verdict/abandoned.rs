@@ -1,10 +1,10 @@
 //! The verdict's statement of an abandoned script and the generic close that
-//! ended its call (§11.2).
+//! ended its call.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// What the generic close put on the wire for one leg (§11.2).
+/// What the generic close put on the wire for one leg.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum CloseOwed {
@@ -23,6 +23,7 @@ pub enum CloseOwed {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct CloseAct {
+    /// The leg that sent it.
     pub leg: String,
     /// The obligation it discharged.
     pub owed: CloseOwed,
@@ -32,7 +33,7 @@ pub struct CloseAct {
 }
 
 /// A script a run that COULD NOT GO ON ended, and the generic close that
-/// terminated its call instead (§11.2). Its verdict still fails.
+/// terminated its call instead. Its verdict still fails.
 ///
 /// The abandonment is stated rather than hidden: `completed_steps` stays the
 /// truth about what ran, this is the truth about what did not, and the acts are

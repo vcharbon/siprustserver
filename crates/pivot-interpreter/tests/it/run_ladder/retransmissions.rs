@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// §14 item 12 is unconditional: EVERY message, in wire order. A retransmission
+/// The recording is unconditional: EVERY message, in wire order. A retransmission
 /// the receive view absorbs is still a message the run saw, so it is in the
 /// bundle — noted as absorbed — and it still never reaches an expect.
 #[tokio::test(start_paused = true)]
@@ -56,7 +56,7 @@ async fn an_absorbed_retransmission_is_recorded_and_never_reaches_an_expect() {
     scene.finish().await;
 }
 
-/// The `retransmits` COUNT (§6.9), both directions of one call and both halves
+/// The `retransmits` COUNT, both directions of one call and both halves
 /// of its two-view table.
 ///
 /// The caller's own ladder is EMITTED — three byte-identical INVITEs, paced by
@@ -156,7 +156,7 @@ async fn a_declared_retransmit_ladder_is_emitted_paced_and_counted_in_both_views
 ///
 /// The callee repeats its 200 on §13.3.1.4's own pacing (T1, then 2·T1) and the
 /// caller HOLDS its ACK past one rung — a held automatic is the step's `delay`,
-/// never a deviation (§11) — so the platform runs its own 2xx ladder toward the
+/// never a deviation — so the platform runs its own 2xx ladder toward the
 /// caller, which the run counts on the step that ladder repeats, and the
 /// caller's ACK stops it. The b-leg ACK is the caller's, relayed: a copy that
 /// lands before it is absorbed, and each copy that lands after it re-sends that
@@ -238,7 +238,7 @@ async fn a_retransmitted_final_is_counted_and_each_2xx_after_the_relayed_ack_dra
 }
 
 /// The caller-side half of the same table: a count on an auto ACK step, which
-/// the WIRE draws rather than a timer paces (§6.3).
+/// the WIRE draws rather than a timer paces.
 ///
 /// The callee answers ONCE, so every repeat of the 200 on the caller's leg is
 /// the platform's own un-ACKed-2xx watchdog and every ACK beyond the first is

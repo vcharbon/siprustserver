@@ -172,7 +172,7 @@ impl HostedPort {
         let endpoint = self.owned.endpoint.as_ref();
         let waiting = endpoint.queue_depth().max(SOCKET_HOLDS_MAX);
         let unread = (0..waiting).map_while(|_| endpoint.try_recv());
-        let unread = unread.map(|packet| Read::now(endpoint, packet));
+        let unread = unread.map(Read::now);
         self.in_hand.take().into_iter().chain(unread).collect()
     }
 }
@@ -280,7 +280,7 @@ impl Owner {
         let now = Instant::now();
         let mut later = Vec::new();
         for (place, read) in self.waiting(session, |place| place.side == side) {
-            if read.dated && read.arrived_at >= now {
+            if read.is_dated() && read.arrived_at >= now {
                 later.push((place, read));
             } else {
                 self.decide_waiting(place, read);

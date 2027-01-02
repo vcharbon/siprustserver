@@ -8,11 +8,7 @@
  * A side whose selector pins no lane (no `@lane:`, run, sweep or job) is read
  * on `--lane`, so the current population never mixes two lanes' cells of one
  * call; the document is `@sip/corpus` `compare-document.ts`'s, the one the
- * viewer serves. The exit code is 1 where a verdict flipped on the same code,
- * document and lane — the population nothing but the harness explains — so a
- * repeat run can gate on it — or where a call's repeats within a side
- * disagree (`unstable`); 2 on a selector the store cannot answer or that names
- * nothing.
+ * viewer serves. The classes and the exit codes are the help's ({@link READING}).
  *
  * `--request [--repeat N]` freezes the calls that moved as a replay request
  * (`@sip/corpus` `compare-request.ts`) and prints how to replay it.
@@ -24,19 +20,23 @@ import { Identity } from "@sip/corpus"
 import * as CompareDocument from "@sip/corpus/report/compare-document"
 import * as Report from "@sip/corpus/report/compare-report"
 import * as CompareRequest from "@sip/corpus/requests/compare-request"
+import { CompareReport } from "@sip/contracts"
 import type { Compare } from "@sip/store"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import { Argument, Command, Flag } from "effect/unstable/cli"
 import type { CliFacts } from "../facts.js"
 import { pathFlags } from "../flags.js"
+import { exits, meaning, wrapped } from "../help.js"
 import { exit } from "../runner.js"
 
 export const flags = (facts: CliFacts) => ({
   before: Argument.string("before").pipe(Argument.withDescription(`The before side: ${facts.selectorForms}`)),
   after: Argument.string("after").pipe(Argument.withDescription("The after side, the same forms")),
   lane: Flag.string("lane").pipe(
-    Flag.withDescription("The lane a side that pins none is read on"),
+    Flag.withDescription(
+      `The lane a side naming no lane, run, sweep or job is read on (default: ${facts.defaultLane})`
+    ),
     Flag.withDefault(facts.defaultLane)
   ),
   json: Flag.boolean("json").pipe(Flag.withDescription("Print the JSON document"), Flag.withDefault(false)),
@@ -130,8 +130,30 @@ export const handler = (facts: CliFacts, sweeps: boolean) => (input: Input) =>
     yield* exit(doc.unexplained > 0 ? 1 : 0)
   })
 
+/** How the command's answer reads, and its exit codes. */
+export const READING = [
+  wrapped("Only the calls both sides ran are compared, each at the latest run of its side, and each takes one class."),
+  "",
+  "CLASSES OF A CALL",
+  wrapped(meaning(CompareReport.MoveClass)),
+  "",
+  wrapped(
+    "Each call also says whether its two runs had the same document, code and lane. A changed cut moves calls whose " +
+      "document changed; a changed rule list, calls whose document is the same. `pivot-schema schema compare-report` " +
+      "says what every field of --json means."
+  ),
+  "",
+  exits({
+    0: "no unexplained move",
+    1: "`unexplained` is above 0: a pass changed on the same code, document and lane, or the repeats of a call " +
+      "disagree. Settle it before claiming a move: --request --repeat 3, then replay it. A move whose code, document " +
+      "or lane reads `unknown` is not counted",
+    2: "a selector is refused or names nothing"
+  })
+].join("\n")
+
 /** `compare A B`, its roots on its line. */
 export const command = (facts: CliFacts) =>
   Command.make("compare", { ...pathFlags, ...flags(facts) }, handler(facts, false)).pipe(
-    Command.withDescription(`What moved between two run sets, call by call\n\n${facts.frontDoors}`)
+    Command.withDescription(`What moved between two run sets, call by call\n\n${READING}\n\n${facts.frontDoors}`)
   )

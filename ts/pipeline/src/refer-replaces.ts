@@ -1,6 +1,6 @@
 /**
- * REFER with `Replaces` is out of the pivot format's scope
- * (`PCAP2TEST_PIVOT_V3.md` §0.1): the format carries no attended-transfer
+ * REFER with `Replaces` is out of the pivot format's scope:
+ * the format carries no attended-transfer
  * construct (RFC 3891), and a UAS has no discriminator for an INVITE that
  * names another dialog. A group carrying that mechanism is refused whole — a
  * case cut from half of an attended transfer would replay a transfer the

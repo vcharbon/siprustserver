@@ -1,4 +1,4 @@
-//! `postconditions` (`PCAP2TEST_PIVOT_V3.md` §10): what must hold once the flow
+//! `postconditions`: what must hold once the flow
 //! has run and the settle phase has completed.
 //!
 //! The settle phase itself is not optional and is not stated here: after the

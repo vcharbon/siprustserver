@@ -153,7 +153,7 @@ fn several_accessors_compose_inside_one_header_value() {
     );
 }
 
-/// The ct-* need (§8.1): a header composed on ONE leg out of ANOTHER leg's
+/// The ct-* need: a header composed on ONE leg out of ANOTHER leg's
 /// dialog identity and the lane's own number allocation. Nothing scopes an
 /// accessor to the leg that emits it — a leg accessor names its leg — so a
 /// Refer-To on the transferor's leg reads the transferee's dialog.

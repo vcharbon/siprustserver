@@ -1,6 +1,6 @@
 /**
- * What a scope adds to its cells' descriptions as it runs (ADR-0060 appendix
- * §5, §6): the keys its exports and collectors add, and per name the records
+ * What a scope adds to its cells' descriptions as it runs (ADR-0060):
+ * the keys its exports and collectors add, and per name the records
  * joined to each cell. Both are kept in the cell's directory, so a wider
  * scope, describing the cell anew off it (`cell-of-bundle.ts`), reads them:
  * {@link KEYS_FILE}, every added key's values, and `joined/<name>.jsonl`, one

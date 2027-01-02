@@ -1,26 +1,8 @@
 /**
  * A lane's stated differences, the lane file's `[differences]` table
- * (ADR-0060 appendix §11): what its system under test is stated to do
- * otherwise than the reference a case was cut from, so that a cell shows such
- * a difference apart from a failure (appendix §8).
- *
- * - `judged_headers`: the headers the lane judges, the dialog's From, To,
- *   Call-ID and CSeq among them ({@link DIALOG}). Where it is stated, a header
- *   check on any other header that does not hold is a difference of the class
- *   a `[[differences.classes]]` entry holding the header names, for its
- *   reason, else of the class {@link UNJUDGED}, for the reason `unjudged`
- *   states. Where it is not, every header is judged.
- * - `[[differences.classes]]`: a named class of headers the lane does not
- *   judge, each header in one class at most, with the reason a difference on
- *   one of them is stated.
- * - `[[differences.named]]`: a known design difference on a judged header,
- *   by name, with its reason: `adds`, the tokens the system adds to the list
- *   the reference carries.
- * - `[[differences.leaves_out]]`: a shape of case (one of {@link SHAPES}) the
- *   lane does not replay, with its reason: such a cell is left out, never run.
- * - `delta_list`: the name of the lane list (ADR-0062) a campaign cell's
- *   differences are classified by, where the pack names a classifier: a
- *   failure a rule the list accepts names is a difference of that rule.
+ * ({@link Table}): what its system under test is stated to do otherwise than
+ * the reference a case was cut from, so that a cell shows such a difference
+ * apart from a failure.
  *
  * Header names are read as RFC 3261 §7.3.1 reads them, letter case aside and
  * a compact form as its full name ({@link canonicalHeader}).
@@ -78,31 +60,31 @@ const Token = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9.!%*_+`'~-]+$/, {
 const Reason = Text.check(Schema.isMaxLength(REASON_CAP))
 
 const NamedShape = Schema.Struct({
-  name: Name,
-  header: Token,
-  adds: Schema.Array(Token).check(Schema.isMinLength(1)),
-  reason: Reason
+  name: Name.annotateKey({ description: "What a cell calls this difference." }),
+  header: Token.annotateKey({ description: "The header it is on, one the lane judges." }),
+  adds: Schema.Array(Token).check(Schema.isMinLength(1)).annotateKey({ description: "The tokens the system adds to the list the reference carries there." }),
+  reason: Reason.annotateKey({ description: `Why the system does so, which the cell shows; at most ${REASON_CAP} characters.` })
 })
 
 const LeftOutShape = Schema.Struct({
-  shape: Schema.Literals(SHAPES),
-  reason: Reason
+  shape: Schema.Literals(SHAPES).annotateKey({ description: "invite-resent-after-challenge: an INVITE sent again, with credentials, after a 401 or a 407." }),
+  reason: Reason.annotateKey({ description: `Why the lane does not replay it, which the cell shows; at most ${REASON_CAP} characters.` })
 })
 
 const ClassShape = Schema.Struct({
-  name: Name,
-  headers: Schema.Array(Token).check(Schema.isMinLength(1)),
-  reason: Reason
+  name: Name.annotateKey({ description: "What a cell calls a difference on one of these headers." }),
+  headers: Schema.Array(Token).check(Schema.isMinLength(1)).annotateKey({ description: "Headers the lane does not judge, each in one class at most." }),
+  reason: Reason.annotateKey({ description: `Why a difference on them is accepted, which the cell shows; at most ${REASON_CAP} characters.` })
 })
 
 /** The `[differences]` table as a lane file states it. */
 export const Table = Schema.Struct({
-  judged_headers: Schema.optionalKey(Schema.Array(Token)),
-  unjudged: Schema.optionalKey(Reason),
-  classes: Schema.optionalKey(Schema.Array(ClassShape)),
-  named: Schema.optionalKey(Schema.Array(NamedShape)),
-  leaves_out: Schema.optionalKey(Schema.Array(LeftOutShape)),
-  delta_list: Schema.optionalKey(Name)
+  judged_headers: Schema.optionalKey(Schema.Array(Token)).annotateKey({ description: "The headers the lane judges, From, To, Call-ID and CSeq among them. A check that does not hold on any other header is a difference, not a failure. Every header is judged where absent." }),
+  unjudged: Schema.optionalKey(Reason).annotateKey({ description: `Why a difference on a header that is not judged, and in no class, is accepted; required with \`judged_headers\`; at most ${REASON_CAP} characters.` }),
+  classes: Schema.optionalKey(Schema.Array(ClassShape)).annotateKey({ description: "[[differences.classes]]: headers that are not judged, under a name and a reason of their own." }),
+  named: Schema.optionalKey(Schema.Array(NamedShape)).annotateKey({ description: "[[differences.named]]: what the system is known to add to a judged header." }),
+  leaves_out: Schema.optionalKey(Schema.Array(LeftOutShape)).annotateKey({ description: "[[differences.leaves_out]]: shapes of case the lane does not replay: such a cell is left out, never run." }),
+  delta_list: Schema.optionalKey(Name).annotateKey({ description: "The lane list, <name>.json in the directory `[deltas] lists` of pack.toml, whose rules classify a cell's failures: one a rule accepts is a difference of that rule (ADR-0062)." })
 })
 export type Table = typeof Table.Type
 

@@ -90,7 +90,7 @@ fn re_parsing_a_re_serialized_fixture_yields_the_same_record() {
     }
 }
 
-/// §2.2, the same rule the document obeys: no field's emptiness carries
+/// The same rule the document obeys: no field's emptiness carries
 /// meaning, so an empty collection is never written. A regression here would be
 /// silent — the record still parses.
 #[test]

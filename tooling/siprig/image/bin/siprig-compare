@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # The base's `compare` command on the corpus route (`ts/siprig/src/compare-cli.ts`), over the base's deployment.
+#
+#   compare <before> <after>          what moved between two run sets, call by call
 set -euo pipefail
 pkg=/opt/siprig/ts/siprig
 exec "$pkg/node_modules/.bin/tsx" "$pkg/src/compare-cli.ts" "$@"

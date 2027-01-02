@@ -1,4 +1,4 @@
-//! The `msg` spec (`PCAP2TEST_PIVOT_V3.md` §8): what a step sends or expects,
+//! The `msg` spec: what a step sends or expects,
 //! under the three-tier model.
 //!
 //! - **Tier 1, stack-owned**, never stored: Via and branch, Call-ID, From/To
@@ -97,7 +97,7 @@ pub struct Header {
     /// Header value, verbatim — or, in an authored document, composed from
     /// `${…}` accessors.
     pub value: String,
-    /// Which vocabulary this header is (§9.1), where it is the ORIGIN
+    /// Which vocabulary this header is, where it is the ORIGIN
     /// platform's rather than SIP's. Under `check: assert` a classified header
     /// is matched on the lane the document came from and merely recorded
     /// elsewhere; an unclassified header is matched on every lane.

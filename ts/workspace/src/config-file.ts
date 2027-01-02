@@ -13,7 +13,7 @@
  * wrong shape, is refused naming its key, because a typo in a configuration
  * file is otherwise silence.
  */
-import { Collection } from "@sip/rig"
+import { Collection, Fields } from "@sip/rig"
 import { issueLine, tomlOf } from "@sip/rig/manifest-file"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
@@ -28,60 +28,42 @@ const Port = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))
 const Text = Schema.String.check(Schema.isNonEmpty())
 
 const Site = Schema.Struct({
-  /** The site's port variable. */
-  port: Schema.optionalKey(Port),
-  /** The site's bind variable. */
-  bind: Schema.optionalKey(Text),
-  /** The site's public-URL variable. */
-  public_url: Schema.optionalKey(Text)
+  port: Schema.optionalKey(Port).annotateKey({ description: "The port the site listens on; the tooling's own where absent." }),
+  bind: Schema.optionalKey(Text).annotateKey({ description: "The address the site binds. Anyone who reaches it uses the site, which asks for no password.", default: PublicUrl.DEFAULT_BIND }),
+  public_url: Schema.optionalKey(Text).annotateKey({ description: "The origin every printed link is built under; where absent, the bound address and port, and the machine's full host name where it binds every address." })
 })
 
 const Database = Schema.Struct({
-  /** `DATABASE_URL`: a `postgresql://` URL, host, port and user included where the server needs them. */
-  url: Schema.optionalKey(Text)
+  url: Schema.optionalKey(Text).annotateKey({ description: "The result store: a postgresql:// URL with the host, the port and the user the server needs; the workspace's own postgres where absent." })
 })
 
 const Tools = Schema.Struct({
-  /** The prebuilt binary directory variable, relative to the workspace root or absolute. */
-  bin_dir: Schema.optionalKey(Text)
+  bin_dir: Schema.optionalKey(Text).annotateKey({ description: "The directory of prebuilt binaries, relative to the workspace or absolute." })
 })
 
 /** A campaign tag: what its cases do, and what a lane does with them unless its file says otherwise. */
 export const Tag = Schema.Struct({
-  /** What the campaign page offers it as. */
-  label: Text,
-  /** What the page shows before a run takes its cases. */
-  warning: Schema.optionalKey(Text),
-  /** `exclude`: a campaign leaves its cases out on a lane stating nothing of it; `run`: it runs them. */
-  default: Schema.Literals(["exclude", "run"]),
-  /** Whether its cases disrupt tests running at the same time: each runs with nothing else on its lane. */
-  alone: Schema.optionalKey(Schema.Boolean)
+  label: Text.annotateKey({ description: "What the campaign page offers it as." }),
+  warning: Schema.optionalKey(Text).annotateKey({ description: "What the page shows before a run takes its cases." }),
+  default: Schema.Literals(["exclude", "run"]).annotateKey({ description: "What a campaign does with its cases on a lane whose [tags] does not name it: exclude leaves them out, run runs them." }),
+  alone: Schema.optionalKey(Schema.Boolean).annotateKey({ description: "true: its cases disrupt calls running at the same time, so each runs with nothing else on its lane.", default: false })
 })
 export interface Tag extends Schema.Schema.Type<typeof Tag> {}
 
 /** A tag put on case files that cannot state it themselves, such as built-in ones. */
 export const TagCases = Schema.Struct({
-  tag: Text,
-  /** Globs over case file names, as `--cases` reads them. */
-  cases: Schema.Array(Text)
+  tag: Text.annotateKey({ description: "The tag, one of [tags]." }),
+  cases: Schema.Array(Text).annotateKey({ description: "Globs over case file names, as `--cases` reads them." })
 })
 export interface TagCases extends Schema.Schema.Type<typeof TagCases> {}
 
 /** The keys of a named campaign every tooling reads: its own page and run history, over the case files its globs match. */
 export const CAMPAIGN_FIELDS = {
-  /** Its name on the page. */
-  title: Schema.optionalKey(Text),
-  /** Globs over case file names, as `--cases` reads them. */
-  cases: Schema.NonEmptyArray(Text),
-  /** The lanes a run takes when it names none; absent, the first runnable lane's group. */
-  lanes: Schema.optionalKey(Schema.NonEmptyArray(Text)),
-  /** Tags the campaign opts into by itself, as `--allow` does. */
-  allow: Schema.optionalKey(Schema.Array(Text)),
-  /**
-   * The operations of the rig path a run injects after provisioning, in order,
-   * and heals in reverse at its end, however it ends (`@sip/rig` `Setup`).
-   */
-  setup: Schema.optionalKey(Schema.Array(Text))
+  title: Schema.optionalKey(Text).annotateKey({ description: "Its name on the page; its own name where absent." }),
+  cases: Schema.NonEmptyArray(Text).annotateKey({ description: "Globs over case file names, as `--cases` reads them." }),
+  lanes: Schema.optionalKey(Schema.NonEmptyArray(Text)).annotateKey({ description: "The lanes a run takes when it names none; where absent, the first lane that can run and those that may run with it." }),
+  allow: Schema.optionalKey(Schema.Array(Text)).annotateKey({ description: "Tags whose cases the campaign takes by itself, as `--allow` does." }),
+  setup: Schema.optionalKey(Schema.Array(Text)).annotateKey({ description: "Operations a run injects after the provisioning, in this order, and heals in reverse at its end, however it ends." })
 }
 
 const NamedCampaign = Schema.Struct(CAMPAIGN_FIELDS)
@@ -91,13 +73,13 @@ export interface NamedCampaign extends Schema.Schema.Type<typeof NamedCampaign> 
 
 /** The sections every tooling's file holds, the named campaigns and the collection levels apart. */
 const BASE_FIELDS = {
-  site: Schema.optionalKey(Site),
-  database: Schema.optionalKey(Database),
-  tools: Schema.optionalKey(Tools),
-  anonymise: Schema.optionalKey(AnonymiseLevel.Section),
-  mcp: Schema.optionalKey(McpSettings.Section),
-  tags: Schema.optionalKey(Schema.Record(Schema.String, Tag)),
-  tag_cases: Schema.optionalKey(Schema.Array(TagCases))
+  site: Schema.optionalKey(Site).annotateKey({ description: "Where the site listens." }),
+  database: Schema.optionalKey(Database).annotateKey({ description: "Where results are stored." }),
+  tools: Schema.optionalKey(Tools).annotateKey({ description: "Where the binaries a run starts are." }),
+  anonymise: Schema.optionalKey(AnonymiseLevel.Section).annotateKey({ description: "What is faked in a capture that enters the workspace." }),
+  mcp: Schema.optionalKey(McpSettings.Section).annotateKey({ description: "This table, even empty, serves /mcp, where an AI agent runs code and shell commands: whoever holds its token has a shell as the site's user. No /mcp without it." }),
+  tags: Schema.optionalKey(Schema.Record(Schema.String, Tag)).annotateKey({ description: "[tags.<name>]: a mark on cases that should not run in every campaign, which each lane decides on in its own [tags]." }),
+  tag_cases: Schema.optionalKey(Schema.Array(TagCases)).annotateKey({ description: "[[tag_cases]]: a tag put on case files that cannot state it themselves, such as built-in ones." })
 }
 
 /** The configuration as every tooling reads it. */
@@ -121,8 +103,9 @@ const schemaOf = <F extends Fields, C extends Fields>(fields: F, campaignFields:
   Schema.Struct({
     ...BASE_FIELDS,
     ...fields,
-    campaign: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ ...CAMPAIGN_FIELDS, ...campaignFields }))),
-    /** The collection levels a job picks among, and the default one: its shape is `@sip/rig`'s, read by `parse`. */
+    campaign: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ ...CAMPAIGN_FIELDS, ...campaignFields }))).annotateKey({
+      description: "[campaign.<name>]: a campaign with its own page and run history; its name is of lower-case letters, digits and dashes."
+    }),
     collection: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown))
   })
 
@@ -189,7 +172,7 @@ export const make = <F extends Fields, C extends Fields>(
     const raw = tomlOf(text)
     if (Result.isFailure(raw)) return invalid(raw.failure)
     const decoded = decode(raw.success)
-    if (Result.isFailure(decoded)) return invalid(issueLine(decoded.failure.message, pack.configFile))
+    if (Result.isFailure(decoded)) return invalid(issueLine(decoded.failure.message, pack.configFile, () => Fields.ofSchema(schema)))
     const { collection, ...rest } = decoded.success
     const levels = collection === undefined ? Result.succeed(undefined) : Collection.collectionOf(collection)
     if (Result.isFailure(levels)) return invalid(`collection.${levels.failure}`)
@@ -201,5 +184,11 @@ export const make = <F extends Fields, C extends Fields>(
   }
   const decodeText = (file: string, text: string): Effect.Effect<Config<F, C>, Invalid> =>
     Result.match(parse(file, text), { onSuccess: Effect.succeed, onFailure: Effect.fail })
-  return { Config: schema, parse, decodeText }
+  const Form = schema.mapFields((fields) => ({
+    ...fields,
+    collection: Schema.optionalKey(Collection.Collection).annotateKey({
+      description: "`[collection.<name>]`: a level, what it sets collectors to; one it does not name keeps its manifest's `default`. `default`: the level a job takes when it names none with `--collection`; `standard`, each collector's own default, where absent."
+    })
+  })).annotate({ description: `The configuration of the workspace, ${pack.configFile} at its root. Every key is optional, and an exported variable of the same meaning wins over it.` })
+  return { Config: schema, Form, parse, decodeText }
 }

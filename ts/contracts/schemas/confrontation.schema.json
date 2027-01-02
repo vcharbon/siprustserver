@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Confrontation record",
+  "type": "object",
+  "properties": {
+    "lane": {
+      "type": "string",
+      "description": "The lane whose rule lists decided `class`."
+    },
+    "capture": {
+      "type": "string",
+      "description": "The capture the case was cut from; empty for an authored document."
+    },
+    "case": {
+      "type": "string",
+      "description": "The document's case id."
+    },
+    "run": {
+      "type": "integer",
+      "description": "Repetition of the case within one campaign, from 0."
+    },
+    "step": {
+      "type": "string",
+      "description": "The flow step the difference was seen at; empty where it belongs to none."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "header",
+        "shape",
+        "body"
+      ],
+      "description": "What differs: `header`, one header's values; `shape`, the exchange itself (a message more, fewer, or another than the document's); `body`, a body or one line of a session description."
+    },
+    "signature": {
+      "type": "string",
+      "description": "What differs without its values: the key to group on, the same in every capture and run. `header:<name>:<scope>`, `body:<media type>:<scope>`, `body:sdp:<section>:<line>:<scope>` or `shape:<what>[:<scope>]`, <scope> being the row's `scope` and <what> one of `extra-message:<M>`, `missing-message:<M>`, `status-substitution:<a>-><b>`, `method-substitution:<a>-><b>`, `serviced-stray:<M>:<action>` (an unscripted request the leg answered: `auto-reacted`, or `cseq-skip` / `cseq-backwards` where its CSeq is wrong), `trying-omitted`, `repeated-request:<M>:<copies>` or `retransmission:<M>:2xx`."
+    },
+    "name": {
+      "type": "string",
+      "description": "The header's name, a body's media type; empty for a shape."
+    },
+    "scope": {
+      "type": "string",
+      "description": "The message it was seen on: `initial-invite`, `request:<M>`, `request:<M>:in-dialog` or `response:<status>:<M>`; empty where none is pinned."
+    },
+    "captured": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "What the capture shows; empty where it shows nothing. A `shape` row repeats its shape here and leaves `replayed` empty, but for `retransmission` (each side's count) and `trying-omitted`."
+    },
+    "replayed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "What the system sent in the run; empty where it sent nothing."
+    },
+    "inbound": {
+      "type": "boolean",
+      "description": "On a header: whether the capture shows it arriving at the system too, in which case the system may be relaying it rather than writing it."
+    },
+    "added": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "On a header read as a set (`Allow`, `Supported`): the members only the run has."
+    },
+    "removed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "On such a header: the members only the capture has."
+    },
+    "class": {
+      "type": "string",
+      "enum": [
+        "accepted",
+        "known-bug",
+        "declared",
+        "unlisted",
+        "unknown"
+      ],
+      "description": "What the lane's rules make of the difference. Three pass: `accepted`, a rule names it and the lane accepts it for good; `known-bug`, a rule names it and the lane tolerates it against a ticket; `declared`, the system declares the header change in its header-delta file. Two do not: `unlisted`, a rule names it and no list of the lane classes that rule; `unknown`, no rule names it. Either fails an enforcing run; on a header or a body, it also fails the cell of any run where the deployment gates them."
+    },
+    "rule": {
+      "type": "string",
+      "description": "The rule that names the difference; empty where none does."
+    },
+    "ticket": {
+      "type": "string",
+      "description": "The ticket a `known-bug` or a `declared` row waits on; empty otherwise."
+    }
+  },
+  "required": [
+    "lane",
+    "capture",
+    "case",
+    "run",
+    "step",
+    "kind",
+    "signature",
+    "name",
+    "scope",
+    "captured",
+    "replayed",
+    "inbound",
+    "added",
+    "removed",
+    "class",
+    "rule",
+    "ticket"
+  ],
+  "additionalProperties": false,
+  "description": "One difference between what the system sent in the run and what the capture shows at the same step, one JSON object per line of `confrontation.ndjson`. Every key is on every line, so `jq 'select(.class==\"unknown\") | .signature'` misses none. A header is compared item by item, addresses and access networks as parsed, any other item as written: a difference of case or spacing inside one is a difference too, for a rule to name, never for a wider comparison to hide."
+}

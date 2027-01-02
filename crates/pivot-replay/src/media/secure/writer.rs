@@ -12,8 +12,9 @@ use srtp::{sdes, MasterKey, Suite};
 
 use super::contexts::Contexts;
 use super::description::{covered, secured, Cover};
-use super::dialogs::{InForce, Session};
+use super::dialogs::Session;
 use super::draw::{drawn, is_same};
+use super::in_force::InForce;
 use super::taken::{first_taken, Line};
 use super::LegSrtp;
 
@@ -47,7 +48,7 @@ fn audio_of(own: &str) -> usize {
 /// What the leg holds as a description is written.
 pub(super) struct Held<'h> {
     /// The session it is written in, `None` before its first answer.
-    pub(super) session: Option<&'h Session>,
+    pub(super) session: Option<&'h Session<InForce>>,
     /// The party's keys in force on any dialog, as stated.
     pub(super) in_force: Vec<&'h str>,
     /// The contexts of the keys that served.

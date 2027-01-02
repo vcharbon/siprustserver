@@ -1,5 +1,5 @@
-//! The run-spec: the parts every lane reads (the driver-compiled overlay,
-//! `PCAP2TEST_PIVOT_V3.md` §4.3, and what the scripted peers do to the SDP
+//! The run-spec: the parts every lane reads (the driver-compiled overlay
+//! and what the scripted peers do to the SDP
 //! they send), and the whole spec of the binary that runs with nothing
 //! registered. A product's binary states its own lane blocks around the same
 //! envelope.
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 mod srtp;
 pub use srtp::{SrtpEnd, SrtpEnds, SrtpSuite};
 
-/// The driver-compiled overlay: the `RunConfig` fields only a §4.3 compiler (or
+/// The driver-compiled overlay: the `RunConfig` fields only the driver's compiler (or
 /// a hand-authored pilot spec) can state. Field semantics are
 /// `pivot_schema::bundle::RunConfig`'s; the lane fills in the rest.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]

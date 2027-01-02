@@ -216,7 +216,6 @@ async fn setup_shaped(
         256,
         sample_cap as usize,
         recv,
-        Clock::system(),
     )
     .await
     .unwrap();
@@ -564,7 +563,6 @@ async fn loadgen_mux_orphan_observability() {
         256,
         10,
         RECV,
-        Clock::system(),
     )
     .await
     .unwrap();
@@ -615,7 +613,6 @@ async fn loadgen_mux_tokenless_in_dialog_ack_demuxes_by_dialog() {
         256,
         10,
         RECV,
-        Clock::system(),
     )
     .await
     .unwrap();
@@ -681,7 +678,6 @@ async fn loadgen_mux_recorded_inbox_taps_delivery_and_modeled_loss() {
         256,
         10,
         RECV,
-        Clock::system(),
     )
     .await
     .unwrap();
@@ -787,7 +783,6 @@ async fn loadgen_mux_unrouted_correlated_datagram_taps_for_the_ladder() {
         256,
         10,
         RECV,
-        Clock::system(),
     )
     .await
     .unwrap();

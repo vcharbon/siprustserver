@@ -64,7 +64,7 @@ const NO_CDR_ORACLE = "capture-carries-no-cdr"
  * The lane a captured document's asserted content came from: the platform the
  * packets were cut off, which is no replay lane. Every replay lane therefore
  * differs from it, which is what makes a classified check informative on all of
- * them (`PCAP2TEST_PIVOT_V3.md` §9.1).
+ * them.
  */
 const CAPTURED_LANE = "captured-platform"
 
@@ -106,7 +106,7 @@ export const assemble = (input: AssembleInput): Assembled => {
   // The capture first, then the lane it will be replayed on: synthesis states
   // what crossed the wire and the policy states the one behavioural delta
   // between the source platform and this one, flagging what it changed. The
-  // policy's background readings reach both sides of §5.1: synthesis collapses
+  // policy's background readings reach both sides of a claim: synthesis collapses
   // the claimed exchanges, the actors below carry the policies.
   const background = backgroundOf(policy.platform, layout)
   const flow = policy.adaptFlow(

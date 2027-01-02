@@ -1,7 +1,9 @@
 /**
- * A session's directory, `<sessions root>/mcp/<id>/` (ADR-0092 appendix §6),
- * and its record: which process serves it, when it was last called, and why it
- * closed. The process alone writes the record; everyone reads it.
+ * A session's directory, `<sessions root>/mcp/<id>/`: its socket, its record
+ * `session.json`, its log, the files of its detached start, the bundles of its
+ * runs (`runs/`) and what its lanes wrote (`lanes/`). The record states which
+ * process serves it, when it was last called, and why it closed. The process
+ * alone writes the record; everyone reads it.
  */
 import { Detached } from "@sip/toolchain/detached"
 import { Liveness } from "@sip/toolchain/liveness"

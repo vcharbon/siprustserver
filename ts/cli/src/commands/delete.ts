@@ -25,6 +25,7 @@ import * as Option from "effect/Option"
 import { Argument, Command, Flag } from "effect/unstable/cli"
 import type { CliFacts } from "../facts.js"
 import { pathFlags } from "../flags.js"
+import { described, exits, wrapped } from "../help.js"
 import * as IdFlags from "../id-flags.js"
 import { overridesOf, pathsOf } from "../options.js"
 import { exit } from "../runner.js"
@@ -134,6 +135,16 @@ const run = (input: Input) =>
 
 export const command = (facts: CliFacts) =>
   Command.make("delete", flags(facts), run).pipe(
-    Command.withDescription("Delete runs: the rows and the bundles together, then the cache pass")
+    described(
+      "Delete runs: the rows and the bundles together, then the cache pass",
+      wrapped(
+        "One selector a line: run ids, --request, --sweep, --of-job, or --lane with --older-than. It prints what goes, " +
+          "and removes nothing without --yes, under which it runs as a job of its own."
+      ),
+      exits({
+        0: "removed, or, without --yes, said",
+        2: "refused with nothing removed: a selector that does not read, a run still open or whose job runs"
+      })
+    )
   )
 

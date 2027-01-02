@@ -1,4 +1,4 @@
-//! The sends that await a lane event (§6.7g): refused up front where the lane
+//! The sends that await a lane event: refused up front where the lane
 //! cannot report the event, released one per occurrence, failed at their
 //! budget where the event never comes.
 

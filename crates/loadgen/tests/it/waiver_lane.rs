@@ -1,4 +1,4 @@
-//! ADR-0024 §6 load-lane waiver unification, end-to-end over a real sampled
+//! Load-lane waiver unification, end-to-end over a real sampled
 //! `AgentBinder` recording: a CSeq reuse (a §12.2.1.1 violation) is recorded on
 //! the isolated fake fabric, then filtered through the structural `WaiverScope`
 //! path (`AgentBinder::rfc_findings`). Proves (1) a rule-only WaiverScope filters

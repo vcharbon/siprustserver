@@ -103,7 +103,7 @@ export const BODY_DESCRIPTOR_HEADERS = [
  * takes the outstanding INVITE's CSeq (§13.2.2.4), a PRACK takes its `RAck`
  * from the provisional received (RFC 3262 §7.2), a 100 echoes the request's.
  *
- * It says nothing about STORAGE: such a step stores what any step stores (§6.3).
+ * It says nothing about STORAGE: such a step stores what any step stores.
  */
 export const isAutomatic = (m: Flows.Msg): boolean => {
   if (m.summary.kind === "response") {
@@ -136,7 +136,7 @@ export interface BuiltMsg {
  * The message spec for one captured datagram at one vantage.
  *
  * `bodyStorable` is false on the automatic classes whose body the stack has
- * nowhere to put (§6.3) — a 100 Trying, an ACK to a non-2xx. The captured
+ * nowhere to put — a 100 Trying, an ACK to a non-2xx. The captured
  * payload is then DROPPED with a flag rather than stored where nothing would
  * emit it; the expect side still states its body, which asserts what arrived
  * and composes nothing.
@@ -202,7 +202,7 @@ export const buildMsg = (
         kind: "automatic-body-dropped",
         detail:
           `${slugText} is a transaction-derived ${typeKey(msg)} whose captured body the stack ` +
-          `has nowhere to place (§6.3), so it is not stored`
+          `has nowhere to place, so it is not stored`
       })
     }
   } else if (emits) {
@@ -240,7 +240,7 @@ export const buildMsg = (
 }
 
 /**
- * Tier-3 headers whose values carry numbers the plan may own (§8.1). Frozen,
+ * Tier-3 headers whose values carry numbers the plan may own. Frozen,
  * they strand the document on the lane it was cut from, so a recognized number
  * is COMPOSED as `${num:<identity>:<form>}` and bound per lane instead.
  */
@@ -264,7 +264,7 @@ const CANONICAL = {
   numberBearing: new Set(NUMBER_BEARING_HEADERS.map(canonicalName))
 }
 
-/** The identity-registry name of a tier-2 position (§8.5's one encoding). */
+/** The identity-registry name of a tier-2 position: the one encoding. */
 const identityOf = (pos: string): string | undefined => {
   if (pos === "caller") return CALLER_IDENTITY
   const bs = parseCalledPos(pos)
@@ -337,7 +337,7 @@ const isOpeningInvite = (flows: Flows.FlowsDoc, actor: ActorObs, msg: Flows.Msg)
 }
 
 /**
- * `ref` stating the captured name-addr (§8): the header's value as a dialog
+ * `ref` stating the captured name-addr: the header's value as a dialog
  * identity, its numbers composed as `${num:…}`. Stated only where it keeps the
  * lane's number: a frozen ref, or a positional one whose number composed.
  */

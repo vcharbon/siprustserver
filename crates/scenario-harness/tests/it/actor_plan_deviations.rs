@@ -1,4 +1,4 @@
-//! ADR-0024 §6: deviations and lane automatics that ride the ACTOR PLAN — the
+//! ADR-0024: deviations and lane automatics that ride the ACTOR PLAN — the
 //! `ActorSpec.cseq` shared counter, the `ActorSpec.delayed` automatic, and the
 //! `ActorCall.automatics` carrier plumbed onto the `CallPlan`. Each drives a
 //! full SUT-less actor call through `run_built_actor_call` over the recording-
@@ -111,7 +111,7 @@ fn established() -> Vec<scenario_harness::actor::BarrierPhase> {
     })]
 }
 
-/// Test 5 (ADR-0024 §6): a caller carrying a CSeq deviation pattern on
+/// Test 5 (ADR-0024): a caller carrying a CSeq deviation pattern on
 /// `ActorSpec.cseq` emits the declared number on the wire, driven by the ONE
 /// shared step counter attached at the dialog-formation point. A REUSE (not a
 /// jump — a jump would leave a §12.2.1.1 gap the settle ledger can never close,
@@ -174,7 +174,7 @@ async fn cseq_pattern_via_actorspec_emits_declared_number() {
     h.finish().await;
 }
 
-/// Test 6 (ADR-0024 §6): a caller carrying `ActorSpec.delayed` holds the
+/// Test 6 (ADR-0024): a caller carrying `ActorSpec.delayed` holds the
 /// automatic ACK-to-2xx for the declared duration — observable as the ACK's
 /// send lagging the 200 by ~the delay on the (paused) clock.
 #[tokio::test(start_paused = true)]
@@ -543,7 +543,7 @@ async fn run_100_case(name: &'static str, on: bool) -> bool {
     saw
 }
 
-/// Test 8 (ADR-0024 §5/§6): `ActorCall.automatics` reaches the `CallPlan` through
+/// Test 8 (ADR-0024): `ActorCall.automatics` reaches the `CallPlan` through
 /// `run_built_actor_call` — ON emits the 100 Trying on the parked INVITE, the
 /// default (OFF) does not.
 #[tokio::test(start_paused = true)]

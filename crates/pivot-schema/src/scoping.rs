@@ -1,4 +1,4 @@
-//! Check classes (`PCAP2TEST_PIVOT_V3.md` §9.1): which assertions read the
+//! Check classes: which assertions read the
 //! ORIGIN platform's vocabulary rather than SIP's.
 //!
 //! A document carries facts about the system it was cut from. Some of those

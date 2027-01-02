@@ -2,7 +2,7 @@
  * The catalog: what the configured roots hold, and how to read one entry.
  *
  * A case root holds either case DIRECTORIES (`<case-id>/scenario.json` plus
- * `resources/`, the layout the pivot spec states) or bare `<name>.json`
+ * `resources/`) or bare `<name>.json`
  * documents, which is how sample and fixture sets are kept. Both are listed
  * the same way, so a reviewer never has to know which shape a root uses.
  *

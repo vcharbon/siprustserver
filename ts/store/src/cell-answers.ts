@@ -1,6 +1,6 @@
 /**
- * What a cell is answered AFTER its result landed (ADR-0060 appendix §5, §8,
- * §9): a collector's verification lines merged into the lines the cell holds,
+ * What a cell is answered AFTER its result landed (ADR-0060):
+ * a collector's verification lines merged into the lines the cell holds,
  * and its attachments added to the cell's, in one transaction. A merged line
  * replaces the cell's `pending` line of its name and source where it stands;
  * any other follows the cell's lines, so a line already answered is never

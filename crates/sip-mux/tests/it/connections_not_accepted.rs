@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sip_clock::Clock;
 use sip_mux::{Correlation, EndpointSpec, MuxCore, Role};
 use sip_net::stream::StreamCounters;
 use sip_net::{
@@ -44,10 +43,6 @@ impl UdpEndpoint for FailsToAccept {
 
     fn queue_depth(&self) -> usize {
         self.0.queue_depth()
-    }
-
-    fn arrival_age(&self, arrival_ms: u64) -> Duration {
-        self.0.arrival_age(arrival_ms)
     }
 
     fn queue_max(&self) -> usize {
@@ -101,7 +96,7 @@ impl SignalingNetwork for NoneLeft {
 async fn an_accept_that_fails_is_no_connection_this_side_closed() {
     let specs = vec![EndpointSpec { addr: called(), role: Role::Callee }];
     let fabric = NoneLeft(SimulatedSignalingNetwork::new(1));
-    let (correlation, clock) = (Correlation::header("X-Corr"), Clock::test_at(0));
-    let core = MuxCore::bind_on(&fabric, specs, correlation, 64, 8, RECV, clock).await;
+    let correlation = Correlation::header("X-Corr");
+    let core = MuxCore::bind_on(&fabric, specs, correlation, 64, 8, RECV).await;
     assert_eq!(core.expect("binds").turned_away(), 0);
 }

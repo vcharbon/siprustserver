@@ -1,4 +1,4 @@
-/** The three tools of the MCP server: what an agent reads of each, and what each answers (ADR-0092 items 1 to 4, appendix §1). */
+/** The three tools of the MCP server: what an agent reads of each, and what each answers (ADR-0092). */
 import { DEFAULT_WAIT_S, MAX_WAIT_S } from "@sip/session/protocol"
 import { Context, Effect, Layer, Schema } from "effect"
 import { McpSchema, McpServer, Tool } from "effect/unstable/ai"

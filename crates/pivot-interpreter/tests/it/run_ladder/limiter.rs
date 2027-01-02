@@ -98,9 +98,9 @@ async fn limited_scene(
 ///
 /// The cap is what refuses: raise it to 2 and the second call is admitted and
 /// dialled — at ITS OWN callee, because each call carries its own egress
-/// directive (§4.3) — and the `exactly: 0` counter on that callee is what fails
+/// directive — and the `exactly: 0` counter on that callee is what fails
 /// the run. The counter counts because the lane could have reached the party it
-/// counts (§5.1); on a lane that could not, it would be a check that cannot
+/// counts; on a lane that could not, it would be a check that cannot
 /// fail.
 ///
 /// It skips loudly when no case library is configured.
@@ -131,9 +131,6 @@ async fn rung_six_a_limited_second_call_is_refused_before_any_b_leg() {
         );
     }
 
-    // EACH call carries its own egress directive, naming its own callee's socket
-    // (§4.3). Without that, the absence counter below would watch an endpoint
-    // this lane could never dial, and a check that cannot fail is not evidence.
     let run_config: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("run-config.json")).unwrap())
             .expect("the bundle's run configuration parses");
@@ -169,11 +166,6 @@ async fn rung_six_a_limited_second_call_is_refused_before_any_b_leg() {
         outcome.verdict.failures
     );
 
-    // Both calls were BILLED, and the document says so with the only per-record
-    // scoping `{count, checks}` has: the count. Which record carries what is
-    // unaskable there, so the rung reads it off this lane's own CDR — the
-    // draft's event checks carry `cdr-vocabulary`, so whatever they find is
-    // recorded rather than gating (§9.1).
     let records = scene.b2bua.cdr_records();
     assert_eq!(records.len(), 2, "{records:#?}");
     let refused = records

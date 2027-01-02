@@ -280,7 +280,7 @@ fn recorded(
             bind_key: bind.to_string(),
             disposition: crate::types::RecvDisposition::Delivered,
             wire: crate::contracts::WireStamp::classify(tables, &raw, seq),
-            packet: UdpPacket::unparsed(raw, src.parse().unwrap(), seq),
+            packet: UdpPacket::unparsed(raw, src.parse().unwrap(), None),
         },
         seq,
         at_ms: seq,

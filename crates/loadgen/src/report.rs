@@ -105,7 +105,7 @@ struct Inner {
     audited: BTreeMap<ScenarioId, u64>,
     /// Of those, the calls the audit failed, per bucket.
     audited_failed: BTreeMap<Bucket, u64>,
-    /// Per-scenario structural-waiver campaign tally (ADR-0024 §6): a waiver's
+    /// Per-scenario structural-waiver campaign tally: a waiver's
     /// "was ever used" OR-aggregated across the scenario's sampled calls, so the
     /// unused-waiver gate is per CAMPAIGN, never per call.
     waivers: BTreeMap<ScenarioId, crate::waiver::CampaignWaivers>,
@@ -173,7 +173,7 @@ impl Reporter {
     }
 
     /// Fold one sampled call's per-waiver used mask into its scenario's CAMPAIGN
-    /// tally (ADR-0024 §6). `waivers` is the call's merged waiver list (case +
+    /// tally. `waivers` is the call's merged waiver list (case +
     /// plan, the plan's drawn ones included); `used` is aligned to it. An
     /// unsampled call's all-false mask marks nothing used.
     pub fn record_waiver_use(

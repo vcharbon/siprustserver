@@ -277,6 +277,12 @@ impl Plan {
             .then(|| NumberClass::Unrecognised { digits: rest[..digit_len].to_string() })
     }
 
+    /// Whether the plan reads a phone number, a CC-scoped national one, in
+    /// `user`.
+    pub fn is_phone(&self, user: &str) -> bool {
+        matches!(self.classify(user), Some(NumberClass::Nsn { .. }))
+    }
+
     /// The recognized forms over a leading digit run: E.164 behind a `+`;
     /// otherwise `00CC`, national, bare `CCNSN`, then private when the run is
     /// the whole user-part.

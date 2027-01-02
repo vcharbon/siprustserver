@@ -1,5 +1,5 @@
 /**
- * The capabilities the base derives itself (ADR-0060 appendix §11): those of
+ * The capabilities the base derives itself (ADR-0060): those of
  * a lane's clock and backend mode, and `operation:<name>` per binding. A part
  * schema's `x-siprig.capabilities` names none of them (`part.ts`): the base
  * ones by {@link derivedByBase}, the bound ones by the capability name rule,

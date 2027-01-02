@@ -70,7 +70,10 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
   const known = served([general, ...options.modules])
   const functions = new Set(known.flatMap(({ text }) => text.members.map(({ name }) => name)))
   const packages = known.flatMap(({ module }) => module.packages ?? [])
-  const imports = moduleTexts(packages)
+  const texts = {
+    imports: moduleTexts(packages),
+    formats: (yield* Effect.forEach(options.modules, ({ formats }) => formats ?? Effect.succeed([]))).flat()
+  }
   const checker = new Checker(workspace, packages, known)
   const calls = new Calls(Checker.offered(known.map(({ text }) => text)), workspace)
   const loads: ModuleLoads.Workspace = {
@@ -120,7 +123,7 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     calls: () => calls.info(),
     output: (id) => calls.output(id),
     wait: (id, seconds) => calls.wait(id, seconds),
-    help: (about) => calls.tell(helpText(all, imports, about)),
+    help: (about) => calls.tell(helpText(all, texts, about)),
     examples: (topics) => calls.tell(examplesText(all, topics))
   })
   for (const one of known) all.push({ ...one, functions: yield* one.module.make(hostOf(one.module)) })

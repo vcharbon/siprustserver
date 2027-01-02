@@ -1,6 +1,6 @@
 /**
  * The ATTACHMENTS of a cell, a batch and a job (`@sip/contracts`
- * `Attachment`, ADR-0060 appendix §9), as the store holds them: a cell's and
+ * `Attachment`, ADR-0060), as the store holds them: a cell's and
  * a batch's in `attachments`, a job's in `job_attachments` (so the result
  * reset, which empties the first, keeps a job's), one per name per holder, in
  * the order listed, each beside its holder's directory so it reads back as a

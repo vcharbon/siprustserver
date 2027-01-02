@@ -1,41 +1,9 @@
 /**
  * How drawn calls (docs/testing/callfuzz.md) run on a lane, the lane file's
- * `[fuzz]` table (ADR-0060 appendix §11), in the form of the lane's clock.
- *
- * On the real clock ({@link ByAddress}), where the lane's system sends the
- * calls of the generator (`callfuzz-loadgen`):
- *
- * - `called`: the address the system sends them to. The generator listens
- *   there as the called party. Absent, the first address of the lane's called
- *   end, and the caller at the lane's caller end.
- * - `caller`, `transfer`: where it binds the caller and the party a call is
- *   transferred to; absent, the port before `called` and the port after. For a
- *   system that tells its peers by the address a request comes from.
- *   The caller and the called party speak what their ends of the lane do, the
- *   transfer target UDP.
- *   The host of each of the three is an IP address, an IPv6 one bracketed: the
- *   generator resolves no name.
- * - `match`: what the generator tells the calls apart by in a request of the
- *   system: `to-user`, the user of the To; `header`, the header `header`, which
- *   the system copies to the called side; `call-id`, the first group of the
- *   pattern `extract` in the Call-ID.
- *
- * On the simulated clock ({@link ByProgram}), who places them:
- *
- * - `generator`: the program that hosts the system in its own process and
- *   places the calls, a command on the `PATH` or an absolute path.
- *
- * In both forms, what is drawn:
- *
- * - `black_box`: only calls that no compliant system may fail are drawn. For a
- *   system that is not the reference one.
- * - `cells`: the calls its system can pass, in the words of a draw
- *   (`end!=keepalive-unanswered`). A run that keeps values of the same
- *   dimension by a `=` of its own draws those.
- * - `rates`: the share of the calls that a part of the draw takes, where its
- *   system asks for another than the generator's: `refer=0`.
- * - `audio`: the parties talk and what each heard is judged, in a run that does
- *   not ask otherwise. For a system that carries media.
+ * `[fuzz]` table, in the form of the lane's clock: on the real one
+ * ({@link ByAddress}) its system sends the calls of the generator
+ * (`callfuzz-loadgen`) to an address; on the simulated one ({@link ByProgram})
+ * a program hosts the system and places them.
  *
  * A lane without the table runs no drawn call.
  */
@@ -51,24 +19,27 @@ export const MATCHES = ["to-user", "header", "call-id"] as const
 
 /** What is drawn, on either clock. */
 const DRAWN = {
-  black_box: Schema.optionalKey(Schema.Boolean),
-  cells: Schema.optionalKey(Text),
-  rates: Schema.optionalKey(Schema.Array(Text)),
-  audio: Schema.optionalKey(Schema.Boolean)
+  black_box: Schema.optionalKey(Schema.Boolean).annotateKey({ description: "true: only calls that no compliant system may fail are drawn. For a system that is not the reference one.", default: false }),
+  cells: Schema.optionalKey(Text).annotateKey({ description: "The calls the system can pass, in the words of a draw: `end!=keepalive-unanswered`. A run that states a value of the same dimension with `=` draws that one. Every call where absent." }),
+  rates: Schema.optionalKey(Schema.Array(Text)).annotateKey({ description: "The share of the calls that a part of the draw takes, where it is not the generator's own: `refer=0`." }),
+  audio: Schema.optionalKey(Schema.Boolean).annotateKey({ description: "true: the parties of the calls talk, and what each heard is judged. For a system that carries media. A run that asks for the audio or refuses it holds over this.", default: false })
 }
 
 /** The `[fuzz]` table of a lane on the simulated clock. */
-export const ByProgram = Schema.Struct({ generator: Text, ...DRAWN })
+export const ByProgram = Schema.Struct({
+  generator: Text.annotateKey({ description: "On a simulated lane, and required there: the program that hosts the system in its own process and places the calls, a command on the PATH or an absolute path." }),
+  ...DRAWN
+})
 export interface ByProgram extends Schema.Schema.Type<typeof ByProgram> {}
 
 /** The `[fuzz]` table of a lane on the real clock. */
 export const ByAddress = Schema.Struct({
-  called: HostPort,
-  caller: Schema.optionalKey(HostPort),
-  transfer: Schema.optionalKey(HostPort),
-  match: Schema.Literals(MATCHES),
-  header: Schema.optionalKey(Text),
-  extract: Schema.optionalKey(Text),
+  called: HostPort.annotateKey({ description: "ip:port the system sends the drawn calls to, where the generator listens as the called party. Required where the lane's called end states a host alone; else it may be left out, for the first address of that end, with the caller at the lane's caller end." }),
+  caller: Schema.optionalKey(HostPort).annotateKey({ description: "ip:port the generator places its calls from; where absent, the lane's caller end, or the port before `called`." }),
+  transfer: Schema.optionalKey(HostPort).annotateKey({ description: "ip:port of the party a call is transferred to, over UDP; the port after `called` where absent." }),
+  match: Schema.Literals(MATCHES).annotateKey({ description: "On a real lane, and required there: what tells the generator's calls apart in a request of the system: to-user, the user of the To; header, a header the system copies to the called side; call-id, part of the Call-ID." }),
+  header: Schema.optionalKey(Text).annotateKey({ description: "The header's name; of match header, which requires it." }),
+  extract: Schema.optionalKey(Text).annotateKey({ description: "A regular expression over the Call-ID whose first capture group is the caller's own; of match call-id, which requires it." }),
   ...DRAWN
 })
 export interface ByAddress extends Schema.Schema.Type<typeof ByAddress> {}

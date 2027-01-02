@@ -1,7 +1,7 @@
 /**
  * **@sip/session**: TypeScript that an agent runs a snippet at a time, each
  * checked before it runs, its variables kept under their types for the next
- * (ADR-0092 items 2 to 6 and 18).
+ * (ADR-0092).
  *
  * A session is a detached process (`session-main.ts`) that serves an evaluator
  * (`evaluator.ts`) on a unix socket in the session's directory.

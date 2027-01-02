@@ -1,4 +1,4 @@
-//! The ordering structure a flow compiles to (`PCAP2TEST_PIVOT_V3.md` §6):
+//! The ordering structure a flow compiles to:
 //! top-level ITEMS in document order, each touching the legs its messages ride.
 //!
 //! Two ordering rules and nothing else. **Same-leg order is list order**: an
@@ -67,7 +67,7 @@ pub struct StepLoc {
 impl StepLoc {
     /// Whether a reference from `self` to `other` crosses an `alt` branch
     /// boundary — refused, because a step inside a branch exists only on the run
-    /// that chose it (§6.5).
+    /// that chose it.
     pub fn crosses_branch(&self, other: &StepLoc) -> bool {
         match (self.item == other.item, other.branch) {
             (_, None) => false,

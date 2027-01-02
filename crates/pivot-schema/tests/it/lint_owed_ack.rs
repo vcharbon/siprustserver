@@ -1,6 +1,6 @@
 //! Lint of an owed ACK on the base document of [`super::lint`]: the ACK the
 //! SUT owes a 2xx its relayed INVITE took, where the answerer's BYE ended the
-//! dialog before any ACK of it and the capture holds none (§6.3). The step
+//! dialog before any ACK of it and the capture holds none. The step
 //! names no captured message, and the flag names the pass that derived it.
 
 use serde_json::{json, Value};

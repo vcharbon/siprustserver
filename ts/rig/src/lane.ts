@@ -1,5 +1,5 @@
 /**
- * The lane file, `lanes/<id>.toml` (`lane.v1`, ADR-0060 appendix §11): what
+ * The lane file, `lanes/<id>.toml` (`lane.v1`, ADR-0060): what
  * the base reads of one place a system under test runs. Its clock; its target
  * (`[target]`), an ordered chain of elements, each with an address per side on
  * a real lane, whether media crosses it and how a call's legs are joined
@@ -20,11 +20,11 @@
  * case asks for (`[operations]`). Every other property is a part.
  *
  * A file states what its system needs said and no more: `lane-defaults.ts`
- * fills the rest, the plain form `system`, `caller`, `called` among it. A key
+ * fills the rest, the short form `system`, `caller`, `called` among it. A key
  * the schema does not name, or a value of the wrong shape, is refused naming
  * the file and the dotted key.
  */
-import { Verification } from "@sip/contracts"
+import { Check, Verification } from "@sip/contracts"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import { isIPv4, isIPv6 } from "node:net"
@@ -34,7 +34,7 @@ import * as LaneDifferences from "./lane-differences.js"
 import * as LaneEnd from "./lane-end.js"
 import * as LaneFuzz from "./lane-fuzz.js"
 import * as LaneMedia from "./lane-media.js"
-import { filled } from "./lane-defaults.js"
+import { filled, HTTP_BUDGET, PACE, PLAIN, SIDE_BY_SIDE, SIMULATED_PACE, UNSTATED_PACE } from "./lane-defaults.js"
 import { decoderOf, Name, Params, type Refusal, refuse, Text, tomlOf } from "./manifest-file.js"
 
 /** The schema version a lane file states. */
@@ -69,15 +69,15 @@ const Rate = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))
 const TimerName = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/, { title: "a timer name of lower-case letters, digits and underscores" }))
 
 const Sip = Schema.Struct({
-  lifecycle: Schema.Literals(LIFECYCLES),
-  /**
-   * Whether one run at a time may drive it; default true. On a real clock the
-   * run then locks each address the file states, so a lane sharing one waits
-   * too; a lane stating no address is locked by its name.
-   */
-  exclusive: Schema.optionalKey(Schema.Boolean),
-  /** What brings a standing system up, said where nothing takes SIP at its address. */
-  up: Schema.optionalKey(Text)
+  lifecycle: Schema.Literals(LIFECYCLES).annotateKey({
+    description: "managed: the rig starts the system for a run and stops it after; standing: it is up before the run and stays up after it.",
+    default: "standing"
+  }),
+  exclusive: Schema.optionalKey(Schema.Boolean).annotateKey({
+    description: "Whether one run at a time may drive the system. On a real clock the run locks each address the file states, so a lane sharing one waits too; a lane stating no address is locked by its name.",
+    default: true
+  }),
+  up: Schema.optionalKey(Text).annotateKey({ description: "How a standing system is brought up, a command or a sentence: said where nothing takes SIP at its address." })
 })
 
 /**
@@ -90,61 +90,67 @@ export type CallIdRule = (typeof CALL_ID_RULES)[number]
 
 /** One element of a lane's target, the chain's caller side first. */
 export const Element = Schema.Struct({
-  /** The element in one word, for a reader of a result. */
-  name: Name,
-  /** Where it takes SIP from the caller's side; stated on a real lane, and on a simulated one laying out its cells' fabric. */
-  caller_side: Schema.optionalKey(HostPort),
-  /** Where it takes SIP from the called side; stated on a real lane, and on a simulated one laying out its cells' fabric. */
-  called_side: Schema.optionalKey(HostPort),
-  /** Whether a call's media crosses it. */
-  media: Schema.Boolean,
-  call_id: Schema.Literals(CALL_ID_RULES)
+  name: Name.annotateKey({ description: "The element in one word, for a reader of a result.", default: "system" }),
+  caller_side: Schema.optionalKey(HostPort).annotateKey({
+    description: "host:port where it takes SIP from the caller's side; called_side where absent. A real lane states one of the two or both, a simulated one both or neither: with them it lays out each cell's simulated fabric."
+  }),
+  called_side: Schema.optionalKey(HostPort).annotateKey({
+    description: "host:port where it takes SIP from the called side; caller_side where absent. Where it differs, each request the system sends a called party must come from this address, or the cell fails at `per-side source`."
+  }),
+  media: Schema.Boolean.annotateKey({ description: "Whether a call's media crosses it. Where no element carries media, a case asking for media runs on its signalling alone.", default: true }),
+  call_id: Schema.Literals(CALL_ID_RULES).annotateKey({
+    description: "kept: a call's legs on both sides carry one Call-ID; replaced: the element gives its called side's leg a Call-ID of its own.",
+    default: "replaced"
+  })
 })
 export interface Element extends Schema.Schema.Type<typeof Element> {}
 
 /** The lane's target (`[target]`): its ordered chain of elements and, on a real lane or a simulated one laying out its fabric, where the rig's endpoints bind at its two ends and what their SIP goes over (`lane-end.ts`). */
 const Target = Schema.Struct({
-  chain: Schema.NonEmptyArray(Element),
-  caller: Schema.optionalKey(LaneEnd.End),
-  called: Schema.optionalKey(LaneEnd.End)
+  chain: Schema.NonEmptyArray(Element).annotateKey({ description: "[[target.chain]]: the elements a call crosses, in order, the caller's side first. Runs take a chain of one element. On a simulated lane an element states its name, media and call_id itself." }),
+  caller: Schema.optionalKey(LaneEnd.End).annotateKey({ description: "Where the callers bind, and what their SIP goes over." }),
+  called: Schema.optionalKey(LaneEnd.End).annotateKey({ description: "Where the called parties bind, and what their SIP goes over." })
 })
 
-/** The system's budget for one backend request: one opening a call, one following it, and the one-way transit. */
+/** The system's budget for one backend request. */
 const HttpBudget = Schema.Struct({
-  new_call_ms: Count,
-  follow_up_ms: Count,
-  transit_ms: Millis
+  new_call_ms: Count.annotateKey({ description: "How long, in ms, the system waits for the backend's answer to a request that opens a call.", default: HTTP_BUDGET.new_call_ms }),
+  follow_up_ms: Count.annotateKey({ description: "How long, in ms, it waits for the answer to a later request of a call.", default: HTTP_BUDGET.follow_up_ms }),
+  transit_ms: Millis.annotateKey({ description: "The one-way transit of such a request, in ms.", default: HTTP_BUDGET.transit_ms })
 })
 
 const Backend = Schema.Struct({
-  mode: Schema.Literals(BACKEND_MODES),
-  /** Where the rig serves or relays the backend; stated unless `mode = "none"`. */
-  listen: Schema.optionalKey(HostPort),
-  http_budget: HttpBudget,
-  /** What may hold `listen` on the box, named where the address is found taken. */
-  holder: Schema.optionalKey(Text)
+  mode: Schema.Literals(BACKEND_MODES).annotateKey({
+    description: "How the system reaches its HTTP backend: served, the rig answers for it as the case scripts; proxied, the rig relays to the real one and records each exchange; none, the rig is not on its path.",
+    default: "none"
+  }),
+  listen: Schema.optionalKey(HostPort).annotateKey({ description: "host:port where the rig serves or relays the backend, which the system is configured to call. Required unless mode is none." }),
+  http_budget: HttpBudget.annotateKey({ description: "How long the system waits for its backend.", default: HTTP_BUDGET }),
+  holder: Schema.optionalKey(Text).annotateKey({ description: "What may hold `listen` on this machine, named where the address is found taken." })
 })
 
 /** The most a lane takes, whatever a caller asks for. */
 const Ceilings = Schema.Struct({
-  cells: Schema.optionalKey(Count),
-  starts_per_second: Schema.optionalKey(Rate)
+  cells: Schema.optionalKey(Count).annotateKey({ description: "The most cells at once." }),
+  starts_per_second: Schema.optionalKey(Rate).annotateKey({ description: "The most cells started a second." })
 })
 
 /** How a campaign paces its cells on the lane, and the timer tolerance its system needs. */
 const CampaignPacing = Schema.Struct({
-  concurrency: Count,
-  starts_per_second: Rate,
-  timing_tolerance_ms: Millis
+  concurrency: Count.annotateKey({ description: "How many cells run at once. On fixed called addresses with no [correlation] it is 1, and more is refused.", default: PACE.concurrency }),
+  starts_per_second: Rate.annotateKey({ description: "How many cells start a second.", default: PACE.starts_per_second }),
+  timing_tolerance_ms: Millis.annotateKey({ description: "How far, in ms, a wait measured against a timer of the system may land from the case's value.", default: PACE.timing_tolerance_ms })
 })
 
 /** What a replay takes where nobody states it, the lane's ceilings, and a campaign's pace. */
 const Pacing = Schema.Struct({
-  concurrency: Schema.optionalKey(Count),
-  batch_size: Schema.optionalKey(Count),
-  starts_per_second: Schema.optionalKey(Rate),
-  ceilings: Schema.optionalKey(Ceilings),
-  campaign: Schema.optionalKey(CampaignPacing)
+  concurrency: Schema.optionalKey(Count).annotateKey({ description: "How many cells a capture replay runs at once where neither its command nor its request says; the rig's own default where absent." }),
+  batch_size: Schema.optionalKey(Count).annotateKey({ description: "How many cells one batch of a capture replay holds, likewise." }),
+  starts_per_second: Schema.optionalKey(Rate).annotateKey({ description: "How many cells a capture replay starts a second, likewise; 0 sets no limit." }),
+  ceilings: Schema.optionalKey(Ceilings).annotateKey({ description: "The most the lane takes, whatever a caller asks for." }),
+  campaign: Schema.optionalKey(CampaignPacing).annotateKey({ description: `How a campaign paces its cells on the lane, and how late its timers may be. On a real lane a key left out of the table takes its default, but concurrency is ${SIDE_BY_SIDE} in the short form of a lane whose calls can be told apart; a simulated lane's table states all three. ` +
+      `A real lane with a [target] and no such table takes other values: ${UNSTATED_PACE.concurrency} cells at once, ${UNSTATED_PACE.starts_per_second} starts a second and ${UNSTATED_PACE.timing_tolerance_ms} ms, or the defaults where its called parties bind fixed addresses with no [correlation]. ` +
+      `A simulated lane without it runs ${SIMULATED_PACE.concurrency} cells at once, with ${SIMULATED_PACE.timing_tolerance_ms} ms.` })
 })
 
 /**
@@ -160,28 +166,27 @@ export const CORRELATION_WINDOW_MS = 32_000
 
 /**
  * How the cells of a lane binding its called endpoints at fixed addresses
- * are told apart there (`[correlation]`): the key each leg carries, read by
- * `strategy` (`header` names the header in `name`, its value shaped by
- * `template` around `${token}`), its first capture group of `extract` where
- * stated; and the window, at most {@link CORRELATION_WINDOW_MS}, a cell
- * stays bound to its keys after its last step. Such a lane runs its cells
- * side by side on the batch's one multiplexer.
+ * are told apart there (`[correlation]`): such a lane runs its cells side by
+ * side on the batch's one multiplexer.
  */
 const Correlation = Schema.Struct({
-  strategy: Schema.Literals(CORRELATIONS),
-  name: Schema.optionalKey(Text),
-  template: Schema.optionalKey(Text),
-  extract: Schema.optionalKey(Text),
-  window_ms: Schema.optionalKey(Millis)
+  strategy: Schema.Literals(CORRELATIONS).annotateKey({
+    description: "Where a request reaching a called party carries its call's key: header, a header the system relays untouched; to-user, from-user and ruri-user, the user of the To, the From or the Request-URI as the called side receives it; call-id, part of the Call-ID. Two cells of one key run in turn."
+  }),
+  name: Schema.optionalKey(Text).annotateKey({ description: "The header's name; of strategy header, which requires it." }),
+  template: Schema.optionalKey(Text).annotateKey({ description: "The header's value around ${token}, the key's place; of strategy header. The key alone where absent." }),
+  extract: Schema.optionalKey(Text).annotateKey({ description: "A regular expression whose first capture group is the key in what the called side receives. Required by call-id, refused by to-user; the whole value where absent." }),
+  window_ms: Schema.optionalKey(Millis).annotateKey({
+    description: `How long, in ms, a cell keeps its keys after its last step, so that a late request reaches it and not a later cell; at most ${CORRELATION_WINDOW_MS}.`,
+    default: CORRELATION_WINDOW_MS
+  })
 })
 export interface Correlation extends Schema.Schema.Type<typeof Correlation> {}
 
 /** The tags a lane treats otherwise than each tag's own default. */
 const Tags = Schema.Struct({
-  /** Tags whose cases this lane runs, whatever the tag's default. */
-  run: Schema.optionalKey(Schema.Array(Text)),
-  /** Tags whose cases this lane leaves out, whatever the tag's default. */
-  exclude: Schema.optionalKey(Schema.Array(Text))
+  run: Schema.optionalKey(Schema.Array(Text)).annotateKey({ description: "Tags whose cases this lane runs, whatever the tag's default." }),
+  exclude: Schema.optionalKey(Schema.Array(Text)).annotateKey({ description: "Tags whose cases this lane leaves out, whatever the tag's default." })
 })
 
 /**
@@ -189,8 +194,8 @@ const Tags = Schema.Struct({
  * over its manifest's for a case's step: `[operations.<name>]`.
  */
 export const Binding = Schema.Struct({
-  operation: Name,
-  params: Schema.optionalKey(Params)
+  operation: Name.annotateKey({ description: "The operation, by the name of its directory." }),
+  params: Schema.optionalKey(Params).annotateKey({ description: "Parameters of this lane over those of the operation's manifest, for a case's step." })
 })
 export interface Binding extends Schema.Schema.Type<typeof Binding> {}
 
@@ -198,45 +203,44 @@ export interface Binding extends Schema.Schema.Type<typeof Binding> {}
 export const bindingOf = (bound: string | Binding): Binding => (typeof bound === "string" ? { operation: bound } : bound)
 
 const LaneShape = Schema.Struct({
-  schema: Schema.Literal(SCHEMA),
-  /** The lane in one line, for a reader of a result. */
-  description: Schema.optionalKey(Text),
-  clock: Schema.Literals(CLOCKS),
-  /** Where the lane sorts among the others, lowest first; then by id. */
-  order: Schema.optionalKey(Schema.Int),
-  sip: Schema.optionalKey(Sip),
-  target: Schema.optionalKey(Target),
-  backend: Schema.optionalKey(Backend),
-  pacing: Schema.optionalKey(Pacing),
-  correlation: Schema.optionalKey(Correlation),
-  /** The system's own timers a case may name, each in ms. */
-  timers: Schema.optionalKey(Schema.Record(TimerName, Millis)),
-  /** Failures this lane waives. */
-  known_bugs: Schema.optionalKey(Schema.Array(Text)),
-  /** The differences its system is stated to have from the reference (`lane-differences.ts`). */
-  differences: Schema.optionalKey(LaneDifferences.Table),
-  /** How its shape-mode media is judged (`lane-media.ts`). */
-  media: Schema.optionalKey(LaneMedia.Table),
-  /** How drawn calls run on it (`lane-fuzz.ts`). */
+  schema: Schema.Literal(SCHEMA).annotateKey({ description: "The version of this format.", default: SCHEMA }),
+  description: Schema.optionalKey(Text).annotateKey({ description: "The lane in one line, for a reader of a result and for an agent: what its system is, and which numbers it takes." }),
+  clock: Schema.Literals(CLOCKS).annotateKey({
+    description: "real: the system runs on the wall clock, at an address; simulated: it runs in process on a paused clock, and the file states no [sip] and no [backend].",
+    default: "real"
+  }),
+  order: Schema.optionalKey(Schema.Int).annotateKey({ description: "Where the lane sorts among the others, lowest first, then by name; a lane stating none comes after those that do." }),
+  sip: Schema.optionalKey(Sip).annotateKey({ description: "How the system is started and shared; of a lane on the real clock." }),
+  target: Schema.optionalKey(Target).annotateKey({ description: "The system as the elements a call crosses and the two ends where the rig's parties are. `system`, `caller` and `called` are its short form." }),
+  backend: Schema.optionalKey(Backend).annotateKey({ description: "The HTTP backend the system asks; of a lane on the real clock." }),
+  pacing: Schema.optionalKey(Pacing).annotateKey({ description: "How fast cells run on the lane." }),
+  correlation: Schema.optionalKey(Correlation).annotateKey({ description: "What tells the calls apart where the called parties bind fixed addresses: with it cells run side by side there, without it one at a time. Required where an end is over TCP or TLS." }),
+  timers: Schema.optionalKey(Schema.Record(TimerName, Millis)).annotateKey({ description: "The system's own timers a case may name, each in ms: `keepalive_ms = 30000`." }),
+  known_bugs: Schema.optionalKey(Schema.Array(Check.KnownBug)).annotateKey({ description: "The failures of its system this lane waives; of a lane on the real clock." }),
+  differences: Schema.optionalKey(LaneDifferences.Table).annotateKey({ description: "What the system is known to do otherwise than the reference a case was cut from: a cell shows such a difference apart from a failure." }),
+  media: Schema.optionalKey(LaneMedia.Table).annotateKey({ description: "How the media of a case is judged; read where the target carries media." }),
   fuzz: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-  /** The verification lines this lane does not make, each with its reason: each reads `not-checked` and decides no cell. */
-  not_checked: Schema.optionalKey(Schema.Record(Name, Text)),
-  /**
-   * Why the site starts no replay on this lane, where its cells need what only
-   * the pack's own verbs prepare for a run; absent where the site replays on it.
-   */
-  site_refusal: Schema.optionalKey(Text),
-  /** Per part kind, the name of the part file (`targets/<kind>/<name>.toml`). */
-  parts: Schema.optionalKey(Schema.Record(Name, Name)),
-  tags: Schema.optionalKey(Tags),
-  collectors: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-  /** Per name a case asks for, the operation of the path it runs, its name or its {@link Binding}. */
-  operations: Schema.optionalKey(Schema.Record(Name, Schema.Union([Name, Binding])))
+  not_checked: Schema.optionalKey(Schema.Record(Name, Text)).annotateKey({ description: "The checks this lane does not make, `<line> = \"<reason>\"`: each line reads `not-checked` with its reason and decides no cell. `<line>` is one that a collector (its `answers`), a judge or the pack answers, and any other name has no effect; never the call's own lines." }),
+  site_refusal: Schema.optionalKey(Text).annotateKey({ description: "Why the site starts no replay on this lane, where its cells need what only the pack's own commands prepare. The site replays on it where absent." }),
+  parts: Schema.optionalKey(Schema.Record(Name, Name)).annotateKey({ description: "What else the lane's system has, `<kind> = \"<name>\"`: each names the file targets/<kind>/<name>.toml, whose strings may read the environment: the lane file itself reads no `${VAR}`. A check that needs a part the lane does not name cannot be made there." }),
+  tags: Schema.optionalKey(Tags).annotateKey({ description: "The campaign tags this lane treats otherwise than each tag's own default." }),
+  collectors: Schema.optionalKey(Collection.LaneCollectors).annotateKey({
+    description: "`exclude = [\"<name>\"]`: the collectors this lane never runs. `[collectors.<name>]`: its own values of that collector's parameters, and the `delay_s` of one that runs per cell."
+  }),
+  operations: Schema.optionalKey(Schema.Record(Name, Schema.Union([Name, Binding]))).annotateKey({ description: "Per name a case asks for, the operation this lane runs for it: its name, or a table. A case asking for a name the lane does not bind is skipped there." })
 })
 
-/** A lane file as read: its `[collectors]` table read by {@link Collection.laneCollectorsOf}, its `[fuzz]` one in the form of its clock by {@link LaneFuzz.tableOf}. */
-export interface LaneFile extends Omit<Schema.Schema.Type<typeof LaneShape>, "collectors" | "fuzz"> {
-  readonly collectors?: Collection.LaneCollectors
+/** The lane file as its author writes it: its short form, and the tables read apart from the rest, in it. */
+export const Form = Schema.Struct({
+  ...PLAIN,
+  ...LaneShape.fields,
+  fuzz: Schema.optionalKey(Schema.Union([LaneFuzz.ByAddress, LaneFuzz.ByProgram])).annotateKey({ description: "How the calls a fuzz job draws run on the lane. A lane without the table runs none." })
+}).annotate({
+  description: "lanes/<name>.toml: where a system under test is, and where the rig's callers and called parties are around it. The shortest one states system, caller and called; every other key has a default or may be left out."
+})
+
+/** A lane file as read: its `[fuzz]` table in the form of its clock by {@link LaneFuzz.tableOf}. */
+export interface LaneFile extends Omit<Schema.Schema.Type<typeof LaneShape>, "fuzz"> {
   readonly fuzz?: LaneFuzz.Table
 }
 
@@ -380,21 +384,9 @@ const meaningOf = (lane: LaneFile): string | undefined => {
   return undefined
 }
 
-type Read = Omit<Schema.Schema.Type<typeof LaneShape>, "fuzz"> & Pick<LaneFile, "fuzz">
-
 /** `raw` with its `[fuzz]` table read, or why the table does not hold (`fuzz.<key>: …`). */
-const withFuzz = ({ fuzz, ...rest }: Schema.Schema.Type<typeof LaneShape>): Result.Result<Read, string> =>
+const withFuzz = ({ fuzz, ...rest }: Schema.Schema.Type<typeof LaneShape>): Result.Result<LaneFile, string> =>
   fuzz === undefined ? Result.succeed(rest) : Result.map(LaneFuzz.tableOf(fuzz, rest.clock), (table) => ({ ...rest, fuzz: table }))
-
-/** `raw` with its `[collectors]` table read, or why the table does not hold (`collectors.<key>: …`). */
-const withCollectors = (raw: Read): Result.Result<LaneFile, string> => {
-  const { collectors, ...rest } = raw
-  if (collectors === undefined) return Result.succeed(rest)
-  return Result.mapBoth(Collection.laneCollectorsOf(collectors), {
-    onFailure: (reason) => `collectors.${reason}`,
-    onSuccess: (read) => ({ ...rest, collectors: read })
-  })
-}
 
 /** `raw`, or why a lane on its clock has no such end ({@link LaneEnd.simulatedRefusalOf}). */
 const ofItsClock = (raw: unknown): Result.Result<unknown, string> => {
@@ -402,9 +394,21 @@ const ofItsClock = (raw: unknown): Result.Result<unknown, string> => {
   return why === undefined ? Result.succeed(raw) : Result.fail(why)
 }
 
+const decodePlain = decoderOf(Schema.Struct(PLAIN))
+
+/** `raw`, or why the keys of its short form do not hold: read as stated, before they stand for the long one. */
+const ofItsForm = (raw: unknown): Result.Result<unknown, string> => {
+  const stated = Object.entries(raw as object).filter(([key]) => Object.hasOwn(PLAIN, key))
+  const alone = stated.find(([key]) => key !== "system")
+  const { system, target } = raw as { readonly system?: unknown; readonly target?: unknown }
+  if (stated.length > 0 && target !== undefined) return Result.fail(`${stated[0]![0]}: of the short form, which [target] stands in place of: state one of them`)
+  if (alone !== undefined && system === undefined) return Result.fail(`${alone[0]}: of the short form, which states system too`)
+  return Result.map(decodePlain(Object.fromEntries(stated)), () => raw)
+}
+
 /** The lane file `file` holds as `text`, or why it is none. */
 export const parse = (file: string, text: string): Result.Result<LaneFile, Refusal> => {
-  const read = tomlOf(text).pipe(Result.flatMap(ofItsClock), Result.map(filled), Result.flatMap(decode), Result.flatMap(withFuzz), Result.flatMap(withCollectors))
+  const read = tomlOf(text).pipe(Result.flatMap(ofItsClock), Result.flatMap(ofItsForm), Result.map(filled), Result.flatMap(decode), Result.flatMap(withFuzz))
   if (Result.isFailure(read)) return Result.fail(refuse([file], read.failure))
   const why = meaningOf(read.success)
   return why === undefined ? Result.succeed(read.success) : Result.fail(refuse([file], why))

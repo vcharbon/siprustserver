@@ -174,11 +174,11 @@ async fn zero_deviation_cseq_is_natural() {
     h.finish().await;
 }
 
-/// ADR-0024 §6: the CSeq step counter is SHARED across a scope-refresh clone —
+/// The CSeq step counter is SHARED across a scope-refresh clone —
 /// the exact `dialog.clone()` the actor engine takes into its teardown scope.
 /// Consuming a deviation op on the LIVE dialog advances the ONE shared counter
 /// for the clone too, so a teardown BYE never re-consumes an op the live dialog
-/// already did. A FORKED counter (the pre-§6 hazard) would leave the clone's op
+/// already did. A FORKED counter would leave the clone's op
 /// pending, and `assert_deviations_consumed` on the clone would panic.
 #[tokio::test(start_paused = true)]
 async fn shared_cseq_counter_survives_a_scope_refresh_clone() {

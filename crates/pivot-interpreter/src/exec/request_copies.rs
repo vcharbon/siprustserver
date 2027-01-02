@@ -2,7 +2,7 @@
 //! final answers it (RFC 3261 §17.1.2.2), and the responses those copies draw again.
 //!
 //! They are the run's own: recorded as repeats of the step that sent the request, counted on
-//! no ladder (§6.9), holding neither the flow nor the settle; the verdict states them
+//! no ladder, holding neither the flow nor the settle; the verdict states them
 //! ([`RequestCopies`]) and turns on none. A document come from a capture states its copies,
 //! and no other goes.
 

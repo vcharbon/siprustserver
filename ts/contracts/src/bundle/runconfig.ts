@@ -1,5 +1,5 @@
 /**
- * The **run configuration** (`PCAP2TEST_PIVOT_V3.md` §4.3), mirroring
+ * The **run configuration**, mirroring
  * `pivot_schema::bundle::runconfig`: everything a lane compiled for one run,
  * written as `run-config.json`.
  *
@@ -25,7 +25,7 @@ export type ClockMode = typeof ClockMode.Type
 export const clockCompresses = (clock: ClockMode): boolean => clock === "virtual"
 
 /**
- * What the run's media plane did to the session descriptions it sent (§8.3):
+ * What the run's media plane did to the session descriptions it sent:
  * `rebooked` wrote the lane's address and ports into every body stating the
  * tokens; `verbatim` left every session description as stored. Absent reads as
  * `rebooked`, which is what a bundle predating the field ran.
@@ -36,7 +36,7 @@ export type MediaMode = typeof MediaMode.Type
 /** The media mode a run configuration states, the absent one read as `rebooked`. */
 export const mediaModeOf = (config: RunConfig): MediaMode => config.media ?? "rebooked"
 
-/** What a check class costs on one run (`PCAP2TEST_PIVOT_V3.md` §9.1). */
+/** What a check class costs on one run. */
 export const CheckDisposition = Schema.Literals(["gating", "informative"])
 export type CheckDisposition = typeof CheckDisposition.Type
 

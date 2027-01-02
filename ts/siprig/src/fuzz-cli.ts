@@ -14,6 +14,7 @@
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { asJob } from "@sip/campaign-runner/job"
+import { Help } from "@sip/cli"
 import { Job, JobStart, LaneHosting } from "@sip/corpus"
 import { LaneCatalog } from "@sip/rig"
 import { Jobs, SchemaState, StoreBinding } from "@sip/store"
@@ -92,6 +93,17 @@ const command = Command.make("siprig-fuzz", {
     process.exitCode = yield* body.pipe(Effect.provide(layerOf(client, sessions, { env, checkout: CHECKOUT, pack: { dir: pack, manifest } })))
   }).pipe(
     Effect.catch((error) => Effect.andThen(refused(error), Effect.sync(() => (process.exitCode = 2))))
-  )).pipe(Command.withDescription("Place calls drawn from a seed on a lane, and judge them"))
+  )).pipe(Command.withDescription([
+  "Place calls drawn from a seed on a lane, and judge them",
+  Help.wrapped(
+    "The lane's file says in [fuzz] how the calls reach its system. The run is a job of the store: its log lists the ways " +
+      "calls failed, its fuzz/ directory keeps the calls. The same seed, cells and count draw the same calls again."
+  ),
+  Help.exits({
+    0: "no call failed",
+    1: "a call failed, or the system ended",
+    2: "the calls were not placed or not judged, saying why"
+  })
+].join("\n\n")))
 
 Command.run(command, { version: "0.0.0" }).pipe(Effect.provide(NodeServices.layer), NodeRuntime.runMain)

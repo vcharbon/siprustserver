@@ -8,7 +8,7 @@ use sip_message::SipParser;
 /// lenient parse every downstream reader shares, and the §17.2 wire-view
 /// repeat mark from [`crate::repeat`] — the byte test the harness absorption
 /// seam runs, so the recorded stream and the TU's surfacing agree on every
-/// byte-identical repeat (ADR-0072 §4). Stamped for EVERY arrival, audit-visible
+/// byte-identical repeat (ADR-0072). Stamped for EVERY arrival, audit-visible
 /// or not: a repeat of a modeled-loss delivery is still a repeat on the wire.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WireStamp {

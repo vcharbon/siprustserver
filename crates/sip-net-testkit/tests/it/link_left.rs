@@ -124,7 +124,6 @@ async fn every_proxy_is_asked_and_none_is_taken_after() {
         outsides: vec![secured],
         workers: told,
         limits: LinkLimits::DEFAULT,
-        clock: Clock::test_at(0),
     };
     let links = ProxyLinks::open(Arc::new(streams.clone()), opts);
     let tls = links.endpoints().remove(0);
@@ -171,7 +170,6 @@ async fn over_sockets_nothing_goes_twice() {
         outsides: vec![over(Transport::Tcp)],
         workers: told,
         limits,
-        clock: Clock::system(),
     };
     let links = ProxyLinks::open(streams, opts);
     let proxy = links.endpoints().remove(0);

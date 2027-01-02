@@ -1,4 +1,4 @@
-//! Message bodies (`PCAP2TEST_PIVOT_V3.md` §8.3).
+//! Message bodies.
 //!
 //! Three shapes, and a body is exactly one of them: a resource the send emits
 //! (or the expect asserts by content), a declared shape the expect checks, or a
@@ -59,7 +59,7 @@ pub struct ResourceBody {
     /// (`body/compare-on-send`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compare: Option<BodyCompare>,
-    /// The socket of the sending leg (§12.2) the rewritten address and port
+    /// The socket of the sending leg the rewritten address and port
     /// of the description's first stream name; absent, the leg's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub socket: Option<String>,
@@ -112,10 +112,11 @@ pub enum BodyShape {
 /// How the registry handles a stored body or part: `frozen` replays and
 /// compares byte-exact whatever the payload holds, except that an MSCML
 /// `<response>` a send emits takes the client-defined id and the command name
-/// of the request it answers (RFC 5022 §10.2, §8.3). Whether the payload is
+/// of the request it answers (RFC 5022 §10.2). Whether the payload is
 /// text or bytes is a fact of the bytes, never a declared mode (ADR-0035).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
+#[allow(missing_docs)]
 pub enum BodyMode {
     Frozen,
 }
@@ -146,7 +147,7 @@ pub struct Multipart {
 #[serde(deny_unknown_fields)]
 pub struct Part {
     /// The part's `Content-Type` value, VERBATIM and with its parameters —
-    /// the composer writes this line back unchanged. The body registry (§8.2)
+    /// the composer writes this line back unchanged. The body registry
     /// matches on the bare type, so a parameter never changes the handling.
     #[serde(rename = "content-type")]
     pub content_type: String,
@@ -312,7 +313,7 @@ mod tests {
 
     /// A content type is STORED, never parsed: emission writes the stored value
     /// back as the `Content-Type` line, so its MIME parameters have to survive
-    /// the round trip untouched (§8.3). Both corpus spellings are real ones.
+    /// the round trip untouched. Both corpus spellings are real ones.
     #[test]
     fn a_content_type_keeps_its_mime_parameters() {
         let text = r#"{"content-type":"application/pidf+xml;charset=utf-8","ref":"resources/s01_uac1_2.xml","mode":"frozen"}"#;

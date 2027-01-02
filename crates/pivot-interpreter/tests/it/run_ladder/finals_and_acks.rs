@@ -188,8 +188,6 @@ async fn an_auto_ack_acks_the_leg_s_own_invite_whatever_cseq_the_capture_carried
     assert_eq!(acks.len(), 1, "the re-INVITE's ACK left leg B: {:#?}", legs["B"]);
     assert!(text(acks[0]).contains("CSeq: 1 ACK"), "{}", text(acks[0]));
 
-    // And no captured token reached the wire at all, in either direction: §6.3
-    // says `cseq` is never replayed, and this run has four chances to break it.
     for token in ["458007", "458009", "385579", "385581"] {
         for (leg, messages) in legs.iter() {
             assert!(

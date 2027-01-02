@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # The base's `replay` command on the corpus route (`ts/siprig/src/replay-cli.ts`), over the base's deployment.
+#
+#   replay --lane <lane> <capture>…   the calls of a capture's current cut, on one lane
 set -euo pipefail
 pkg=/opt/siprig/ts/siprig
 exec "$pkg/node_modules/.bin/tsx" "$pkg/src/replay-cli.ts" "$@"

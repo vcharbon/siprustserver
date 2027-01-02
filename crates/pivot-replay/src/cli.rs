@@ -1,5 +1,5 @@
 //! The replay binary's command line, for the base's binary and for a
-//! product's (ADR-0060 appendix §13: a product builds its own, which takes the
+//! product's (ADR-0060: a product builds its own, which takes the
 //! base's place in its image). `<run-spec.json>` runs one cell on the
 //! simulated lane its block names, against the system registered under that
 //! name; `batch <batch-spec.json>` is the batch process of a hosted lane

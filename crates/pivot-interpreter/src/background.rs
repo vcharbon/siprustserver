@@ -1,4 +1,4 @@
-//! **Background traffic** (`PCAP2TEST_PIVOT_V3.md` §5.1): the messages an actor
+//! **Background traffic**: the messages an actor
 //! answers outside the flow.
 //!
 //! A message matching a policy NEVER touches the flow cursor. It is answered per
@@ -66,6 +66,7 @@ impl Background {
     }
 
     /// The settle-time counter check: every stated bound, over every policy.
+    /// It is read whether or not the run settled in its budget.
     pub fn settle_failures(&self) -> Vec<Failure> {
         let mut out = Vec::new();
         for (index, policy) in self.policies.iter().enumerate() {

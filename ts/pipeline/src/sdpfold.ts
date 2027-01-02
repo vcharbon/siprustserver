@@ -1,6 +1,6 @@
 /**
  * The SDP session description read for its meaning, for the `sdp` compare
- * mode (§8.3): the reader of `v=` / `o=` / `m=` / `a=` lines the confrontation
+ * mode: the reader of `v=` / `o=` / `m=` / `a=` lines the confrontation
  * keys on, the twin of the Rust `sip_message::sdp_doc` walk. `./wire.ts` reads
  * SIP; this module reads SDP and nothing else.
  *

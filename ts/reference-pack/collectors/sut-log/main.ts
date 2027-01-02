@@ -9,8 +9,8 @@
  * end. It answers no verification.
  *
  * It needs no library: node runs it with its types stripped, it reads the
- * step's variables and `context.v1` itself, and answers in the lines of
- * ADR-0060 appendix §5 on stdout, so it starts in a few milliseconds.
+ * step's variables and `context.v1` itself, and answers in the lines
+ * `@sip/rig` `CollectorLines` states, on stdout, so it starts in a few milliseconds.
  */
 import * as fs from "node:fs"
 import * as path from "node:path"

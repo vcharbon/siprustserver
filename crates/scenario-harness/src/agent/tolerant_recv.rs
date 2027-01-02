@@ -106,7 +106,7 @@ impl Agent {
         loop {
             tokio::select! {
                 biased;
-                Some(pkt) = self.ep.recv() => Box::pin(self.sight_held_back(&pkt)).await,
+                Some(pkt) = self.ep.recv() => Box::pin(self.sight_held_back(pkt)).await,
                 () = &mut until => return Box::pin(self.sight_queued()).await,
             }
         }

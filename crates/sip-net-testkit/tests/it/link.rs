@@ -17,6 +17,7 @@ use sip_net::{Origin, PeerAt, Recipient, SendErrorKind, UdpEndpoint, UdpPacket};
 use sip_net_testkit::{Cutting, SimulatedStreams};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 pub(crate) const TRANSIT: Duration = Duration::from_millis(1);
 
@@ -105,13 +106,7 @@ pub(crate) fn proxy_to(
 ) -> Proxy {
     let workers: Vec<SocketAddr> = workers.iter().map(|worker| at(*worker)).collect();
     let (workers, told) = watch::channel(Arc::from(workers));
-    let opts = ProxyLinksOpts {
-        local: at(own),
-        outsides: both(),
-        workers: told,
-        limits,
-        clock: Clock::test_at(0),
-    };
+    let opts = ProxyLinksOpts { local: at(own), outsides: both(), workers: told, limits };
     let links = ProxyLinks::open(Arc::new(streams.clone()), opts);
     let [tcp, tls] = links.endpoints().try_into().ok().expect("two endpoints");
     Proxy { links, tcp, tls, _workers: workers }
@@ -149,6 +144,17 @@ async fn a_message_reaches_the_home_of_its_outside_address_in_the_name_of_its_pe
         }
         assert_eq!(proxy.links.counters().opened, 1, "one connection carries them all");
     }
+}
+
+/// A message of a link states when it came, however long it then waits.
+#[tokio::test(start_paused = true)]
+async fn a_message_of_a_link_states_the_instant_it_came() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let (proxy, worker) = linked(&streams).await;
+    let sent = Instant::now();
+    proxy.tcp.pass_on(&asks(4), at(WORKER), Origin::Nobody, None).await.expect("sends");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(received(&*worker.tcp).await.arrived, Some(sent + TRANSIT));
 }
 
 #[tokio::test(start_paused = true)]
@@ -457,7 +463,6 @@ async fn a_message_for_an_address_the_proxy_does_not_hold_went_nowhere() {
         outsides: vec![over(Transport::Tcp)],
         workers: told,
         limits: LinkLimits::DEFAULT,
-        clock: Clock::test_at(0),
     };
     let links = ProxyLinks::open(Arc::new(streams.clone()), opts);
     let tcp = links.endpoints().remove(0);
@@ -552,13 +557,7 @@ async fn a_proxy_links_to_every_worker_and_counts_those_it_cannot_reach() {
         kept.push(WorkerLinks::listen(Arc::new(streams.clone()), opts).await.expect("listens"));
     }
     let (_told, stated) = watch::channel(Arc::from(workers.clone()));
-    let opts = ProxyLinksOpts {
-        local: at(PROXY),
-        outsides: both(),
-        workers: stated,
-        limits: one,
-        clock: Clock::test_at(0),
-    };
+    let opts = ProxyLinksOpts { local: at(PROXY), outsides: both(), workers: stated, limits: one };
     let links = ProxyLinks::open(Arc::new(streams.clone()), opts);
     advance_settled(Duration::from_secs(1)).await;
     let linked: Vec<bool> = workers.iter().map(|worker| links.serves(*worker)).collect();

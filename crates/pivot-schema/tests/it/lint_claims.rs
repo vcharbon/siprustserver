@@ -1,4 +1,4 @@
-//! Lint of a document's claims (§10), on the base document of
+//! Lint of a document's claims, on the base document of
 //! [`super::lint`]: the record expectation stated as a `call-records` claim is
 //! the expectation, stated once and as a `{ count, checks }`.
 

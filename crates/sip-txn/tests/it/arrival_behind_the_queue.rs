@@ -2,17 +2,20 @@
 //! event states its datagram's arrival, and a 100 that leaves later states the
 //! whole delay since that arrival in its `Timestamp` (RFC 3261 §8.2.6.1). The
 //! transaction's timers run from its opening: a queued re-INVITE's 100 leaves
-//! at the §17.2.1 bound from there. A datagram with no arrival stamp ages
-//! nothing: it is taken as arriving when it is read.
+//! at the §17.2.1 bound from there. A datagram that states no arrival is
+//! taken as arriving when it is read.
 //!
 //! The datagram waits in the bound endpoint's own queue: the layer is spawned
 //! on it once the wait is over.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
-use sip_clock::Clock;
-use sip_message::{CustomParser, SipMessage};
-use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
+use async_trait::async_trait;
+use sip_message::CustomParser;
+use sip_net::{
+    BindUdpOpts, SendError, SignalingNetwork, UdpEndpoint, UdpEndpointCounters, UdpPacket,
+};
 use sip_net_testkit::SimulatedSignalingNetwork;
 use sip_txn::timers::TRYING_BOUND;
 use sip_txn::{
@@ -36,10 +39,45 @@ struct Queued {
     taken: Instant,
 }
 
-/// `request`, its arrival stamped on `clock`.
-async fn queued(request: &[u8], clock: Clock) -> Queued {
+/// An endpoint that dates nothing it receives.
+struct Undated(Box<dyn UdpEndpoint>);
+
+#[async_trait]
+impl UdpEndpoint for Undated {
+    async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
+        self.0.send_to(buf, dst).await
+    }
+    async fn recv(&self) -> Option<UdpPacket> {
+        self.0.recv().await.map(|packet| UdpPacket { arrived: None, ..packet })
+    }
+    fn try_recv(&self) -> Option<UdpPacket> {
+        self.0.try_recv().map(|packet| UdpPacket { arrived: None, ..packet })
+    }
+    fn local_addr(&self) -> SocketAddr {
+        self.0.local_addr()
+    }
+    fn queue_depth(&self) -> usize {
+        self.0.queue_depth()
+    }
+    fn queue_max(&self) -> usize {
+        self.0.queue_max()
+    }
+    fn counters(&self) -> UdpEndpointCounters {
+        self.0.counters()
+    }
+}
+
+async fn queued(request: &[u8]) -> Queued {
+    queued_on(request, |endpoint| endpoint).await
+}
+
+/// `request`, read by the layer on what `read_on` makes of the bound endpoint.
+async fn queued_on(
+    request: &[u8],
+    read_on: impl Fn(Box<dyn UdpEndpoint>) -> Box<dyn UdpEndpoint>,
+) -> Queued {
     let net = SimulatedSignalingNetwork::new(TRANSIT);
-    let opts = BindUdpOpts::new(addr(B2BUA), 64).with_clock(clock);
+    let opts = BindUdpOpts::new(addr(B2BUA), 64);
     let endpoint = net.bind_udp(opts).await.expect("bind the layer's endpoint");
     let peer = net.bind_udp(BindUdpOpts::new(addr(PEER), 64)).await.expect("bind the peer");
     peer.send_to(request, addr(B2BUA)).await.expect("inject");
@@ -48,7 +86,8 @@ async fn queued(request: &[u8], clock: Clock) -> Queued {
     elapse_ms(QUEUED).await;
     assert_eq!(endpoint.queue_depth(), 1, "the request waits in the queue");
     let config = TransactionConfig::new(Arc::new(IdGen::seeded(0xC0FFEE)));
-    let home = Home { endpoint, advertised: None, peers_over: None, realm: None };
+    let home =
+        Home { endpoint: read_on(endpoint), advertised: None, peers_over: None, realm: None };
     let (txn, events) = TransactionLayer::spawn_on(home, Arc::new(CustomParser::new()), config);
     Queued { txn, events, peer, arrival, taken: Instant::now() }
 }
@@ -61,69 +100,40 @@ impl Queued {
             other => panic!("the request's event: {other:?}"),
         }
     }
-
-    /// The `Timestamp` of each 100 the peer has received.
-    fn trying_timestamps(&self) -> Vec<String> {
-        std::iter::from_fn(|| self.peer.try_recv())
-            .filter_map(|p| match sip_message::SipParser::parse(&CustomParser::new(), &p.raw) {
-                Ok(SipMessage::Response(r)) if r.status() == 100 => Some(
-                    r.raw(sip_message::header::HeaderName::Timestamp).collect::<Vec<_>>().join(","),
-                ),
-                _ => None,
-            })
-            .collect()
-    }
-}
-
-/// An INVITE stating `Timestamp: 54.25`, in a dialog when `to_tag` names it.
-fn stamped_invite(call_id: &str, to_tag: Option<&str>) -> Vec<u8> {
-    String::from_utf8(inbound_request("INVITE", &format!("z9hG4bK-{call_id}"), call_id, to_tag))
-        .expect("utf-8")
-        .replace("Content-Length: 0", "Timestamp: 54.25\r\nContent-Length: 0")
-        .into_bytes()
-}
-
-/// `a` and `b` are the same instant, the stamp's millisecond aside.
-fn same_instant(a: Instant, b: Instant) -> bool {
-    a.max(b).duration_since(a.min(b)).as_millis() <= 1
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_invite_states_its_arrival_however_long_it_waited_in_the_queue() {
     let invite = stamped_invite("queued-invite", None);
-    let mut layer = queued(&invite, Clock::test_at(1_000_000)).await;
+    let mut layer = queued(&invite).await;
     let stated = layer.stated().await;
-    let early = layer.taken.duration_since(stated);
-    assert!(same_instant(stated, layer.arrival), "stated {early:?} before it was taken");
+    assert_eq!(stated, layer.arrival);
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_100_states_the_delay_since_the_arrival() {
     let invite = stamped_invite("queued-released", None);
-    let mut layer = queued(&invite, Clock::test_at(1_000_000)).await;
+    let mut layer = queued(&invite).await;
     let _ = layer.stated().await;
     assert!(layer.txn.release_trying(&request_of(&invite)).await.unwrap(), "the 100 leaves");
     elapse_ms(TRANSIT + 1).await;
-    assert_eq!(layer.trying_timestamps(), ["54.25 3.000"]);
+    assert_eq!(trying_timestamps(&*layer.peer), ["54.25 3.000"]);
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_queued_reinvites_100_leaves_at_the_bound_from_its_opening() {
     let reinvite = stamped_invite("queued-reinvite", Some("uas-tag"));
-    let mut layer = queued(&reinvite, Clock::test_at(1_000_000)).await;
+    let mut layer = queued(&reinvite).await;
     let _ = layer.stated().await;
     elapse_ms(TRANSIT + TRYING_BOUND - 10).await;
-    assert!(layer.trying_timestamps().is_empty(), "no 100 before the bound");
+    assert!(trying_timestamps(&*layer.peer).is_empty(), "no 100 before the bound");
     elapse_ms(20).await;
-    assert_eq!(layer.trying_timestamps(), ["54.25 3.200"], "the wait and the bound");
+    assert_eq!(trying_timestamps(&*layer.peer), ["54.25 3.200"], "the wait and the bound");
 }
 
-/// The endpoint's clock reads before the epoch as the datagram arrives, so
-/// its stamp is 0, and past it when the layer takes the datagram.
 #[tokio::test(start_paused = true)]
-async fn an_unstamped_request_is_taken_as_arriving_when_it_is_read() {
-    let invite = stamped_invite("queued-unstamped", None);
-    let mut layer = queued(&invite, Clock::test_at(-1_000)).await;
-    let stated = layer.stated().await;
-    assert!(same_instant(stated, layer.taken), "stated {:?} after", stated - layer.arrival);
+async fn an_undated_request_is_taken_as_arriving_when_it_is_read() {
+    let invite = stamped_invite("queued-undated", None);
+    let mut layer = queued_on(&invite, |endpoint| Box::new(Undated(endpoint))).await;
+    assert_eq!(layer.stated().await, layer.taken);
 }

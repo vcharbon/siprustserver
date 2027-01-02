@@ -1,7 +1,7 @@
 use crate::stack::tests::{calling, reliable, ringing, to_tag};
 use crate::stack::*;
 
-/// §6.1: each fork answers under its OWN early dialog, and two forks sharing
+/// Each fork answers under its OWN early dialog, and two forks sharing
 /// a To-tag would be one dialog to every peer.
 #[test]
 fn two_forks_of_one_leg_answer_under_the_tags_the_run_minted() {

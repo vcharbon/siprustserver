@@ -5,7 +5,8 @@
 //! another peer than its request went to dropped,
 //! a message under a muted Call-ID dropped (`budget_gate`),
 //! and the message handed to the server or the client side with the home it
-//! arrived on, a request with the instant its datagram arrived there.
+//! arrived on, a request with the instant its datagram arrived there: now, for one
+//! that states none.
 
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -18,8 +19,8 @@ use super::owner::Owner;
 
 impl Owner {
     pub(super) async fn handle_packet(&mut self, homes: &Homes, packet: UdpPacket, home: HomeId) {
-        let UdpPacket { raw, src, parsed, arrival_ms, .. } = packet;
-        let arrived = arrived_at(homes, home, arrival_ms);
+        let UdpPacket { raw, src, parsed, arrived, .. } = packet;
+        let arrived = arrived.unwrap_or_else(Instant::now);
         // The receive buffer is handed to the parser, not lent: the message's
         // `raw`/`body` then share it and no packet byte is copied.
         let parsed = match parsed {
@@ -56,14 +57,4 @@ impl Owner {
             }
         }
     }
-}
-
-/// The instant a datagram stamped `arrival_ms` arrived on `home`: now less its
-/// age on the clock that endpoint stamps arrivals on. Now, for one with no
-/// stamp.
-fn arrived_at(homes: &Homes, home: HomeId, arrival_ms: u64) -> Instant {
-    let now = Instant::now();
-    let served = homes.get(home);
-    let age = served.map(|s| s.endpoint().arrival_age(arrival_ms)).unwrap_or_default();
-    now.checked_sub(age).unwrap_or(now)
 }

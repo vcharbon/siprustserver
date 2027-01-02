@@ -1,5 +1,5 @@
 /**
- * Background claims over a capture (`PCAP2TEST_PIVOT_V3.md` §5.1): which
+ * Background claims over a capture: which
  * observations a stated background policy collapses out of flow synthesis.
  *
  * A policy an actor states does double duty. The assembled actor carries it, so
@@ -55,7 +55,7 @@ const requestMethod = (m: Flows.Msg): string | undefined =>
 
 /**
  * The `origLeg:msgIdx` coordinates background policies claim out of synthesis:
- * a claimed exchange collapses into its policy (§5.1) and synthesis drops it
+ * a claimed exchange collapses into its policy and synthesis drops it
  * before step ids, delays and repeat collapse exist.
  * `order` is the case's positions merged in capture order, `actors[p]` the
  * actor observing position `p`. Empty when no actor states a policy — the

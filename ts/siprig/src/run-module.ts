@@ -1,11 +1,11 @@
 /**
- * The session module that runs calls (ADR-0092 item 9): `lanes`, `load`, `run`
+ * The session module that runs calls (ADR-0092): `lanes`, `load`, `run`
  * and `compare` (`run-surface.ts`) over a pack's lanes, its hosting and its
  * way of writing a cell. What it runs is recorded in no store.
  */
 import { catalogLane, pacingOf } from "@sip/campaign-runner/lanes"
 import type { Cell } from "@sip/campaign-runner/cell"
-import { CaseSource, LaneCatalog, type LaneView } from "@sip/rig"
+import { CaseSource, Fields, Formats, LaneCatalog, type LaneView } from "@sip/rig"
 import type { OfferedPackage, SessionHost, SessionModule } from "@sip/session"
 import type { Declared } from "@sip/workspace/campaign-tags"
 import * as Duration from "effect/Duration"
@@ -33,6 +33,8 @@ export interface RunPack<C extends Cell, L extends LaneView.View, R> extends Lan
   readonly declared: Effect.Effect<Declared, string, R>
   /** The binary that checks a case's document. */
   readonly pivotSchema: Effect.Effect<string, Error, R>
+  /** The files its workspace writes beside the lanes and the manifests: its configuration file, its cases. */
+  readonly formats: ReadonlyArray<Formats.Format>
   readonly services: Layer.Layer<R | Services>
   /** The modules it offers to import by name; none where absent. */
   readonly imports?: ReadonlyArray<OfferedPackage>
@@ -138,6 +140,18 @@ const functionsOf = Effect.fn("RunModule.functionsOf")(function*<C extends Cell,
   return { ...functions }
 })
 
+/** The files `pack` and its workspace write, for `help`: a part's kinds are those of the lanes' catalog, none where it does not read. */
+const formatsOf = <C extends Cell, L extends LaneView.View, R>(pack: RunPack<C, L, R>) =>
+  Effect.gen(function*() {
+    const context = yield* Layer.build(pack.services)
+    const catalog = yield* Effect.orElseSucceed(Effect.provideContext(pack.catalog, context), () => undefined)
+    return [...Formats.OF_THE_RIG, ...pack.formats, ...[...(catalog?.rig.parts.values() ?? [])].map(Formats.ofPart)].map(({ fields, name, summary }) => ({
+      name,
+      summary,
+      declarations: () => Fields.textOf(fields())
+    }))
+  }).pipe(Effect.scoped)
+
 /** The module over `pack`, its examples on the lanes `on`. */
 export const sessionModuleOf = <C extends Cell, L extends LaneView.View, R>(
   pack: RunPack<C, L, R>,
@@ -152,6 +166,7 @@ export const sessionModuleOf = <C extends Cell, L extends LaneView.View, R>(
   },
   examples: RunExamples.examplesOn({ ...on, imports: pack.imports?.map(({ name }) => name) }),
   packages: offeredWith(pack.imports ?? []),
+  formats: formatsOf(pack),
   make: (host) => functionsOf(pack, host)
 })
 

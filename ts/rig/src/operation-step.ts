@@ -1,6 +1,6 @@
 /**
- * An operation as a step of a case's call (ADR-0060 appendix §7): an `inject`
- * node of the cell's pivot document (`PCAP2TEST_PIVOT_V3.md` §6.6) whose
+ * An operation as a step of a case's call (ADR-0060): an `inject`
+ * node of the cell's pivot document whose
  * action is `operation:<name>`, the capability a lane binding `<name>` in its
  * `[operations]` gives. Its `after` names the point of the call it injects
  * at; a step that waits on the node waits for the operation's `inject` to

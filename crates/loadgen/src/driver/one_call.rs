@@ -24,7 +24,7 @@ pub struct OneCall {
     pub losses: LossViews,
 }
 
-/// One call's loss facts as its two providers state them (ADR-0071 §4).
+/// One call's loss facts as its two providers state them (ADR-0071).
 #[derive(Debug, Clone, Default)]
 pub struct LossViews {
     /// As the call's loss-fact store states them.

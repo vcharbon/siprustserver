@@ -1,4 +1,4 @@
-//! The `deviations` block held to the flow it applies to (§11).
+//! The `deviations` block held to the flow it applies to.
 
 use std::collections::BTreeMap;
 
@@ -7,7 +7,7 @@ use pivot_schema::placement::Leg;
 use super::{Compiler, PlanError};
 
 impl Compiler {
-    /// Deviation targets and payloads (§11). `kind` stays open — an unknown kind
+    /// Deviation targets and payloads. `kind` stays open — an unknown kind
     /// COMPILES, so lint and the run bundle can name it; executing one is what
     /// [`crate::deviation`] refuses.
     pub(super) fn check_deviations(&mut self, legs: &BTreeMap<String, Leg>) {

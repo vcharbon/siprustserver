@@ -2,7 +2,8 @@
  * The steps of a call on a `CallFlow` of `@sip/basic-case`: dial, ring, answer, offer again, hang
  * up, with the session descriptions the parties send. Leg `A` is the caller's, toward the system;
  * leg `B` the called party's, from it. Each arrival of a description is checked for the lines the
- * system must relay (RFC 3264, RFC 4566). `cellOf` makes the case. A lane rewrites each
+ * system must relay (RFC 3264, RFC 4566). `cellOf` makes the case, which claims the one call
+ * record the system writes of it. A case says who speaks when as {@link Talk}s. A lane rewrites each
  * description's connection address and media port to the party's own, so the addresses here are RFC
  * 5737 documentation ones.
  */

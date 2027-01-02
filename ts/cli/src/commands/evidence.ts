@@ -55,6 +55,7 @@ import * as Effect from "effect/Effect"
 import { Command, Flag } from "effect/unstable/cli"
 import type { CliFacts } from "../facts.js"
 import { triageFlags, type TriageInput } from "../flags.js"
+import { wrapped } from "../help.js"
 import { cutAndReplayOptionsOf, USAGE_TAIL } from "../options.js"
 import * as Refusals from "../refusals.js"
 import { exit } from "../runner.js"
@@ -168,5 +169,13 @@ const main = Effect.fn("Evidence.main")(function*(facts: CliFacts, input: Input)
 
 export const command = (facts: CliFacts) =>
   Command.make("evidence", flags(facts), (input) => main(facts, input).pipe(Effect.flatMap(exit))).pipe(
-    Command.withDescription(`Cut then replay, for a session that wants both\n\n${facts.frontDoors}`)
+    Command.withDescription(
+      `Cut then replay, for a session that wants both\n\n${
+        wrapped(
+          "A named capture is cut again only where its cut is stale or missing, or under --force-recut; a new cut " +
+            "keeps every case id. --known, --standing and --all cut. The closing lines, the run's files and the exit " +
+            `codes are the replay's: ${facts.invocation("replay")} --help.`
+        )
+      }\n\n${facts.frontDoors}`
+    )
   )

@@ -1,6 +1,5 @@
 /**
- * The case the reference capture records (`README.md`, "The reference
- * capture"): Alice calls Bob, whose side forks the INVITE. Each fork rings
+ * The case the reference capture records: Alice calls Bob, whose side forks the INVITE. Each fork rings
  * reliably (RFC 3262: a 18x requiring `100rel`, its own RSeq, PRACKed and the
  * PRACK answered 200) on an early dialog of its own To-tag; the first fork
  * answers, the system ACKs it, and the second fork's early dialog ends with the

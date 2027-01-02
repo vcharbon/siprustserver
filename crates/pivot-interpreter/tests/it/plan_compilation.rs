@@ -82,7 +82,7 @@ fn a_compiled_plan_indexes_every_step_leg_and_actor() {
     assert_eq!(orders, (0..flow_steps).collect::<Vec<_>>());
 }
 
-/// Each call's DIAL, which is where a per-call lane directive lands (§4.3).
+/// Each call's DIAL, which is where a per-call lane directive lands.
 ///
 /// A two-call document has two of them, one per caller leg, and neither is the
 /// other's: that is the whole point of keying a directive by call id.
@@ -182,7 +182,7 @@ fn an_overlap_holds_only_between_neighbours_on_one_leg() {
     );
 }
 
-/// An `overlap` is a backwards reference like every other (§6.2).
+/// An `overlap` is a backwards reference like every other.
 #[test]
 fn an_overlap_naming_a_step_that_has_not_run_is_refused() {
     let forward = format!(
@@ -412,7 +412,7 @@ fn a_deviation_missing_its_payload_or_naming_a_scripted_step_is_refused() {
     );
 }
 
-/// §11: a `verbatim-emission` on a transaction-derived step COMPILES. An
+/// A `verbatim-emission` on a transaction-derived step COMPILES. An
 /// automatic step stores what any step stores, so there is a block to
 /// preserve.
 #[test]
@@ -486,7 +486,7 @@ fn every_refusal_is_collected_rather_than_stopping_at_the_first() {
     assert!(found.iter().any(|e| matches!(e, PlanError::BothMethodAndStatus { .. })));
 }
 
-/// §11.1: an `rfc_violations` entry that lands on no step, or names an emitter
+/// An `rfc_violations` entry that lands on no step, or names an emitter
 /// the document does not declare, is refused by site — a violation nothing can
 /// be attributed to gates nothing and points nowhere.
 #[test]
@@ -535,7 +535,7 @@ fn an_rfc_violation_that_anchors_nowhere_or_names_no_emitter_is_refused() {
     }
 }
 
-/// §11.1: a `relays` with no scripted party's entry of the same rule on the
+/// A `relays` with no scripted party's entry of the same rule on the
 /// step it names, or one on the same leg or later, is refused by site with
 /// its reason; carrying on an earlier entry on the other leg it compiles.
 #[test]
@@ -591,10 +591,9 @@ fn an_unknown_rfc_violation_rule_does_not_even_parse() {
     assert!(serde_json::from_str::<pivot_schema::violation::RfcViolation>(text).is_err());
 }
 
-// ── reliable provisionals and early dialogs (RFC 3262 §3, §6.1) ──────────────
+// ── reliable provisionals and early dialogs (RFC 3262 §3) ──────────────
 
-/// §6.1 states one thing about `early`: the dialog a UAS-simulated fork ANSWERS
-/// under. A request answers nothing, so a request `send` carrying one is refused
+/// `early` on a send is the dialog a UAS-simulated fork ANSWERS under. A request answers nothing, so a request `send` carrying one is refused
 /// rather than read as some other kind of scoping.
 #[test]
 fn an_early_dialog_on_a_request_send_is_refused_by_name() {
@@ -607,7 +606,7 @@ fn an_early_dialog_on_a_request_send_is_refused_by_name() {
     );
 }
 
-/// The OBSERVED reading of §6.1: a response expect naming a fork establishes
+/// The OBSERVED reading of `early`: a response expect naming a fork establishes
 /// it — the peer mints the To-tag and the run learns it from the first arrival
 /// — so two ids on a caller leg's two provisionals compile.
 #[test]

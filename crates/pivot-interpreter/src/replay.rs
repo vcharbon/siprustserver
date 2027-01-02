@@ -4,8 +4,8 @@
 //! here — compile the document, arm the bundle writer BEFORE the run body,
 //! drive the executor, hand the writer the verdict, commit the bundle — so no
 //! caller can ship a bundle claiming `RunUnwound` by sequencing it wrong.
-//! What the caller still owns is lane knowledge (`PCAP2TEST_PIVOT_V3.md`
-//! §4.3): the identity bindings, the URI composer, the bound agents, and the
+//! What the caller still owns is lane knowledge:
+//! the identity bindings, the URI composer, the bound agents, and the
 //! run configuration.
 
 use std::io;

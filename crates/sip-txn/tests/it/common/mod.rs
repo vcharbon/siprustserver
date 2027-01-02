@@ -25,7 +25,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use sip_message::header::SentBy;
+use sip_message::header::{HeaderName, SentBy};
 use sip_message::{CustomParser, SipMessage, SipParser, SipRequest};
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
@@ -234,6 +234,26 @@ pub fn inbound_request(method: &str, branch: &str, call_id: &str, to_tag: Option
          Content-Length: 0\r\n\r\n"
     )
     .into_bytes()
+}
+
+/// An INVITE stating `Timestamp: 54.25`, in a dialog when `to_tag` names it.
+pub fn stamped_invite(call_id: &str, to_tag: Option<&str>) -> Vec<u8> {
+    String::from_utf8(inbound_request("INVITE", &format!("z9hG4bK-{call_id}"), call_id, to_tag))
+        .expect("utf-8")
+        .replace("Content-Length: 0", "Timestamp: 54.25\r\nContent-Length: 0")
+        .into_bytes()
+}
+
+/// The `Timestamp` of each 100 `peer` has received.
+pub fn trying_timestamps(peer: &dyn UdpEndpoint) -> Vec<String> {
+    std::iter::from_fn(|| peer.try_recv())
+        .filter_map(|p| match CustomParser::new().parse(&p.raw) {
+            Ok(SipMessage::Response(r)) if r.status() == 100 => {
+                Some(r.raw(HeaderName::Timestamp).collect::<Vec<_>>().join(","))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The key a test layer's keepalive lane verifies probes with.

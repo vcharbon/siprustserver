@@ -1,5 +1,5 @@
 /**
- * The pivot v3 document (`PCAP2TEST_PIVOT_V3.md` §2), mirroring
+ * The pivot v3 document, mirroring
  * `pivot_schema::document`: the top level and the budgets stated once.
  *
  * Design rule, and the one that decides every field: **smart compiler, dumb
@@ -52,9 +52,9 @@ export const PivotV3 = Schema.Struct({
   deviations: Schema.optionalKey(Schema.Array(Deviation)),
   rfc_violations: Schema.optionalKey(Schema.Array(RfcViolation)),
   postconditions: Schema.optionalKey(Postconditions),
-  /** The shape of each RTP stream the capture showed on a leg (§12). Nothing reads it yet. */
+  /** The media a lane that replays it plays and judges: the streams the capture showed, or an authored case's. */
   media: Schema.optionalKey(CaseMedia),
-  /** What an authored case puts between its parties' media and the system (§12.3). */
+  /** What an authored case puts between its parties' media and the system. */
   paths: Schema.optionalKey(Schema.Array(CasePath)),
   timing: Timing
 })
@@ -67,7 +67,7 @@ export const encodePivot = Schema.encodeUnknownSync(PivotV3, STRICT)
 /** Parse a pivot document from its text. */
 export const parsePivot = (text: string) => Effect.suspend(() => decodePivot(JSON.parse(text) as unknown))
 
-/** Serialize canonically (§2.1): keys sorted, two-space indent, one trailing newline. */
+/** Serialize canonically: keys sorted, two-space indent, one trailing newline. */
 export const emitPivot = (pivot: PivotV3): string => format(encodePivot(pivot))
 
 /** Whether the document declares the version this contract models. */

@@ -1,4 +1,4 @@
-//! `pivot-lint` (`PCAP2TEST_PIVOT_V3.md` §13): the semantic rules a JSON Schema
+//! `pivot-lint`: the semantic rules a JSON Schema
 //! cannot state.
 //!
 //! The schema decides what a document may CONTAIN; lint decides whether what it
@@ -58,6 +58,7 @@ pub enum Severity {
 pub struct Diagnostic {
     /// Stable rule id, `group/rule`.
     pub rule: &'static str,
+    /// Whether it refuses the document.
     pub severity: Severity,
     /// Where, keyed by the human-facing id.
     pub path: String,
@@ -70,6 +71,7 @@ pub struct Diagnostic {
 /// Everything lint found in one document.
 #[derive(Debug, Default, Serialize)]
 pub struct Report {
+    /// The findings, in the order the rules met them.
     pub diagnostics: Vec<Diagnostic>,
 }
 

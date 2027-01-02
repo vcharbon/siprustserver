@@ -56,6 +56,7 @@ pub struct WorkerLinksOpts {
 
 struct Shared {
     local: SocketAddr,
+    clock: Clock,
     may_be_proxy: MayBeProxy,
     doors: Vec<Vec<SocketAddr>>,
     end: End,
@@ -104,9 +105,10 @@ impl WorkerLinks {
         let listener = streams.listen(opts.local).await?;
         let shared = Arc::new(Shared {
             local: listener.local_addr(),
+            clock: opts.clock,
             may_be_proxy: opts.may_be_proxy,
             doors: opts.doors,
-            end: End::new(&opts.outsides, opts.limits, opts.clock),
+            end: End::new(&opts.outsides, opts.limits),
             serials: AtomicU32::new(1),
             keys: PeerKeys::default(),
             named: Mutex::default(),
@@ -260,7 +262,7 @@ impl Shared {
             key
         });
         let connection = Some(ConnectionId::of_peer(u64::from(line.serial), key));
-        let packet = UdpPacket::unparsed(message, line.far, 0);
+        let packet = UdpPacket::unparsed(message, line.far, None);
         let unreached = came.unreached;
         let packet =
             UdpPacket { connection, peer: came.peer, zone: came.zone, unreached, ..packet };
@@ -288,7 +290,7 @@ impl Shared {
     /// The time, on this worker's clock, `ago` from now.
     fn before(&self, ago: Duration) -> i64 {
         let ago = i64::try_from(ago.as_millis()).unwrap_or(i64::MAX);
-        self.end.clock.now_ms().saturating_sub(ago)
+        self.clock.now_ms().saturating_sub(ago)
     }
 
     /// The proxy of `line` says, by `said`, that a connection opened at `outside`, `ago`.
@@ -341,10 +343,6 @@ impl Way for Own {
         let asking = |line: &Line| word::asks_for_no_more(outside, ends(line), line.serial);
         shared.end.ask_for_no_more(asking).await;
         true
-    }
-
-    fn clock(&self) -> &Clock {
-        &self.shared.end.clock
     }
 
     fn send(

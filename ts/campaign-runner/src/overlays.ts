@@ -1,6 +1,6 @@
 /**
  * A run's partial overlays: what a pack states of one cell's run overlay
- * (`PCAP2TEST_PIVOT_V3.md` §4.3) beyond what the runner compiles from the
+ * beyond what the runner compiles from the
  * lane, as data. A run naming a directory reads `<dir>/<lane>/<cell id>.json`
  * for each cell it places on a lane (the lane in its short form), and a cell
  * with no such file runs with the compiled overlay alone. A file is a JSON

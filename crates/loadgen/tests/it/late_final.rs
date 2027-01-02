@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use loadgen::{CallRouting, Correlation, EndpointSpec, MuxCore, Role};
-use sip_clock::Clock;
 use sip_message::sniff::{
     call_id, cseq_value, header_value, header_values, request_uri, via_branch,
 };
@@ -52,7 +51,6 @@ async fn setup() -> (Arc<SimulatedSignalingNetwork>, Arc<MuxCore>, Box<dyn UdpEn
         64,
         8,
         RECV,
-        Clock::test_at(0),
     )
     .await
     .unwrap();

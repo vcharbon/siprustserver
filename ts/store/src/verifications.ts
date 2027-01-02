@@ -1,6 +1,6 @@
 /**
  * The VERIFICATION LINES of a cell, a batch and a job (`@sip/contracts`
- * `Verification`, ADR-0060 appendix §8), as the `verifications` table holds
+ * `Verification`, ADR-0060), as the `verifications` table holds
  * them: each holder's lines in the order written, a write replacing every
  * line the holder held. A cell's lines go with its case result (`runs.ts`
  * writes them beside it), a batch's with its `batches` row, a job's with its

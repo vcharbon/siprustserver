@@ -58,7 +58,7 @@ const ended = Effect.fn("SessionGroup.ended")(function*<R>(running: Effect.Effec
   yield* gone.pipe(Effect.timeoutOption(ENDS))
 })
 
-/** Ends every process that the session of `directory` started and that still runs in its group. */
+/** Ends every process that the session of `directory` started and that still runs in its group. A job leads a group of its own and goes on. */
 export const endStarted = (directory: string) => ended(started(directory))
 
 /** Ends the session of `directory`, its supervisor and all it started. */

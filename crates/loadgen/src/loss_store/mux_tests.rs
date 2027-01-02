@@ -45,7 +45,6 @@ async fn each_drop_of_a_send_and_its_resend_is_noted_and_recorded() {
         64,
         4,
         Duration::from_secs(5),
-        Clock::test_at(0),
     )
     .await
     .unwrap();
@@ -123,7 +122,6 @@ async fn a_drop_is_noted_after_the_responses_delivered_before_it() {
         64,
         4,
         Duration::from_secs(5),
-        Clock::test_at(0),
     )
     .await
     .unwrap();

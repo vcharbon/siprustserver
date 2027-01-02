@@ -1,4 +1,8 @@
-/** The kit's wrapper over a workspace that is a part of a git repository: what `up` mounts for git, and what it says where it mounts nothing. */
+/**
+ * The kit's wrapper over a workspace that is a part of a git repository: what `up` mounts for git,
+ * and what it says where it mounts nothing; and the verbs its `--help` ends with, which the image
+ * lists for itself (`siprig-in verbs`).
+ */
 import { execFileSync, spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
@@ -36,6 +40,15 @@ const project = (): readonly [string, string] => {
   const top = kept(checkout("main", { "src/app.c": "", "sip-tests/rig.toml": "" }))
   return [top, path.join(top, "sip-tests")]
 }
+
+/** `sample --help`: its exit status, and what it prints after its own text. */
+const verbsHelped = () => {
+  const out = spawnSync(wrapper, ["--help"], { encoding: "utf8", env: { ...process.env, SIPRIG_IMAGE: "", PATH: `${docker.bin}:${process.env["PATH"] ?? ""}` } })
+  expect(out.stdout, out.stderr).toContain("sample init [--mcp] <dir>")
+  return { status: out.status, verbs: out.stdout.slice(out.stdout.lastIndexOf("\n\n") + 2) }
+}
+
+const LISTED = "The pack's verbs:\n  campaign <flags>…  a run\n  silent\n"
 
 const NOT_MOUNTED = "an agent cannot commit"
 
@@ -100,4 +113,54 @@ it("asks for the real path of a workspace named through a link, which git needs"
   const refused = sample(link, "up", "--repository")
   expect(refused.status).toBe(1)
   expect(refused.text).toContain(`\`sample -w ${workspace} up --repository\``)
+})
+
+it("ends --help with the verbs its image lists, or why it lists none, and exits 0", () => {
+  expect(verbsHelped()).toEqual({ status: 0, verbs: "sample-rig:t1 does not list its verbs.\n" })
+  docker.lists(LISTED)
+  expect(verbsHelped()).toEqual({ status: 0, verbs: LISTED })
+  docker.unloaded()
+  expect(verbsHelped()).toEqual({ status: 0, verbs: "The verbs of sample-rig:t1 are listed here once it is loaded.\n" })
+})
+
+it("refuses a line its help does not know with exit 2, naming what it does not know", () => {
+  const [, workspace] = project()
+  for (const [line, named] of [
+    ["--bogus up", "--bogus"],
+    ["up --bogus", "--bogus"],
+    ["init --bogus", "--bogus"],
+    ["down --force --bogus", "--bogus"],
+    ["restart --bogus", "--bogus"],
+    ["status --bogus", "--bogus"],
+    ["logs bogus", "bogus"],
+    ["upgrade-pg --bogus", "--bogus"],
+    ["load", "image tarball"]
+  ] as const) {
+    const refused = sample(workspace, ...line.split(" "))
+    expect(refused.status, line).toBe(2)
+    expect(refused.text, line).toContain(named)
+  }
+})
+
+it("refuses a verb its image does not list with exit 2, and one it lists, or may have, for want of a container with 1", () => {
+  const [, workspace] = project()
+  expect(sample(workspace, "bogus")).toMatchObject({ status: 1, text: expect.stringContaining("is not running") })
+  docker.lists(LISTED)
+  expect(sample(workspace, "bogus")).toMatchObject({ status: 2, text: expect.stringContaining("bogus is no verb of sample-rig:t1") })
+  expect(sample(workspace, "silent")).toMatchObject({ status: 1, text: expect.stringContaining("is not running") })
+})
+
+it("lists the pack's verbs by the forms their commands state, and the base's that none of them replaces", () => {
+  const base = path.join(KIT_DIR, "image/bin")
+  const pack = kept(tree({
+    "siprig-campaign": { script: "#!/bin/sh\n# A campaign.\n#\n#   campaign <flags>…  a run\n#   campaign check     no call\nset -eu\n#   campaign late\n" },
+    "siprig-busy": { script: "#!/bin/sh\n" },
+    "siprig-silent": { script: "#!/bin/sh\nexit 0\n" }
+  }))
+  const listed = spawnSync(path.join(base, "siprig-in"), ["verbs"], { encoding: "utf8", env: { ...process.env, PATH: `${pack}:${base}:${process.env["PATH"] ?? ""}` } })
+  expect(listed.status, listed.stderr).toBe(0)
+  const [ours, theirs] = listed.stdout.split("The base image's verbs:\n")
+  expect(ours).toBe("The pack's verbs:\n  campaign <flags>…  a run\n  campaign check     no call\n  silent\n")
+  expect(theirs).toMatch(/^ {2}replay --lane <lane> /m)
+  expect(theirs).not.toMatch(/^ {2}(campaign|in|site|store|workspace|busy)\b/m)
 })

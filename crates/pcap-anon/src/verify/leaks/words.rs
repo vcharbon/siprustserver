@@ -4,7 +4,7 @@
 //! `P-Access-Network-Info` behind its access type and the quoted strings of a
 //! vendor header — in the message head, a sipfrag body and a MIME part's
 //! entity headers alike — the value of every SDP attribute the media stack
-//! does not define, the data of a control document, the words of letters of
+//! does not define (what the other lines name is `media`'s to read), the data of a control document, the words of letters of
 //! a digit-run part its row's vocabulary does not list, the whole content of
 //! a part the anonymiser does not understand, and every byte of a multipart
 //! body outside its parts and its delimiter lines; a URI among them is
@@ -22,6 +22,7 @@ use crate::identities::BodyTypes;
 use crate::reading::Reading;
 
 use crate::rewrite::fields::MEDIA_ATTRIBUTES;
+use crate::rewrite::media_names::registered_value;
 
 /// Headers whose values are protocol vocabulary, never free text.
 const VOCABULARY_HEADERS: &[&str] = &[
@@ -77,7 +78,8 @@ fn part_text(media: &str, content: &[u8], types: &BodyTypes, out: &mut Vec<Strin
     if media == "application/sdp" {
         for attr in attributes(content) {
             if !MEDIA_ATTRIBUTES.contains(&attr.name.to_ascii_lowercase().as_str()) {
-                out.extend(attr.value.filter(|v| !is_uri(v)));
+                let stated = |v: &String| !is_uri(v) && !registered_value(&attr.name, v);
+                out.extend(attr.value.filter(stated));
             }
         }
     } else if media == "message/sipfrag" {

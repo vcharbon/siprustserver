@@ -6,7 +6,8 @@
  * the rig path over the pack `SIPRIG_PACK` names and the workspace, and the
  * campaign tags its `rig.toml` declares.
  */
-import { RigPath } from "@sip/rig"
+import { BasicCase } from "@sip/basic-case"
+import { Formats, RigPath } from "@sip/rig"
 import { ConfigFile, Layout, WorkspaceEnv, type WorkspacePack } from "@sip/workspace"
 import * as CampaignTags from "@sip/workspace/campaign-tags"
 import * as Effect from "effect/Effect"
@@ -35,11 +36,21 @@ export const PACK: WorkspacePack.WorkspacePack<never> = {
   sitePort: 5175
 }
 
-/** `[cut]`: how the cut joins a call's legs, `call_id_derivation` as the base generator's `--call-id-derivation`. */
-const Cut = Schema.Struct({ call_id_derivation: Schema.optionalKey(Schema.Literals(["none", "counter-prefix"])) })
+const Cut = Schema.Struct({
+  call_id_derivation: Schema.optionalKey(Schema.Literals(["none", "counter-prefix"])).annotateKey({
+    description: "How the system under test derives the Call-ID of a leg it dials, which joins a captured call's legs: none, or counter-prefix, `<n>-<base>`.",
+    default: "none"
+  })
+})
 
 /** `rig.toml` read with the generic sections and the base's `[cut]`. */
-export const RigToml = ConfigFile.make(PACK, { fields: { cut: Schema.optionalKey(Cut) }, campaignFields: {}, check: () => undefined })
+export const RigToml = ConfigFile.make(PACK, { fields: { cut: Schema.optionalKey(Cut).annotateKey({ description: "How a capture is cut into cases." }) }, campaignFields: {}, check: () => undefined })
+
+/** What a workspace writes beside its lanes and its plug-ins: `rig.toml`, and the cases of the base's form. */
+export const FORMATS: ReadonlyArray<Formats.Format> = [
+  Formats.of(PACK.configFile, RigToml.Form),
+  Formats.of("@sip/basic-case", BasicCase)
+]
 
 export const { configOf, apply } = WorkspaceEnv.make(PACK, RigToml.decodeText)
 

@@ -1417,7 +1417,7 @@ export interface LaunchTag {
   readonly allowed: boolean
 }
 
-/** The collection levels a start may name (ADR-0060 appendix §10), and the one a start naming none takes. */
+/** The collection levels a start may name (ADR-0060), and the one a start naming none takes. */
 export interface LaunchCollection {
   readonly default: string
   readonly levels: readonly string[]

@@ -1,4 +1,4 @@
-//! `media` (§12): every stream names a declared leg, its start a step of
+//! `media`: every stream names a declared leg, its start a step of
 //! that leg (any step, where no capture placed it), on a captured case its
 //! `observed` a call group the case was cut from, and its talkspurts and
 //! payload types lie within its span.

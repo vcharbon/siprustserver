@@ -18,7 +18,7 @@ pub enum StepKind {
     Expect {
         /// Whether the stored content is matched or merely recorded.
         check: CheckMode,
-        /// Tolerated absence (§6.5).
+        /// Tolerated absence.
         optional: bool,
     },
 }
@@ -34,7 +34,7 @@ pub struct CompiledStep {
     pub checks: Vec<Check>,
     pub early: Option<String>,
     pub overlap: Option<String>,
-    /// A send's awaited lane event (§6.7g); `None` on every expect.
+    /// A send's awaited lane event; `None` on every expect.
     pub awaits: Option<String>,
     pub msg: MsgSpec,
     pub delay: Delay,
@@ -68,7 +68,7 @@ impl CompiledStep {
         matches!(self.kind, StepKind::Expect { .. })
     }
 
-    /// A tolerated absence: an `optional` expect (§6.5).
+    /// A tolerated absence: an `optional` expect.
     pub fn optional_expect(&self) -> bool {
         matches!(self.kind, StepKind::Expect { optional: true, .. })
     }

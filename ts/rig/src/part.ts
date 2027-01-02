@@ -1,5 +1,5 @@
 /**
- * A part (ADR-0060 appendix §11): a file `targets/<kind>/<name>.toml` several
+ * A part (ADR-0060): a file `targets/<kind>/<name>.toml` several
  * lanes may name, valid against the JSON Schema `parts/<kind>.schema.json` of
  * the rig path. The schema is written in the Draft 2020-12 subset Effect's
  * importer translates (`json-schema-subset.ts`): a keyword outside it, or a

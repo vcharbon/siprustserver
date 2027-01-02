@@ -58,7 +58,7 @@ pub async fn run(cfg: ProxyConfig, outside: OutsideFaces) -> Result<i32, String>
     outside.check(&*registry).map_err(|wrong| refusal(&wrong))?;
     let closing = outside.closing_within(cfg.drain_grace).map_err(|wrong| refusal(&[wrong]))?;
     let Sockets { metrics: metrics_listener, shards, probe: probe_ep, notice: notice_ep } =
-        bind_sockets(&cfg, &clock, &metrics, &registry).await?;
+        bind_sockets(&cfg, &metrics, &registry).await?;
 
     let hmac = Arc::new(cookie_key(&cfg)?);
     let observer = Arc::new(WorkerLoadObserver::new(cfg.observer));

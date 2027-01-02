@@ -1,4 +1,4 @@
-//! The `calls` block (`PCAP2TEST_PIVOT_V3.md` §4): one entry per call the
+//! The `calls` block: one entry per call the
 //! document plays, each owning its attempt chain and the routing configuration
 //! detected for it.
 //!
@@ -295,7 +295,12 @@ pub enum Role {
     /// The call's originator.
     Caller,
     /// The attempt at `(branch, position)` of the call's chain.
-    Called { branch: u32, position: u32 },
+    Called {
+        /// The attempt's parallel branch.
+        branch: u32,
+        /// Its place in the branch's chain.
+        position: u32,
+    },
 }
 
 impl Position {

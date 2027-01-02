@@ -2,43 +2,7 @@
  * The COMPARE REPORT, `sip.compare/1`: two run sets compared as one JSON
  * object per call, jq-first. This package owns the format; the JSON Schema
  * published beside it (`schemas/compare-report.schema.json`) is generated from
- * {@link CompareReport} and checked against it by the package's tests.
- *
- *   { schema_version, headline, code, compared, unexplained,
- *     before, after:  { selector, runs, cells, lanes[], envs[], branches[],
- *                       components[{ name, shas[] }], laneHashes[],
- *                       sweeps[{ id, universe, selection, captures }] },
- *     counts:         { "<class>": { sameDocument, documentChanged } },
- *     onlyBefore, onlyAfter: { captures, count, calls[] },
- *     calls[]: { alias, capture, caseId, class, document, code, lane,
- *                before, after: { run, lane, env, branch, code[{ name, sha }],
- *                                 verdict, passed, repeats { runs, passed },
- *                                 skipped, failedStep,
- *                                 mainError, bless, accepted, knownBugs[] | null,
- *                                 ladder[] | null, links { study, text } },
- *                ref: ladder[] | null,
- *                delta: { firstDifference: { line, before, after } | null,
- *                         differingLines } | null } }
- *
- * Only the calls BOTH sides ran are compared; `onlyBefore`/`onlyAfter` count
- * the captures the other side never ran and, within the captures both ran, the
- * calls one side alone holds (`capture/case`, the first few). `class` is one of
- * {@link MOVE_CLASSES}; `calls` holds the calls that moved, or every compared
- * call where the producer was asked for all. A ladder is the text renderer's
- * own lines; null where the bundle was reaped, the store holds no document, or
- * the call is past the producer's ladder budget. `delta` compares the two
- * replay ladders once what each run minted is normalised (`@sip/pipeline`
- * `ladder-delta.ts`): the first event they part at (`m<line>`) and how many
- * lines differ; it is information on the call, never a class, and null where
- * either ladder is. `knownBugs` is null where the
- * bundle is gone. `code`, `document` and `lane` say whether the two cells ran
- * the same code (tree fingerprints, component by component), the same case
- * document and the same lane behaviour; a verdict flip with all three the same
- * is `unexplained`: nothing but the harness explains it. A call takes the
- * first class of {@link MOVE_CLASSES} order that applies, `unstable` coming
- * last but `unchanged`: a call whose verdict, failure and bless class held but
- * whose repeats within one side (runs on the same known code, document and
- * lane) disagree. It counts as unexplained too.
+ * {@link CompareReport}, whose annotations say what each field means.
  */
 import * as Schema from "effect/Schema"
 import { MainError } from "./main-error.js"
@@ -46,20 +10,29 @@ import { MainError } from "./main-error.js"
 /** The version every document of this format carries; a change of shape is a new version. */
 export const SCHEMA_VERSION = "sip.compare/1"
 
-/** Whether two cells ran the same code; `unknown` wherever a fingerprint is missing. */
-export const CodeReading = Schema.Literals(["same", "different", "unknown"])
+export const CodeReading = Schema.Literals(["same", "different", "unknown"]).annotate({
+  description: "Whether the two sides ran the same code, by the fingerprint of each component's tree; `unknown` " +
+    "where one was not recorded."
+})
 export type CodeReading = typeof CodeReading.Type
 
-/** Whether two cells ran on one lane behaviour; `unknown` where either lane hash is. */
-export const LaneReading = Schema.Literals(["same", "different", "unknown"])
+export const LaneReading = Schema.Literals(["same", "different", "unknown"]).annotate({
+  description: "Whether the two sides ran on the same lane behaviour, by its hash; `unknown` where one was not " +
+    "recorded."
+})
 export type LaneReading = typeof LaneReading.Type
 
-/** Whether two cells ran one case document. */
-export const DocumentReading = Schema.Literals(["same", "changed", "unknown"])
+export const DocumentReading = Schema.Literals(["same", "changed", "unknown"]).annotate({
+  description: "Whether the two sides ran the same case document: `changed` is a new cut or an edit, and explains " +
+    "a move by itself."
+})
 export type DocumentReading = typeof DocumentReading.Type
 
-/** What a cell's confrontation records needed; `unmeasured` where none was recorded. */
-export const BlessClass = Schema.Literals(["clean", "known-bug", "unlisted", "unknown", "unmeasured"])
+export const BlessClass = Schema.Literals(["clean", "known-bug", "unlisted", "unknown", "unmeasured"]).annotate({
+  description: "The worst class among the cell's differences from the capture: `unknown` no rule names one, " +
+    "`unlisted` no list of the lane classes one, `known-bug` one is tolerated against a ticket, `clean` " +
+    "none of these; `unmeasured` where none was recorded."
+})
 export type BlessClass = typeof BlessClass.Type
 
 /** The classes a compared call takes, in the order a report lists them. */
@@ -75,162 +48,181 @@ export const MOVE_CLASSES = [
   "unchanged"
 ] as const
 
-export const MoveClass = Schema.Literals(MOVE_CLASSES)
+export const MoveClass = Schema.Literals(MOVE_CLASSES).annotate({
+  description: "What happened to the call, the first that applies in this order: skipped on one side only " +
+    "(`ran→skipped`, `skipped→ran`); the cell's pass changed (`green→red`, `red→green`); red on both " +
+    "for another failure (`red→red-moved`); `clean→known-bug`, `known-bug→clean`; `unstable`, nothing " +
+    "of that, but its repeats on one side disagree; `unchanged`."
+})
 export type MoveClass = typeof MoveClass.Type
 
-/** A sweep a side's runs belong to, with the population it stated. */
 export const SideSweep = Schema.Struct({
-  id: Schema.Int,
-  universe: Schema.String,
-  /** The predicates the sweep was opened with; null for a sweep recorded before they were. */
-  selection: Schema.NullOr(Schema.String),
-  captures: Schema.Int
-})
+  id: Schema.Int.annotate({ description: "The sweep's number." }),
+  universe: Schema.String.annotate({
+    description: "The work list it took: `all`, `standing`, `known`, `named` or `request`."
+  }),
+  selection: Schema.NullOr(Schema.String).annotate({
+    description: "The population it was opened with, in words; null on a sweep that did not record it."
+  }),
+  captures: Schema.Int.annotate({ description: "How many captures it took." })
+}).annotate({ description: "A sweep the side's runs belong to." })
 export interface SideSweep extends Schema.Schema.Type<typeof SideSweep> {}
 
-/** The commits one component of a side's code was on, null where a run recorded none. */
 export const ComponentShas = Schema.Struct({
-  name: Schema.String,
-  shas: Schema.Array(Schema.NullOr(Schema.String))
-})
+  name: Schema.String.annotate({ description: "The repository, as the deployment calls it." }),
+  shas: Schema.Array(Schema.NullOr(Schema.String)).annotate({ description: "Every commit its runs were on; null for a run that recorded none." })
+}).annotate({ description: "One repository of the side's code." })
 export interface ComponentShas extends Schema.Schema.Type<typeof ComponentShas> {}
 
 export const Side = Schema.Struct({
-  selector: Schema.String,
-  runs: Schema.Int,
-  cells: Schema.Int,
-  lanes: Schema.Array(Schema.String),
-  envs: Schema.Array(Schema.NullOr(Schema.String)),
-  branches: Schema.Array(Schema.NullOr(Schema.String)),
-  components: Schema.Array(ComponentShas),
-  laneHashes: Schema.Array(Schema.NullOr(Schema.String)),
-  sweeps: Schema.Array(SideSweep)
-})
+  selector: Schema.String.annotate({ description: "The selector as typed." }),
+  runs: Schema.Int.annotate({ description: "How many runs it names." }),
+  cells: Schema.Int.annotate({ description: "How many calls they hold, each at the latest run holding it." }),
+  lanes: Schema.Array(Schema.String).annotate({ description: "The lanes they ran on." }),
+  envs: Schema.Array(Schema.NullOr(Schema.String)).annotate({ description: "The environments they ran from; null where not recorded." }),
+  branches: Schema.Array(Schema.NullOr(Schema.String)).annotate({ description: "The branches they ran on; null where not recorded." }),
+  components: Schema.Array(ComponentShas).annotate({ description: "The code they ran." }),
+  laneHashes: Schema.Array(Schema.NullOr(Schema.String)).annotate({ description: "The lane behaviours they ran on, by hash; null where not recorded." }),
+  sweeps: Schema.Array(SideSweep).annotate({ description: "The sweeps they belong to." })
+}).annotate({ description: "One of the two run sets." })
 export interface Side extends Schema.Schema.Type<typeof Side> {}
 
-/** Where a viewer shows one call of one run, and its text export. */
 export const Links = Schema.Struct({
-  study: Schema.String,
-  text: Schema.String
-})
+  study: Schema.String.annotate({ description: "Its page." }),
+  text: Schema.String.annotate({ description: "Its evidence as text." })
+}).annotate({ description: "Where the viewer shows the call in that run." })
 export interface Links extends Schema.Schema.Type<typeof Links> {}
 
-/** A known-bug rule a cell's confrontation cited: the rule, the ticket it waits on, and how many records. */
 export const KnownBug = Schema.Struct({
-  rule: Schema.String,
-  ticket: Schema.NullOr(Schema.String),
-  records: Schema.Int
-})
+  rule: Schema.String.annotate({ description: "The rule." }),
+  ticket: Schema.NullOr(Schema.String).annotate({ description: "The ticket it waits on." }),
+  records: Schema.Int.annotate({ description: "How many differences it tolerated." })
+}).annotate({ description: "One known-bug rule that tolerated differences of the cell." })
 export interface KnownBug extends Schema.Schema.Type<typeof KnownBug> {}
 
-/** One component's commit as the cell's run recorded it; `dirty` true where its tree differed from it. */
 export const CellComponent = Schema.Struct({
-  name: Schema.String,
-  sha: Schema.NullOr(Schema.String),
-  dirty: Schema.optionalKey(Schema.Boolean)
-})
+  name: Schema.String.annotate({ description: "The repository, as the deployment calls it." }),
+  sha: Schema.NullOr(Schema.String).annotate({ description: "Its commit; null where not recorded." }),
+  dirty: Schema.optionalKey(Schema.Boolean.annotate({ description: "True where its tree differed from that commit; absent where it did not, or where that was not recorded." }))
+}).annotate({ description: "One repository of the code the run was on." })
 export interface CellComponent extends Schema.Schema.Type<typeof CellComponent> {}
 
-/** A side's runs of one call on the cell's code, document and lane, the cell's own included, and how many passed. */
 export const Repeats = Schema.Struct({
-  runs: Schema.Int,
-  passed: Schema.Int
+  runs: Schema.Int.annotate({ description: "How many." }),
+  passed: Schema.Int.annotate({ description: "How many passed." })
+}).annotate({
+  description: "The side's runs of this call on the same code, document and lane, its own included. Neither 0 nor " +
+    "all passing is a call that flips by itself."
 })
 export interface Repeats extends Schema.Schema.Type<typeof Repeats> {}
 
 export const Cell = Schema.Struct({
-  run: Schema.Int,
-  lane: Schema.String,
-  env: Schema.NullOr(Schema.String),
-  branch: Schema.NullOr(Schema.String),
-  code: Schema.Array(CellComponent),
-  verdict: Schema.String,
-  passed: Schema.Boolean,
+  run: Schema.Int.annotate({ description: "The run's number." }),
+  lane: Schema.String.annotate({ description: "The lane it ran on." }),
+  env: Schema.NullOr(Schema.String).annotate({ description: "The environment it ran from; null where not recorded." }),
+  branch: Schema.NullOr(Schema.String).annotate({ description: "The branch it ran on; null where not recorded." }),
+  code: Schema.Array(CellComponent).annotate({ description: "The code it ran; empty where not recorded." }),
+  verdict: Schema.String.annotate({
+    description: "What the interpreter decided: `ok` or `failed`; `absent` where it wrote none. Not the cell's " +
+      "pass: see `passed`."
+  }),
+  passed: Schema.Boolean.annotate({
+    description: "Whether the cell passed, the lane's rules, the RFC audit and the confrontation taken in."
+  }),
   repeats: Repeats,
-  skipped: Schema.NullOr(Schema.String),
-  failedStep: Schema.NullOr(Schema.String),
-  mainError: Schema.NullOr(MainError),
+  skipped: Schema.NullOr(Schema.String).annotate({ description: "Why the document blocks the lane; null where the call ran." }),
+  failedStep: Schema.NullOr(Schema.String).annotate({ description: "The flow step the verdict failed at; null where it names none." }),
+  mainError: Schema.NullOr(MainError).annotate({
+    description: "What the cell leads its failure with; null where it passed or was skipped."
+  }),
   bless: BlessClass,
-  accepted: Schema.NullOr(Schema.Int),
-  knownBugs: Schema.NullOr(Schema.Array(KnownBug)),
-  ladder: Schema.NullOr(Schema.Array(Schema.String)),
+  accepted: Schema.NullOr(Schema.Int).annotate({
+    description: "How many differences from the capture the lane accepts for good; null where not recorded."
+  }),
+  knownBugs: Schema.NullOr(Schema.Array(KnownBug)).annotate({
+    description: "The known-bug rules that tolerated some; null where the run's files are gone or were not read."
+  }),
+  ladder: Schema.NullOr(Schema.Array(Schema.String)).annotate({
+    description: "The call as it ran, one line an event; null where the run's files are gone, or past the number " +
+      "of ladders asked for."
+  }),
   links: Links
-})
+}).annotate({ description: "One call in one run." })
 export interface Cell extends Schema.Schema.Type<typeof Cell> {}
 
-/** The first event two replay ladders part at, `m<line>` on both, each side's line as normalised; null on a side that ran out. */
 export const LadderDifference = Schema.Struct({
-  line: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  before: Schema.NullOr(Schema.String),
-  after: Schema.NullOr(Schema.String)
-})
+  line: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({ description: "Its number, `m<line>` on both ladders." }),
+  before: Schema.NullOr(Schema.String).annotate({ description: "What `before` shows there; null where it ended first." }),
+  after: Schema.NullOr(Schema.String).annotate({ description: "What `after` shows there; null where it ended first." })
+}).annotate({ description: "The first event the two ladders part at." })
 export interface LadderDifference extends Schema.Schema.Type<typeof LadderDifference> {}
 
-/** How the two replay ladders of a call differ once what each run minted is normalised. */
 export const LadderDelta = Schema.Struct({
-  firstDifference: Schema.NullOr(LadderDifference),
-  /** The longer ladder's event lines outside the two ladders' longest common subsequence. */
-  differingLines: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+  firstDifference: Schema.NullOr(LadderDifference).annotate({ description: "Where they part; null where they are the same." }),
+  differingLines: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({ description: "How many lines of the longer one the other does not hold in order." })
+}).annotate({
+  description: "How the two ladders differ, leaving out the event times and the first CSeq number each party drew. " +
+    "Information on the call: it never decides `class`."
 })
 export interface LadderDelta extends Schema.Schema.Type<typeof LadderDelta> {}
 
 export const Call = Schema.Struct({
-  /** The id the call is cited by. */
-  alias: Schema.String,
-  capture: Schema.String,
-  caseId: Schema.String,
+  alias: Schema.String.annotate({ description: "The id the call is cited by." }),
+  capture: Schema.String.annotate({ description: "The capture it was cut from." }),
+  caseId: Schema.String.annotate({ description: "Its case id in that capture." }),
   class: MoveClass,
   document: DocumentReading,
   code: CodeReading,
   lane: LaneReading,
-  before: Cell,
-  after: Cell,
-  ref: Schema.NullOr(Schema.Array(Schema.String)),
-  /** The ladder delta of the two cells; null where either ladder was not read. */
-  delta: Schema.NullOr(LadderDelta)
-})
+  before: Cell.annotate({ description: "The call on the first side." }),
+  after: Cell.annotate({ description: "The call on the second side." }),
+  ref: Schema.NullOr(Schema.Array(Schema.String)).annotate({
+    description: "The call as captured, one line an event; null where the store holds no document for it or it is " +
+      "past the ladders asked for."
+  }),
+  delta: Schema.NullOr(LadderDelta).annotate({ description: "How the two runs' ladders differ; null where either was not read." })
+}).annotate({ description: "One call both sides ran." })
 export interface Call extends Schema.Schema.Type<typeof Call> {}
 
-/** A class's count, split by whether the document moved under it. */
 export const ClassCount = Schema.Struct({
-  sameDocument: Schema.Int,
-  documentChanged: Schema.Int
-})
+  sameDocument: Schema.Int.annotate({
+    description: "Those whose document is the same on both sides, or not known to have changed."
+  }),
+  documentChanged: Schema.Int.annotate({ description: "Those whose document changed: the move may be the document's." })
+}).annotate({ description: "How many calls took the class." })
 export interface ClassCount extends Schema.Schema.Type<typeof ClassCount> {}
 
-/** What one side alone holds: captures the other never ran, and calls within the captures both ran. */
 export const Only = Schema.Struct({
-  captures: Schema.Int,
-  count: Schema.Int,
-  calls: Schema.Array(Schema.String)
-})
+  captures: Schema.Int.annotate({ description: "Captures the other side never ran." }),
+  count: Schema.Int.annotate({ description: "Calls the other side did not run, within the captures both ran." }),
+  calls: Schema.Array(Schema.String).annotate({ description: "The first of those calls, as `capture/case`." })
+}).annotate({ description: "What one side alone holds, and nothing above compares." })
 export interface Only extends Schema.Schema.Type<typeof Only> {}
 
 export const CompareReport = Schema.Struct({
-  schema_version: Schema.Literal(SCHEMA_VERSION),
-  headline: Schema.String,
-  code: CodeReading,
-  compared: Schema.Int,
-  unexplained: Schema.Int,
-  before: Side,
-  after: Side,
-  counts: Schema.Record(MoveClass, ClassCount),
-  onlyBefore: Only,
-  onlyAfter: Only,
-  calls: Schema.Array(Call)
-})
+  schema_version: Schema.Literal(SCHEMA_VERSION).annotate({ description: "The format and its version; a change of shape is a new version." }),
+  headline: Schema.String.annotate({
+    description: "What the comparison may be read as, given what the two sides had in common."
+  }),
+  code: CodeReading.annotate({
+    description: "Whether the two sides ran the same code: `same` where every compared call did, `unknown` where " +
+      "one cannot tell, else `different`."
+  }),
+  compared: Schema.Int.annotate({ description: "Calls both sides ran." }),
+  unexplained: Schema.Int.annotate({
+    description: "Calls nothing but the test harness explains: the pass changed on the same code, document and " +
+      "lane, or the repeats of one side disagree."
+  }),
+  before: Side.annotate({ description: "The first run set." }),
+  after: Side.annotate({ description: "The second run set." }),
+  counts: Schema.Record(MoveClass, ClassCount).annotate({ description: "How many compared calls took each class." }),
+  onlyBefore: Only.annotate({ description: "What the first side alone holds." }),
+  onlyAfter: Only.annotate({ description: "What the second side alone holds." }),
+  calls: Schema.Array(Call).annotate({
+    description: "The calls that moved, or every compared call where all were asked for."
+  })
+}).annotate({ description: "Two run sets, call by call. Only the calls BOTH ran are compared." })
 export interface CompareReport extends Schema.Schema.Type<typeof CompareReport> {}
-
-/** The published JSON Schema of {@link CompareReport} (draft 2020-12). */
-export const jsonSchema = (): Record<string, unknown> => {
-  const document = Schema.toJsonSchemaDocument(CompareReport)
-  return {
-    $schema: "https://json-schema.org/draft/2020-12/schema",
-    title: "Compare report",
-    ...document.schema,
-    ...(Object.keys(document.definitions).length === 0 ? {} : { $defs: document.definitions })
-  }
-}
 
 /** A document of this format, or a `SchemaError` saying where it is not one. */
 export const decode = Schema.decodeUnknownSync(CompareReport)

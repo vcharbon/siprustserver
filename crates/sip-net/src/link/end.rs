@@ -5,9 +5,9 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use sip_clock::Clock;
 use sip_message::Bytes;
 use tokio::sync::Notify;
+use tokio::time::Instant;
 
 use super::facts::{Outside, Stated};
 use super::holder::Holder;
@@ -99,7 +99,6 @@ impl Inlet {
 /// One end of a link: its open connections and an inlet per outside address.
 pub(super) struct End {
     pub limits: LinkLimits,
-    pub clock: Clock,
     pub tally: Tally,
     inlets: Vec<Arc<Inlet>>,
     lines: Mutex<Vec<Arc<Line>>>,
@@ -108,7 +107,7 @@ pub(super) struct End {
 }
 
 impl End {
-    pub fn new(outsides: &[Outside], limits: LinkLimits, clock: Clock) -> Self {
+    pub fn new(outsides: &[Outside], limits: LinkLimits) -> Self {
         let inlet = |outside: &Outside| {
             Arc::new(Inlet {
                 outside: *outside,
@@ -120,7 +119,6 @@ impl End {
         };
         Self {
             limits,
-            clock,
             tally: Tally::default(),
             inlets: outsides.iter().map(inlet).collect(),
             lines: Mutex::default(),
@@ -156,8 +154,8 @@ impl End {
         let Some(inlet) = self.inlet(outside) else {
             return self.count_unserved(line, outside);
         };
-        let arrival_ms = self.now_ms();
-        inlet.count(inlet.queue.offer_in_turn(UdpPacket { arrival_ms, ..packet }).await);
+        let arrived = Some(Instant::now());
+        inlet.count(inlet.queue.offer_in_turn(UdpPacket { arrived, ..packet }).await);
     }
 
     /// Every line held, the oldest first.
@@ -243,10 +241,6 @@ impl End {
             }
         }
         moved
-    }
-
-    pub fn now_ms(&self) -> u64 {
-        u64::try_from(self.clock.now_ms()).unwrap_or(0)
     }
 
     /// The most recent line that takes messages and that `sought` holds for.

@@ -175,7 +175,7 @@ pub(super) fn from_now(within: Duration) -> Instant {
 /// Options of a stream listener.
 #[derive(Clone)]
 pub struct BindStreamOpts {
-    /// The address, the pre-ingress hook, the roles and the clock, as a UDP bind
+    /// The address, the pre-ingress hook and the roles, as a UDP bind
     /// states them. `queue_max` bounds the messages that wait, all connections
     /// together. The socket buffers and `reuse_port` are not read. A pre-ingress
     /// reply goes on the connection the message came in on, whatever address it

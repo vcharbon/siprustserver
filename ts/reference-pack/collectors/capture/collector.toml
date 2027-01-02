@@ -1,5 +1,5 @@
 # The B2BUA runner's packet capture over the batch, cut per failed cell
-# (ADR-0060 appendix §17): the base starts the file the lane's `sip-capture`
+# (ADR-0060): the base starts the file the lane's `sip-capture`
 # part names afresh as it stands the runner, on a lane it holds. `collect`
 # runs only where a cell failed, and attaches to each failed cell the packets
 # of its calls as a `file` attachment, a pcapng of its own (`main.ts`,

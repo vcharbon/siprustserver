@@ -49,10 +49,10 @@ fn callee_ruri(dialled: &str, bob_port: u16) -> String {
 /// dialog `f1`, a reliable 180 under `f2` — each with its own `RSeq` and its own
 /// To-tag, and answers the PRACK the system originates for each. What the caller
 /// sees is one bare 180 and then the answering fork's own SDP, so the rung
-/// exercises `early` demux (§6.1), an RSeq the DOCUMENT states, and an RAck the
+/// exercises `early` demux, an RSeq the DOCUMENT states, and an RAck the
 /// system composes.
 ///
-/// Its residue is the lane-scoping one (§9.1): the draft states its CDR facts in
+/// Its residue is the lane-scoping one: the draft states its CDR facts in
 /// the vocabulary of the platform it was authored against — the event words and
 /// the reason strings its 100rel service writes — and this lane spells all four
 /// differently. Every one is classified, so all four are evaluated, recorded and
@@ -113,7 +113,7 @@ async fn rung_three_a_forked_reliable_provisional_draft_prack_s_each_early_dialo
 
 /// The MINTED-FORK rung: leg B answers one INVITE twice over — a 180 under
 /// early dialog `f1`, a 180 under `f2` — and rejects under `f1`'s tag, while
-/// the caller's expects name no fork at all (§6.1, RFC 3261 §12.1.1).
+/// the caller's expects name no fork at all (RFC 3261 §12.1.1).
 ///
 /// The proof is on the b-leg wire: two provisionals of ONE transaction under
 /// two distinct To-tags, and a 486 riding the first of them, all relayed and

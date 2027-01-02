@@ -1,5 +1,5 @@
 /**
- * Which collectors run for a job and for a batch (ADR-0060 appendix §5, §10),
+ * Which collectors run for a job and for a batch (ADR-0060),
  * and as which instances. A collector is wired on a lane that has every part
  * it needs and does not exclude it (`[collectors]`); it is planned on a lane
  * that wires it and makes one of the checks it answers ({@link isNotCheckedOn},
@@ -230,7 +230,7 @@ export interface CellPlan {
   readonly runs: ReadonlyArray<string>
   /** The instances of {@link runs} the cell `cell` runs, `dir` its scope's directory, holding theirs. */
   readonly instancesFor: (cell: string, dir: string) => ReadonlyArray<CollectorRun.Instance>
-  /** The cell-scope collectors the level runs and the lane wires that run on none of its cells: its clock is simulated (ADR-0060 item 12). */
+  /** The cell-scope collectors the level runs and the lane wires that run on none of its cells: its clock is simulated (ADR-0060). */
   readonly unrun: ReadonlyArray<string>
 }
 

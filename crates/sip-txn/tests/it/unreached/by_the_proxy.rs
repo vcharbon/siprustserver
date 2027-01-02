@@ -44,7 +44,7 @@ impl Linked {
         let worker = WorkerLinks::listen(streams.clone(), opts).await.expect("listens");
         let (told, workers) = watch::channel(Arc::from([addr(B2BUA)]));
         let outsides = vec![outside];
-        let opts = ProxyLinksOpts { local: addr(FRONT), outsides, workers, limits, clock };
+        let opts = ProxyLinksOpts { local: addr(FRONT), outsides, workers, limits };
         let links = ProxyLinks::open(streams, opts);
         let proxy = links.endpoints().remove(0);
         let own = worker.endpoints().remove(0);

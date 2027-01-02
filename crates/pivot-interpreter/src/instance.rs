@@ -1,5 +1,5 @@
 //! One **run instance**: an immutable plan plus this run's identity
-//! substitution (`PCAP2TEST_PIVOT_V3.md` §14, "compile once, run many").
+//! substitution: compile once, run many.
 //!
 //! The plan is shared and never mutated. Everything that differs between two
 //! runs of one document — the numbers the lane bound, the Call-IDs and tags the
@@ -7,7 +7,7 @@
 //! lives here and is discarded with the run.
 //!
 //! Each instance mints a NONCE the stack folds into every dialog identity, so
-//! two instances of one plan never collide (§14, "compile once, run many").
+//! two instances of one plan never collide.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -58,7 +58,9 @@ impl<'p> Instance<'p> {
     }
 
     /// An instance recording into a handle the CALLER already holds — the
-    /// pattern that keeps a run's evidence when the run body unwinds.
+    /// pattern that keeps a run's evidence when the run body unwinds. A per-call
+    /// directive that reaches no dial (a mistyped call id, a call this vantage
+    /// only witnesses) is a failure: the egress it states never happens.
     pub fn with_recording(plan: &'p Plan, config: RunConfig, recording: Recording) -> Self {
         let candidates = claim_candidates(plan, &config);
         let mut verdict = RunVerdict::ok(plan.document().case.id.clone(), config.lane.clone());
@@ -73,10 +75,6 @@ impl<'p> Instance<'p> {
                 });
             }
         }
-        // A per-call directive that reaches no dial is a lane statement with no
-        // effect (§4.3): a mistyped call id, or a call this vantage only
-        // witnesses being dialled. Either way the egress it states never
-        // happens, so the run says so instead of running a different test.
         for call in config.call_headers.keys() {
             let known = plan.document().calls.iter().any(|c| &c.id == call);
             let detail = if !known {
@@ -149,23 +147,22 @@ impl<'p> Instance<'p> {
         self.record(Finding::gating(failure));
     }
 
-    /// State where an abandoned script stopped and what ran in its place
-    /// (§11.2).
+    /// State where an abandoned script stopped and what ran in its place.
     pub fn note_abandoned(&mut self, abandoned: Abandoned) {
         self.verdict.abandoned = Some(abandoned);
     }
 
-    /// Record a timer-anchored dwell reading (§9.2).
+    /// Record a timer-anchored dwell reading.
     pub fn note_timing(&mut self, note: TimingNote) {
         self.verdict.timings.push(note);
     }
 
-    /// State every step's retransmit-ladder reading (§6.9), once, at seal time.
+    /// State every step's retransmit-ladder reading, once, at seal time.
     pub fn note_retransmits(&mut self, notes: Vec<RetransmitNote>) {
         self.verdict.retransmits = notes;
     }
 
-    /// State every request the run sent again by its own timers (§6.9), once, at seal time.
+    /// State every request the run sent again by its own timers, once, at seal time.
     pub fn note_request_copies(&mut self, notes: Vec<RequestCopies>) {
         self.verdict.request_copies = notes;
     }
@@ -267,7 +264,7 @@ impl<'p> Instance<'p> {
         self.state.record_step(step, outcome);
     }
 
-    /// This run's lane scoping (§9.1): the lane's configuration against the
+    /// This run's lane scoping: the lane's configuration against the
     /// document's origin lane.
     pub fn scope(&self) -> Scope<'_> {
         Scope::new(&self.config, self.plan.document().case.origin_lane.as_deref())

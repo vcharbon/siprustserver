@@ -12,9 +12,7 @@
 //! rendered as a timeline and are ordering-only: the decorators' anomaly
 //! `at_ms` and the simulated fabric's undeliverable-packet stamp (whose
 //! ordering authority is `seq`). None is on a logic path, so it keeps the
-//! "all logic-path time through tokio" rule. `UdpPacket::arrival_ms` is NOT one of them —
-//! it is a behavioural input and rides the binding endpoint's
-//! `sip_clock::Clock`.
+//! "all logic-path time through tokio" rule.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

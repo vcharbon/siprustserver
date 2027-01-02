@@ -117,7 +117,7 @@ export const compile = (c: BasicCase): CompiledCell.CompiledCell => ({
 })
 
 /**
- * The cell the basic case `input` states (appendix §14), compiled; a case
+ * The cell the basic case `input` states, compiled; a case
  * that is refused throws its `Refused` when the source module defining
  * it loads.
  */

@@ -1,5 +1,5 @@
 /**
- * The run of a scope's collectors (ADR-0060 appendix §3, §5): each opened
+ * The run of a scope's collectors (ADR-0060): each opened
  * before its scope, collected over the scope's cells once it ended, and
  * closed after it, whatever ended it: a failure, an interruption, a signal
  * to the runner. A scope's named box-wide locks, the union of its

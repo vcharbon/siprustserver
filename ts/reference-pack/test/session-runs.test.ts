@@ -1,5 +1,5 @@
 /**
- * What a session's `run` gives on the pack's lanes (ADR-0092 items 7 to 10):
+ * What a session's `run` gives on the pack's lanes (ADR-0092):
  * runs that share the lane's stand, results as objects, the bound of the
  * waits, two lanes side by side. `TOOLCHAIN_TEST_SKIP=1` skips the suite.
  */

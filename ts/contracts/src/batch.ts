@@ -123,8 +123,8 @@ export const GatesLine = Schema.Struct({ ask: Schema.Number, ...EndLine.fields }
 export interface GatesLine extends Schema.Schema.Type<typeof GatesLine> {}
 
 /**
- * An inject one cell's run asks of the harness (`PCAP2TEST_PIVOT_V3.md`
- * §6.6): the process's own id of the ask, the cell's run-spec, the inject
+ * An inject one cell's run asks of the harness:
+ * the process's own id of the ask, the cell's run-spec, the inject
  * node and its action, and the target the node states, where it states one.
  * What the node orders after it waits for the answer on stdin
  * ({@link injectedLine}, {@link refusedLine}), which echoes the ask's id, its

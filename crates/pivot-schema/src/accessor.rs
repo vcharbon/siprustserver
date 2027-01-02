@@ -1,4 +1,4 @@
-//! Accessors (`PCAP2TEST_PIVOT_V3.md` §8): the `${…}` grammar by which a
+//! Accessors: the `${…}` grammar by which a
 //! document names a value the RUN produced rather than a value the capture
 //! held.
 //!
@@ -7,7 +7,7 @@
 //! is what asserting a dialog's own tags, composing a header out of them or
 //! routing through a proxy actually needs. **Early-dialog accessors**
 //! (`${early:f2.tag}`) name ONE fork of a forking leg by the `early` id a step
-//! carries (§6.1): a leg accessor is single-valued and a leg ringing two forks
+//! carries: a leg accessor is single-valued and a leg ringing two forks
 //! has two To-tags and two RSeq spaces (RFC 3262 §3, RFC 3261 §12.1.1), so
 //! per-fork facts have their own namespace. **Step accessors are secondary**: `${step:s7.header.To}`
 //! covers the rare specific-message case. A body is only ever a match target,
@@ -361,7 +361,7 @@ mod tests {
         }
     }
 
-    /// §6.1: an early id names ONE fork, and the fork's own To-tag and RSeq are
+    /// An early id names ONE fork, and the fork's own To-tag and RSeq are
     /// what a leg accessor cannot state — a leg has one of each and a forking
     /// leg has two.
     #[test]

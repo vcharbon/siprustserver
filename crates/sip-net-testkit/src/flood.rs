@@ -41,7 +41,7 @@ struct Shared {
 impl Shared {
     fn offer_next(&self) {
         if self.offered.fetch_add(1, Ordering::SeqCst) < self.total {
-            let copy = UdpPacket::unparsed(self.datagram.clone(), self.src, 0);
+            let copy = UdpPacket::unparsed(self.datagram.clone(), self.src, None);
             self.queue.offer(copy);
         }
     }
@@ -138,10 +138,6 @@ impl UdpEndpoint for FloodedEndpoint {
 
     fn queue_wait(&self) -> Duration {
         self.inner.queue_wait()
-    }
-
-    fn arrival_age(&self, arrival_ms: u64) -> Duration {
-        self.inner.arrival_age(arrival_ms)
     }
 
     fn queue_max(&self) -> usize {

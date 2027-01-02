@@ -16,7 +16,7 @@
  * places their endpoints as a hosted lane does, each cell on a fabric of its
  * own, so its fixed called addresses hold no cell back.
  */
-import { Capability, LaneCatalog, LaneView } from "@sip/rig"
+import { Capability, LaneCatalog, LaneDefaults, LaneView } from "@sip/rig"
 import * as Results from "@sip/store/campaign-results"
 import * as Arr from "effect/Array"
 import { isIPv6 } from "node:net"
@@ -71,11 +71,10 @@ export const refusalOf = (needs: ReadonlyArray<string>, found: LaneView.View): s
 }
 
 /** The campaign pacing and timer tolerance a SIP target takes where it states none. */
-export const DEFAULT_CAMPAIGN = { concurrency: 50, starts_per_second: 10, timing_tolerance_ms: 20 } as const
+export const DEFAULT_CAMPAIGN = LaneDefaults.UNSTATED_PACE
 
 /** The simulated lane's: one process per cell, four at once, its timers 10 ms of virtual time after the backend's answer. */
-const SIMULATED_PACING: Pacing = { concurrency: 4 }
-const SIMULATED_TOLERANCE_MS = 20
+const SIMULATED_PACING: Pacing = { concurrency: LaneDefaults.SIMULATED_PACE.concurrency }
 
 const campaignOf = (found: LaneView.Hosted) => found.sip.campaign ?? DEFAULT_CAMPAIGN
 
@@ -93,7 +92,7 @@ const placementOf = (found: LaneView.View): LaneView.Fabric | undefined => (foun
  */
 export const timingToleranceOf = (found: LaneView.View): number =>
   found.kind === "simulated"
-    ? found.campaign?.timing_tolerance_ms ?? SIMULATED_TOLERANCE_MS
+    ? found.campaign?.timing_tolerance_ms ?? LaneDefaults.SIMULATED_PACE.timing_tolerance_ms
     : campaignOf(found).timing_tolerance_ms
 
 /** The socket address of a port the OS places on `host`. */

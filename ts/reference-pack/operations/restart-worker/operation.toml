@@ -1,4 +1,4 @@
-# The B2BUA runner restarted (ADR-0060 appendix §7, §17): `inject` stops the
+# The B2BUA runner restarted (ADR-0060): `inject` stops the
 # runner the file of the lane's `runner-pid` part names, once the runner
 # answering at the `b2bua-runner` part's admin address names that pid, its
 # orchestrator standing the next one: on the reference lane the base, which

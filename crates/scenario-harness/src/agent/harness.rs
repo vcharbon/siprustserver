@@ -421,8 +421,7 @@ impl Harness {
         // A proxy relays requests it is not a party to: it holds no dialogs.
         let holds_dialogs =
             roles.contains(&sip_net::UaRole::Uac) || roles.contains(&sip_net::UaRole::Uas);
-        let arrivals = sip_clock::Clock::system();
-        let opts = BindUdpOpts::new(addr, 64).with_roles(roles).with_clock(arrivals.clone());
+        let opts = BindUdpOpts::new(addr, 64).with_roles(roles);
         let opts = BindUdpOpts { pre_ingress, ..opts };
         let ep =
             self.network.bind_udp(opts).await.unwrap_or_else(|e| panic!("bind {addr} failed: {e}"));
@@ -453,7 +452,6 @@ impl Harness {
             answers_as: Party::Callee,
             serves: sip_message::generators::B2BUA_ALLOW,
             advertised: Arc::default(),
-            arrivals: Some(arrivals),
             voice: self.agent_voice(),
             writes: Default::default(),
             contact_form: Default::default(),

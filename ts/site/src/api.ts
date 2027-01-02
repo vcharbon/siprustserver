@@ -1648,7 +1648,7 @@ export const AttachmentListed = Schema.Struct({
   source: Schema.String
 })
 
-/** One attachment read for its kind's component (`@sip/contracts` `Attachment`, ADR-0060 appendix §9). */
+/** One attachment read for its kind's component (`@sip/contracts` `Attachment`, ADR-0060). */
 export const AttachmentView = Schema.Union([
   /** A log's text, its two ends where it is long, and its whole size. */
   Schema.Struct({ kind: Schema.Literal("log"), text: Schema.String, bytes: Schema.Number }),

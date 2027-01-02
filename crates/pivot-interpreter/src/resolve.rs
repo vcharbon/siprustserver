@@ -1,4 +1,4 @@
-//! **Accessor resolution** (`PCAP2TEST_PIVOT_V3.md` §8.1): `${leg:…}`,
+//! **Accessor resolution**: `${leg:…}`,
 //! `${early:…}`, `${step:…}` and `${num:…}` resolved against runner state and
 //! the lane's identity binding.
 //!

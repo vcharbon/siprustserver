@@ -77,7 +77,7 @@ pub(crate) struct Finished {
     pub(crate) id: ScenarioId,
     /// What the body returned, or the panic it raised.
     pub(crate) result: Result<ScenarioVerdict, crate::class::Panicked>,
-    /// The scopes the body declared it waives (ADR-0024 §6).
+    /// The scopes the body declared it waives (ADR-0024).
     pub(crate) plan_waivers: Vec<WaiverScope>,
     pub(crate) case: Option<CallCase>,
     /// The call's correlation key.

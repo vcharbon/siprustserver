@@ -1,4 +1,4 @@
-//! The generic close (§11.2): a script that ends before its call does.
+//! The generic close: a script that ends before its call does.
 
 use super::*;
 
@@ -53,7 +53,7 @@ async fn a_ringing_call_the_script_walked_away_from_is_cancelled_by_its_caller()
     scene.finish().await;
 }
 
-/// **The close on a rejected answer** (§11.2): a script whose expected answer
+/// **The close on a rejected answer**: a script whose expected answer
 /// meets a rejection instead.
 ///
 /// The script says the callee answers and the caller takes a 200; the callee
@@ -133,7 +133,7 @@ async fn a_positive_run_whose_answer_is_a_reject_ends_its_script_and_closes() {
     scene.finish().await;
 }
 
-/// **A refused send closes the call** (§11.2): a deviation this interpreter
+/// **A refused send closes the call**: a deviation this interpreter
 /// cannot emit on a MID-DIALOG send stops the script there — and the close, not
 /// a timeout, is what ends the established call the script could no longer
 /// script.
@@ -181,7 +181,7 @@ async fn a_send_refused_mid_dialog_ends_the_script_and_the_close_ends_the_call()
     scene.finish().await;
 }
 
-/// **A missing injector closes the call** (§11.2): an `inject` no lane binding
+/// **A missing injector closes the call**: an `inject` no lane binding
 /// performs aborts the run by name — and the call the script had already
 /// established is still torn down rather than left to a settle timeout.
 #[tokio::test(start_paused = true)]

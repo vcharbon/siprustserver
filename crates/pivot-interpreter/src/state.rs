@@ -1,7 +1,7 @@
 //! **Runner state**: the dialog facts a run produces, and what each step saw.
 //!
-//! This is the only thing an accessor ever resolves against
-//! (`PCAP2TEST_PIVOT_V3.md` §8.1). The document is immutable and shared across
+//! This is the only thing an accessor ever resolves against.
+//! The document is immutable and shared across
 //! call instances, so a leg accessor reading `${leg:B.remote-tag}` must read the
 //! tag THIS instance minted — never a value the capture held.
 
@@ -41,8 +41,7 @@ pub struct LegState {
     pub mscml: MscmlRequests,
 }
 
-/// One EARLY dialog's state, as the `${early:…}` namespace publishes it
-/// (`PCAP2TEST_PIVOT_V3.md` §8.1).
+/// One EARLY dialog's state, as the `${early:…}` namespace publishes it.
 ///
 /// A forking leg has one To-tag and one RSeq space PER FORK (RFC 3261 §12.1.1,
 /// RFC 3262 §3), which is exactly what the single-valued leg fields cannot say.
@@ -119,7 +118,7 @@ impl RunState {
     /// Publish the tag one `early` id answers under, before the run speaks. A
     /// second leg claiming the id marks the entry SHARED rather than
     /// overwriting it: the accessor then names two dialogs, and picking one
-    /// would be the inference §14 forbids.
+    /// would be an inference, and the run infers nothing.
     pub fn mint_early(&mut self, id: &str, leg: &str, tag: &str) {
         match self.early.get_mut(id) {
             Some(existing) if existing.leg != leg => existing.shared = true,

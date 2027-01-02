@@ -1,5 +1,5 @@
 //! What a document's sent descriptions book, read before the run with the
-//! rewrite rendering applies (§8.3): each leg's active `m=` lines whose port
+//! rewrite rendering applies: each leg's active `m=` lines whose port
 //! the lane writes, so that a lane can hold a port for each before any
 //! description leaves.
 

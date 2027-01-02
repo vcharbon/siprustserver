@@ -53,6 +53,7 @@ import * as JobStart from "@sip/corpus/jobs/job-start"
 import * as JobWait from "@sip/corpus/jobs/job-wait"
 import { DEFAULT_CLEANUP, DEFAULT_CONCURRENCY, DEFAULT_MEMORY_MAX } from "@sip/corpus/knobs"
 import type { Paths } from "@sip/corpus/paths"
+import { INTERRUPTED_EXIT } from "@sip/corpus/replay/replay"
 import { Jobs, Requests } from "@sip/store"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
@@ -61,6 +62,7 @@ import { Argument, Command, Flag } from "effect/unstable/cli"
 import * as path from "node:path"
 import type { CliFacts } from "../facts.js"
 import { collectionFlag, pathFlags } from "../flags.js"
+import { described, exits, wrapped } from "../help.js"
 import * as IdFlags from "../id-flags.js"
 import { overridesOf, pathsOf } from "../options.js"
 import * as Refusals from "../refusals.js"
@@ -184,7 +186,7 @@ const rootOf = (facts: CliFacts) =>
       yield* Console.error(usage(facts))
       yield* exit(2)
     })).pipe(
-      Command.withDescription("Jobs in the store: start detached, list, show, wait, reap"),
+      Command.withDescription("Jobs in the store: start detached, list, show, wait, stop, restart, reap"),
       Command.withSharedFlags(pathFlags)
     )
 
@@ -377,7 +379,16 @@ const startCommand = (facts: CliFacts, root: Root) =>
         }
         yield* launchReplay(facts, sessions, shown.request, knobsOf(input), undefined)
       })
-  ).pipe(Command.withDescription("Create a job and launch it detached"))
+  ).pipe(described(
+    "Create a job and launch it detached",
+    wrapped(
+      "The job outlives this shell. `replay` runs a request; `ingest` takes pcaps by path, then under --cut cuts them; " +
+        "`cut` cuts the captures named, those alone whose cut is stale unless --force; `retire` and `delete` remove at " +
+        "once what their own commands would say first. A job that needs what another holds waits for it, and `show` names " +
+        "that other."
+    ),
+    exits({ 0: "launched: its id, its log, and how to follow it are printed", 2: "refused before any job, saying why" })
+  ))
 
 /**
  * A stop asked of a running job: written on the row first — when,
@@ -421,7 +432,11 @@ const stopCommand = (facts: CliFacts) =>
           `job ${input.id}: stop requested (pid ${detail.job.pid}, grace ${input.grace} s) — \`${facts.invocation("job")} wait ${input.id}\``
         )
       })
-  ).pipe(Command.withDescription("Ask a running job to stop: no new cell, a grace for the cells in flight, rows closed interrupted"))
+  ).pipe(described(
+    "Ask a running job to stop: no new cell, a grace for the cells in flight, rows closed interrupted",
+    wrapped("It asks and returns: `wait` says when the job has ended."),
+    exits({ 0: "asked", 2: "no such job, or one that runs no more" })
+  ))
 
 /**
  * A NEW job over the request of an ended one, with its knobs:
@@ -472,7 +487,10 @@ const restartCommand = (facts: CliFacts, root: Root) =>
         const { sessions } = yield* pathsFrom(root)
         yield* launchReplay(facts, sessions, shown.request, { ...JobStart.replayKnobsOf(old.args), unran: input.resume }, old.id)
       })
-  ).pipe(Command.withDescription("A new job over an ended job's request: --resume its unrun cells, --again every cell"))
+  ).pipe(described(
+    "A new job over an ended job's request: --resume its unrun cells, --again every cell",
+    exits({ 0: "launched", 2: "refused: a job that still runs, or one that replayed no request" })
+  ))
 
 const list = Command.make(
   "list",
@@ -497,7 +515,7 @@ const show = Command.make(
       }
       for (const line of showLines(detail)) yield* Console.log(line)
     })
-).pipe(Command.withDescription("A job and its progress"))
+).pipe(described("A job and its progress", exits({ 0: "said", 2: "no such job" })))
 
 /**
  * Blocks until the row ends: the process's own close, or the liveness rule
@@ -511,7 +529,16 @@ const wait = Command.make(
     timeout: Flag.float("timeout").pipe(Flag.withDescription("Seconds before giving up (0: never)"), Flag.withDefault(0))
   },
   (input) => Effect.flatMap(JobWait.untilEnded(input.id, input.timeout), exit)
-).pipe(Command.withDescription("Block until a job ends; the exit code is the job's"))
+).pipe(described(
+  "Block until a job ends; the exit code is the job's",
+  exits({
+    0: "the job is done",
+    1: "it failed, or its process died",
+    2: "no such job, or the job was refused",
+    [JobWait.TIMED_OUT]: "--timeout passed and it still runs",
+    [INTERRUPTED_EXIT]: "it was stopped"
+  })
+))
 
 const reap = Command.make(
   "reap",

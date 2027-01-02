@@ -103,8 +103,7 @@ async fn refused_with_no_reader(late: Option<Duration>, failed: bool) -> Option<
         EndpointSpec { addr: addr(47302), role: Role::Callee },
     ];
     let by_header = Correlation::header("X-Loadgen-Id");
-    let core =
-        MuxCore::bind_on(sim.as_ref(), ends, by_header, 64, 0, RECV, clock.clone()).await.unwrap();
+    let core = MuxCore::bind_on(sim.as_ref(), ends, by_header, 64, 0, RECV).await.unwrap();
     let routing = CallRouting::new("tok-unread").leg(addr(47302), "bob");
     let net = Arc::new(core.network_tuned(routing, 0.0, true, 7, None));
     let binder = AgentBinder::mux(net.clone(), clock, RECV, true);

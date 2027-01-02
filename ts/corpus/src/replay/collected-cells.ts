@@ -35,7 +35,7 @@ export interface LandedCell {
   readonly verifications?: ReadonlyArray<Verification.Verification>
   /** Whether the cell's own outcome, as the caller knows it by then, is a failure or an error: an `on-failure` collector reads it. */
   readonly failed?: boolean
-  /** The claims its case source states beside its document (ADR-0060 appendix §4); none where absent. */
+  /** The claims its case source states beside its document (ADR-0060); none where absent. */
   readonly claims?: Readonly<Record<string, unknown>>
 }
 

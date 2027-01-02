@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # The base's inbox take on the corpus route (`ts/siprig/src/inbox-cli.ts`): a capture of the
 # workspace's inbox taken into its pcap root, then ingested and cut.
+#
+#   inbox --job <id> --file <path>…   a capture of inbox/ taken: what an inbox job runs
 set -euo pipefail
 pkg=/opt/siprig/ts/siprig
 exec "$pkg/node_modules/.bin/tsx" "$pkg/src/inbox-cli.ts" "$@"

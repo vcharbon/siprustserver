@@ -12,7 +12,7 @@ use crate::scope::Finding;
 use crate::state::StepOutcome;
 
 impl<'a, 'p> Runner<'a, 'p> {
-    /// A matched step's inline checks (§9), each routed by its class (§9.1).
+    /// A matched step's inline checks, each routed by its class.
     ///
     /// Every finding lands on the verdict — gating fails the run, a class the
     /// lane does not gate on is informative — and the step completes either
@@ -88,8 +88,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         }
     }
 
-    /// A timer-anchored arrival, measured against what the document declares
-    /// (§9.2).
+    /// A timer-anchored arrival, measured against what the document declares.
     ///
     /// It reads EXPECT steps alone: a `timer_linked` dwell on an expect is what
     /// the SYSTEM's own timer measured, while the same dwell on a send is one

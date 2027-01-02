@@ -1,7 +1,7 @@
 /**
  * What a `sip` template shows is what the run sends, whatever its text and its values hold: the
  * template is source code the engine reads, and the datagram is read back by the rule a raw
- * resource is resolved with (`docs/PCAP2TEST_PIVOT_V3.md` §11).
+ * resource is resolved with.
  */
 import * as FastCheck from "effect/testing/FastCheck"
 import { expect, it } from "vitest"

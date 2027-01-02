@@ -1,7 +1,7 @@
 /**
  * The pivot step builder a shape writes its call with: one `send`, `expect`
  * or `inject` at a time, each step's id, its dwell, its dialog marking and
- * its wait on an inject derived here (`PCAP2TEST_PIVOT_V3.md` §6.1, §6.6).
+ * its wait on an inject derived here.
  *
  * A leg's 2xx to its INVITE confirms its dialog: every later step of the leg
  * is `in_dialog`, and the leg's first ACK after it is the one that
@@ -11,7 +11,7 @@
  *
  * A message the stack would not write is one the author states, in lines of an
  * ordinary `send` (`lines`, `omit`) or whole (`sendRaw`); the deviations and
- * the resources that carry it (§11) are the builder's.
+ * the resources that carry it are the builder's.
  */
 import { type Check, Deviation, Flow, type Msg, Tokens, type Violation } from "@sip/contracts"
 import { type LegVariables, legVariables, type OwnVariables, ownVariables, type RawVariables, rawVariables, type StepVariables, stepVariables, type Variable } from "./raw.js"
@@ -50,7 +50,12 @@ export interface Breaks {
 export interface SendOptions extends Placement, Breaks {
   /** The stack sends it unasked (the ACK to a final). */
   readonly auto?: boolean
-  /** The lines the message carries in place of the stack's of those names, whatever they break. */
+  /**
+   * The lines the message carries in place of the stack's of those names, whatever they break; nothing
+   * else is adjusted. The stack owns Via, From, To, Call-ID, CSeq, Contact, Route, Record-Route,
+   * Max-Forwards, Content-Type and Content-Length. Any other line is one of the message's `headers`. A
+   * line holds no literal `${`: write that message whole.
+   */
   readonly lines?: StatedLines | ((own: OwnVariables) => StatedLines)
   /** The headers the stack writes and the message leaves out. */
   readonly omit?: ReadonlyArray<string>
@@ -98,7 +103,7 @@ export class CallFlow {
     return this.nodes.filter(Flow.isStepNode)
   }
 
-  /** Inject `action` once the step `after` completed (`PCAP2TEST_PIVOT_V3.md` §6.6): the node's id. */
+  /** Inject `action` once the step `after` completed: the node's id. */
   inject(action: string, after: string): string {
     const id = `i${this.nextInject++}`
     this.nodes.push({ id, op: "inject", action, after: [after] })

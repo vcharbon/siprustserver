@@ -23,7 +23,7 @@ pub(super) struct RecordedEndpoint {
     pub(super) tapped: bool,
     /// The bind's §17.2 tables — the tap's, so whichever path records the
     /// arrival classifies against the same fresh images per key
-    /// (ADR-0072 §4).
+    /// (ADR-0072).
     pub(super) repeat_tables: Arc<crate::repeat::RepeatTables>,
     pub(super) sip_watch: SipWatch,
 }
@@ -188,9 +188,6 @@ impl UdpEndpoint for RecordedEndpoint {
     }
     fn queue_wait(&self) -> std::time::Duration {
         self.inner.queue_wait()
-    }
-    fn arrival_age(&self, arrival_ms: u64) -> std::time::Duration {
-        self.inner.arrival_age(arrival_ms)
     }
     fn queue_max(&self) -> usize {
         self.inner.queue_max()

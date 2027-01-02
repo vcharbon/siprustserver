@@ -6,7 +6,7 @@
 //! generator's own output: example hosts, documentation addresses, `+1555`
 //! numbers and neutral `X-Vendor-*` extension headers. Each file carries the
 //! emitter's byte layout, so byte-equality here is the two implementations
-//! agreeing on §2.1, not this crate agreeing with itself.
+//! agreeing on the canonical form, not this crate agreeing with itself.
 //!
 //! The `authored` fixtures are hand-written, and they are here for the half of
 //! the format a generator may never emit: `alt`, `unordered`, `optional`,
@@ -86,7 +86,7 @@ fn every_fixture_lints_clean() {
     }
 }
 
-/// §2.2: no field's emptiness carries meaning, so an empty collection is never
+/// No field's emptiness carries meaning, so an empty collection is never
 /// written. A regression here would be silent — the document still parses.
 #[test]
 fn no_fixture_writes_an_empty_collection() {
@@ -110,10 +110,10 @@ fn empty_paths(value: &serde_json::Value, at: &str) -> Vec<String> {
     }
 }
 
-/// §6.1 and §6.2: an auto step states its captured `cseq` and always records.
+/// An auto step states its captured `cseq` and always records.
 /// `cseq` is scoped to auto steps alone — it is a pairing token, and copying it
 /// onto a scripted step would invite a lane to replay it. Its CONTENT is the
-/// three-tier build every step gets (§6.3), so nothing here asks it to be bare.
+/// three-tier build every step gets, so nothing here asks it to be bare.
 #[test]
 fn auto_steps_carry_a_cseq_and_record_while_scripted_steps_carry_neither() {
     let mut seen_auto = 0;
@@ -136,7 +136,7 @@ fn auto_steps_carry_a_cseq_and_record_while_scripted_steps_carry_neither() {
     assert!(seen_auto > 50, "the fixtures exercise auto steps");
 }
 
-/// §6: every step carries a unique id, and every dwell anchors on `trigger` or
+/// Every step carries a unique id, and every dwell anchors on `trigger` or
 /// on a step that has already run — an anchor pointing forward would make the
 /// dwell underivable.
 #[test]
@@ -204,7 +204,7 @@ fn every_reference_resolves_within_the_document() {
     assert!(cross_references > 0, "the fixture set no longer exercises `after`");
 }
 
-/// §4: `(branch, position)` is the chain's stable key, so no two attempts of one
+/// `(branch, position)` is the chain's stable key, so no two attempts of one
 /// call may share one.
 #[test]
 fn attempt_positions_are_unique_within_their_branch() {
@@ -405,7 +405,7 @@ fn every_lane_verdict_is_ok_or_a_reasoned_block() {
     }
 }
 
-/// §13: a captured document carries its provenance and its coordinates, and
+/// A captured document carries its provenance and its coordinates, and
 /// nothing a capture could not have justified.
 #[test]
 fn captured_fixtures_stay_inside_the_generator_subset() {

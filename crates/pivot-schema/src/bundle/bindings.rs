@@ -1,4 +1,4 @@
-//! The lane's **identity binding** (`PCAP2TEST_PIVOT_V3.md` §4.3): which real
+//! The lane's **identity binding**: which real
 //! number each registered identity name becomes, per dial form.
 //!
 //! The registry NAMES and classifies; it never binds. The driver compiles the
@@ -16,9 +16,19 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BindingError {
     /// The lane bound no number for this identity.
-    UnboundIdentity { name: String },
+    UnboundIdentity {
+        /// The identity's name in the document.
+        name: String,
+    },
     /// The lane bound the identity, but not in the form the document asks for.
-    UnboundForm { name: String, form: String, bound: Vec<String> },
+    UnboundForm {
+        /// The identity's name in the document.
+        name: String,
+        /// The dial form asked for.
+        form: String,
+        /// The forms the lane bound it in.
+        bound: Vec<String>,
+    },
 }
 
 impl std::fmt::Display for BindingError {
@@ -44,6 +54,7 @@ pub struct IdentityBindings {
 }
 
 impl IdentityBindings {
+    /// A binding that holds no identity yet.
     pub fn new() -> Self {
         IdentityBindings::default()
     }
@@ -84,6 +95,7 @@ impl IdentityBindings {
         self.by_name.contains_key(name)
     }
 
+    /// The names of the bound identities, sorted.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.by_name.keys().map(String::as_str)
     }

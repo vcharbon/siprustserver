@@ -80,7 +80,7 @@ fn asks(transport: Transport, method: &str, call: &str, max_forwards: u8) -> Udp
          Content-Length: 0\r\n\r\n"
     );
     let connection = (transport != Transport::Udp).then(|| ConnectionId::new(41));
-    UdpPacket { connection, ..UdpPacket::unparsed(request.into_bytes(), at(CALLER), 0) }
+    UdpPacket { connection, ..UdpPacket::unparsed(request.into_bytes(), at(CALLER), None) }
 }
 
 /// What left: for whom, and the method of a request or the status of an answer.

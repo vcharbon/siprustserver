@@ -1,6 +1,6 @@
 /**
  * The `stack-owned` section: the values an RFC makes the sending stack's own,
- * which differ on any B2BUA replay of any capture (ADR-0062 item 5), the
+ * which differ on any B2BUA replay of any capture (ADR-0062), the
  * stack's own Contact, the dialog's own addresses as the stack keeps them,
  * and the dialog's session description where the captured side broke its
  * continuity.

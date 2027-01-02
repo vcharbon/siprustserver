@@ -1,4 +1,4 @@
-/** A cell's final status, read off its verification lines (ADR-0060 appendix §8). */
+/** A cell's final status, read off its verification lines (ADR-0060). */
 import * as Schema from "effect/Schema"
 import { describe, expect, it } from "vitest"
 import {

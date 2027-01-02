@@ -209,17 +209,21 @@ pub(super) fn node_names(value: &str, out: &mut Names) {
             continue;
         }
         let token = token.trim_matches(['.', '-', '_']);
-        let labels: Vec<&str> = token.split('.').collect();
-        let named = labels.len() >= 2
-            && labels.last().is_some_and(|l| l.starts_with(|c: char| c.is_ascii_alphabetic()))
-            && labels.iter().all(|l| {
-                !l.is_empty()
-                    && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-            });
-        if named {
+        if dotted_name(token) {
             out.hosts.push(token.to_string());
         }
     }
+}
+
+/// Whether `token` is a dotted name: two labels or more of letters, digits,
+/// hyphens and underscores, the last opening on a letter.
+pub(crate) fn dotted_name(token: &str) -> bool {
+    let labels: Vec<&str> = token.split('.').collect();
+    labels.len() >= 2
+        && labels.last().is_some_and(|l| l.starts_with(|c: char| c.is_ascii_alphabetic()))
+        && labels.iter().all(|l| {
+            !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
 }
 
 /// Whether a dotted token is a name of an IANA registry that SIP carries as

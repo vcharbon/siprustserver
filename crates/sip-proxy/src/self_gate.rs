@@ -142,7 +142,7 @@ impl IntakeAgeRecorder {
 }
 
 /// Production [`LoadSampler`]: intake saturation measured as the **age of
-/// packets at dequeue** (`Clock::now_ms − UdpPacket::arrival_ms`, recorded by
+/// packets at dequeue** (what elapsed since `UdpPacket::arrived`, recorded by
 /// every recv shard into one shared [`IntakeAgeRecorder`]). Each `elu()` read
 /// drains the window max and normalizes it against [`AGE_CRITICAL_MS`], so a
 /// saturated serial recv shard reads busy even with idle runtime workers.

@@ -1,5 +1,5 @@
 /**
- * The jobs of a session over the reference lane (ADR-0092 items 7, 14 to 16):
+ * The jobs of a session over the reference lane (ADR-0092):
  * a fuzz run that fails, its failure placed again and reduced; the calls of one
  * placed from the address the lane states for each party; a fuzz run stopped; campaigns of the workspace; the functions a pack adds. The suite
  * builds and drops its own database (`@sip/store/test-server`), and its

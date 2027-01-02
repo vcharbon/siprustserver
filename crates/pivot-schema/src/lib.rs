@@ -5,8 +5,8 @@
 //! them, and the choreography of every message. One format covers both ends of
 //! that range — a captured call is the degenerate straight-line case, an
 //! authored test uses the extension constructs, and one interpreter runs both.
-//! This crate owns the schema. The prose companion is `PCAP2TEST_PIVOT_V3.md`;
-//! where the two disagree, these structs govern.
+//! This crate owns the schema: each field's doc comment is its contract, and
+//! the description `pivot-schema schema pivot` prints for it.
 //!
 //! Five products, one per concern:
 //!
@@ -35,6 +35,9 @@
 //! field is modelled as an OPEN token or an open map here; this crate
 //! enumerates only what SIP itself closes.
 
+#![deny(missing_docs)]
+
+#[allow(missing_docs)]
 pub mod accessor;
 pub mod as_sent;
 pub mod body;
@@ -55,9 +58,11 @@ pub mod path;
 pub mod placement;
 pub mod postcondition;
 pub mod rule_copies;
+#[allow(missing_docs)]
 pub mod rules;
 pub mod schedules;
 pub mod scoping;
+#[allow(missing_docs)]
 pub mod tiers;
 pub mod token;
 pub mod violation;

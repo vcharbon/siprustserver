@@ -1,6 +1,6 @@
 /**
- * `defineCollector`: a collector written as one TypeScript module (ADR-0060
- * appendix §5). The module calls it with the steps it has; its manifest names
+ * `defineCollector`: a collector written as one TypeScript module (ADR-0060).
+ * The module calls it with the steps it has; its manifest names
  * the module's executable for each of them, and the step that runs is the one
  * `SIPRIG_STEP` states, a step the module lacks doing nothing. Each step
  * reads the decoded `context.v1`, `SIPRIG_STATE` and `SIPRIG_OUT`, and

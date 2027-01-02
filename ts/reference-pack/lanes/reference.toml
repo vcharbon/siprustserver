@@ -17,7 +17,11 @@ lifecycle = "managed"
 
 # Its target, a chain of one element: the runner, on one socket for both
 # sides, which carries no media and gives each b-leg a Call-ID of its own.
-# Every endpoint binds on loopback at a port the OS places.
+# Every endpoint binds on loopback at a port the OS places. Its `media` keeps
+# the parties from talking. A workspace's own copy of this lane that states it
+# `true` has them send their RTP to each other, which is enough for a call
+# with audio; six cases of `calls/media-matrix.ts` need a system that
+# relays it.
 [[target.chain]]
 name = "b2bua"
 caller_side = "127.0.0.1:5160"

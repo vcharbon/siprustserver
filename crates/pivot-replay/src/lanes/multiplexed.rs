@@ -139,10 +139,9 @@ impl Multiplexed {
             None => real.as_ref(),
         };
         let correlated = correlation.clone();
-        let core =
-            MuxCore::bind_on(fabric, specs.collect(), correlated, INBOX, 0, pending, clock.clone())
-                .await
-                .map_err(|e| Failure::Environment(format!("bind the multiplexer: {e}")))?;
+        let core = MuxCore::bind_on(fabric, specs.collect(), correlated, INBOX, 0, pending)
+            .await
+            .map_err(|e| Failure::Environment(format!("bind the multiplexer: {e}")))?;
         core.route_by_key();
         core.refuse_uncorrelated();
         let log = write_uncorrelated(correlation.clone());

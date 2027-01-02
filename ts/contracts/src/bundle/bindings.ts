@@ -1,5 +1,5 @@
 /**
- * The lane's **identity binding** (`PCAP2TEST_PIVOT_V3.md` §4.3), mirroring
+ * The lane's **identity binding**, mirroring
  * `pivot_schema::bundle::bindings`: which real number each registered identity
  * name becomes, per dial form.
  *

@@ -93,6 +93,18 @@ A LADDER LINE
   same bytes crossed between the same two addresses before in the call (a retransmission,
   or the network's copy). The pcapng leaves the dropped datagrams out.
 
+THE needs: LINE of minimise
+  decor(bob):cseq-tab, 1xx=reliable    the failure needs these pieces of the draw
+  nothing it drew: a plain call held 3.2 s fails so
+                                       the length alone fails it, and a shorter one may too: try
+                                       others with replay --fuzz-stretch talk-ms=2000
+  … (no CANCEL was sent)               no failing call sent the request the word names
+  … (not reduced)                      no flag takes it away: a held callee, its train, the
+                                       words of fz_failover
+  A step that reads N failed another way, or behind another failure, leaves the cause open. A
+  word kept because no call is legal without it was not seen to matter. A step lasts as long
+  as the failure's timer: seconds for a refusal, minutes for a timeout.
+
 EXAMPLE, from a checkout, the server under test at 192.0.2.5:5060
   cargo build --release -p loadgen -p callfuzz
   ./target/release/loadgen --target 192.0.2.5:5060 --bind-ip 192.0.2.1 --correlate to-user \\

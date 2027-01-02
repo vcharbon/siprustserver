@@ -35,8 +35,8 @@ pub struct Ways {
     /// A port that gives nothing to who awaits it, its datagrams waiting for
     /// who looks.
     pub unawaited: Option<u16>,
-    /// A port that panics as its first datagram is dated.
-    pub panics_dating: Option<u16>,
+    /// A port that panics as its first datagram is read.
+    pub panics_reading: Option<u16>,
 }
 
 /// The number of a datagram its party cannot open.
@@ -77,7 +77,6 @@ impl Kept {
 
 struct ByHand {
     ways: Ways,
-    origin: Instant,
     ports: Mutex<BTreeMap<u16, Arc<PacketQueue>>>,
     kept: Arc<Kept>,
 }
@@ -85,13 +84,8 @@ struct ByHand {
 struct HandPort {
     at: SocketAddr,
     ways: Ways,
-    origin: Instant,
     queue: Arc<PacketQueue>,
     kept: Arc<Kept>,
-}
-
-fn since_ms(origin: Instant) -> u64 {
-    u64::try_from(origin.elapsed().as_millis()).unwrap() + 1
 }
 
 #[async_trait]
@@ -99,8 +93,8 @@ impl SignalingNetwork for ByHand {
     async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
         let queue = Arc::new(PacketQueue::new(opts.queue_max));
         self.ports.lock().unwrap().insert(opts.addr.port(), queue.clone());
-        let (ways, origin, kept) = (self.ways, self.origin, self.kept.clone());
-        Ok(Box::new(HandPort { at: opts.addr, ways, origin, queue, kept }))
+        let (ways, kept) = (self.ways, self.kept.clone());
+        Ok(Box::new(HandPort { at: opts.addr, ways, queue, kept }))
     }
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {
         Vec::new()
@@ -135,6 +129,7 @@ impl UdpEndpoint for HandPort {
             std::future::pending::<()>().await;
         }
         let taken = self.queue.take().await;
+        assert_ne!(self.ways.panics_reading, Some(self.at.port()), "the read made to panic");
         self.kept.read_from.lock().unwrap().push(self.at.port());
         taken
     }
@@ -150,13 +145,6 @@ impl UdpEndpoint for HandPort {
     }
     fn queue_depth(&self) -> usize {
         self.queue.depth()
-    }
-    fn arrival_age(&self, arrival_ms: u64) -> Duration {
-        assert_ne!(self.ways.panics_dating, Some(self.at.port()), "the dating made to panic");
-        if arrival_ms == 0 {
-            return Duration::ZERO;
-        }
-        Duration::from_millis(since_ms(self.origin) - arrival_ms)
     }
     fn queue_max(&self) -> usize {
         self.queue.capacity()
@@ -176,8 +164,7 @@ pub struct Hands {
 
 impl Hands {
     pub fn new(ways: Ways) -> Self {
-        let origin = Instant::now();
-        let net = ByHand { ways, origin, ports: Mutex::default(), kept: Arc::default() };
+        let net = ByHand { ways, ports: Mutex::default(), kept: Arc::default() };
         let net = Arc::new(net);
         let config = RelayConfig::new(RELAY_IP, FIRST_PORT, PAIRS, INACTIVITY).unwrap();
         let (relay, notices) = media_relay::spawn(net.clone(), config);
@@ -230,8 +217,8 @@ impl Hands {
 
     /// `datagram` from `src`, at the relay's port `port` now.
     pub fn put_bytes(&self, port: u16, src: &str, datagram: Vec<u8>) {
-        let arrival_ms = if self.net.ways.dated { since_ms(self.net.origin) } else { 0 };
-        let packet = UdpPacket::unparsed(datagram, src.parse().unwrap(), arrival_ms);
+        let arrived = self.net.ways.dated.then(Instant::now);
+        let packet = UdpPacket::unparsed(datagram, src.parse().unwrap(), arrived);
         assert!(self.net.ports.lock().unwrap()[&port].offer(packet), "port {port} has room");
     }
 

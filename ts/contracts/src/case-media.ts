@@ -1,5 +1,5 @@
 /**
- * The pivot's `media` (`PCAP2TEST_PIVOT_V3.md` §12), mirroring
+ * The pivot's `media`, mirroring
  * `pivot_schema::media`: the shape of each RTP stream the capture showed on a
  * leg of the document, what a replay in shape mode plays toward the system
  * under test or expects from it. Read by a lane that replays media.
@@ -76,7 +76,7 @@ export const Expect = Schema.Struct({
 export interface Expect extends Schema.Schema.Type<typeof Expect> {}
 
 /**
- * How an authored stream is played, and what of it must be heard (§12.2). Absent: from the leg's
+ * How an authored stream is played, and what of it must be heard. Absent: from the leg's
  * own socket, in place of what the leg plays, under a numbering of its own, all of it heard.
  */
 export const StreamPlay = Schema.Struct({

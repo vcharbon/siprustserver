@@ -1,8 +1,6 @@
 /**
- * The vendored captures (`README.md`, "The vendored captures";
- * `capture/third-party/PROVENANCE.md`): each committed file still has the
- * SHA-256 its provenance states, and each is ingested with the identity
- * extraction and cut by the base's case generator under no Call-ID derivation
+ * The vendored captures (`capture/third-party/PROVENANCE.md`): each is
+ * ingested with the identity extraction and cut by the base's case generator under no Call-ID derivation
  * and the base's default leg rules.
  *
  * - `refer-transfer.pcap`, through a record-routing proxy that keeps the

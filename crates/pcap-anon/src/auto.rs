@@ -48,10 +48,7 @@ pub struct AnonymizeStats {
     pub shared_keys: usize,
     pub nested_fakes: usize,
     pub merged_call_ids: usize,
-    /// Distinct User-to-User payloads in an encoding other than hex, left
-    /// as found.
-    pub uui_skipped: usize,
-    /// Distinct hex User-to-User payloads that decode to no text, redacted.
+    /// Distinct User-to-User payloads the tool does not read, redacted whole.
     pub uui_redacted: usize,
     /// Distinct host names, charging ids, product texts and addresses mapped,
     /// and how many of them share their fake with another.
@@ -187,7 +184,6 @@ fn stats(report: &anonymize::Report) -> AnonymizeStats {
         shared_keys: report.shared_keys(),
         nested_fakes: report.nested_fakes(),
         merged_call_ids: report.merged_call_ids,
-        uui_skipped: report.uui_skipped,
         uui_redacted: report.uui_redacted,
         hosts: names.hosts,
         charging_ids: names.icids,

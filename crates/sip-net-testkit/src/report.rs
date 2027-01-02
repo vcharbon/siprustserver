@@ -32,6 +32,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 
 use layer_harness::Stamped;
+use tokio::time::Instant;
 
 use crate::contracts::SignalingNetworkEvent;
 use crate::types::RecvDisposition;
@@ -145,7 +146,7 @@ struct RecvHalf<'a> {
     bind_key: &'a str,
     src: SocketAddr,
     raw: &'a [u8],
-    arrival_ms: u64,
+    arrived: Option<Instant>,
     at_ms: u64,
     disposition: RecvDisposition,
     /// A `RecvConsumed` marker claimed this arrival.
@@ -170,7 +171,7 @@ impl RecvHalf<'_> {
 
 /// The arrivals by the packet a `RecvConsumed` names: bind key, source,
 /// arrival stamp and bytes.
-type ReadKey<'a> = (&'a str, SocketAddr, u64, &'a [u8]);
+type ReadKey<'a> = (&'a str, SocketAddr, Option<Instant>, &'a [u8]);
 
 /// The arrivals by the send that delivers them: receiver, source and bytes.
 type DeliveryKey<'a> = (SocketAddr, SocketAddr, &'a [u8]);
@@ -311,7 +312,7 @@ fn paired_sip_entries(
                     bind_key,
                     src: packet.src,
                     raw: &packet.raw,
-                    arrival_ms: packet.arrival_ms,
+                    arrived: packet.arrived,
                     at_ms: s.at_ms,
                     disposition: *disposition,
                     read: false,
@@ -326,13 +327,13 @@ fn paired_sip_entries(
     // stamp, so equality is exact; byte-identical retransmits claim in FIFO
     // order, matching the queue's pop order.)
     let mut unread: Claims<ReadKey<'_>> = Claims::new(
-        recvs.iter().enumerate().map(|(i, r)| ((r.bind_key, r.src, r.arrival_ms, r.raw), r.seq, i)),
+        recvs.iter().enumerate().map(|(i, r)| ((r.bind_key, r.src, r.arrived, r.raw), r.seq, i)),
     );
     for s in events {
         let SignalingNetworkEvent::RecvConsumed { bind_key, packet } = &s.event else {
             continue;
         };
-        let read = (bind_key.as_str(), packet.src, packet.arrival_ms, &packet.raw[..]);
+        let read = (bind_key.as_str(), packet.src, packet.arrived, &packet.raw[..]);
         if let Some(r) = unread.claim(&read, 0).and_then(|i| recvs.get_mut(i)) {
             r.read = true;
         }
@@ -521,7 +522,7 @@ mod tests {
             event: SignalingNetworkEvent::RecvItem {
                 bind_key: at.to_string(),
                 disposition: RecvDisposition::Delivered,
-                packet: UdpPacket::unparsed(raw.as_bytes().to_vec(), from.parse().unwrap(), seq),
+                packet: UdpPacket::unparsed(raw.as_bytes().to_vec(), from.parse().unwrap(), None),
                 wire: crate::contracts::WireStamp::of_bytes(raw.as_bytes()),
             },
             seq,

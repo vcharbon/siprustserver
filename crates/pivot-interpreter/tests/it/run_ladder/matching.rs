@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// **A finding is not an abort** (§9.1, §11.2): a gating inline check that does
+/// **A finding is not an abort**: a gating inline check that does
 /// not hold fails the VERDICT and the flow keeps walking — the matched message
 /// is still one the next step composes over, so the run ends by its own
 /// scripted teardown and the close has nothing to do.

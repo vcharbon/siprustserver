@@ -27,7 +27,7 @@ export interface DeltaRule<F, S extends string = string> {
   /**
    * The rule's name: lane lists, docs and stored verdicts read it, so it never
    * changes, save once for a row that moves to the generic rows under a name in
-   * one deployment's vocabulary (ADR-0062 item 7).
+   * one deployment's vocabulary (ADR-0062).
    */
   readonly id: string
   /** The section the deployment placed the rule in: sections run in the deployment's order. */

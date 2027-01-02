@@ -109,9 +109,6 @@ impl<'a, 'p> Runner<'a, 'p> {
             let Some(step) = self.next_send() else { return true };
             self.consume_event(&step);
             if !self.emit(&step, None).await {
-                // A send the run cannot compose, pace or put on the wire is a
-                // script it cannot keep following (§11.2): the close ends what
-                // the legs still hold.
                 self.end_script(Some(&step.leg), Some(&step.id));
                 return false;
             }
@@ -156,7 +153,7 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// A compressible dwell on a virtual clock still rides — virtual time costs
     /// nothing and the dwell carries the causal order — while a `timer_linked`
     /// one is what a system timer measures and is never shortened. A send held
-    /// past what its leg awaits (§6.7h) goes out when its [`HeldTiming`] says.
+    /// past what its leg awaits goes out when its [`HeldTiming`] says.
     pub(super) fn dwell_deadline(&self, step: &CompiledStep) -> Option<Instant> {
         match self.instance.cursor().held_send(&step.id) {
             Some(HeldTiming::OnArrivalOf(taken)) => self.completed_at.get(&taken.id).copied(),
@@ -166,7 +163,7 @@ impl<'a, 'p> Runner<'a, 'p> {
     }
 
     /// When a send its leg makes past an arrival it still awaits goes out at
-    /// the document's offset (§6.7h): its anchor plus its dwell, or, while
+    /// the document's offset: its anchor plus its dwell, or, while
     /// that anchor has not happened, the nearest anchor up its chain that
     /// has, plus every dwell between.
     fn offset_up_the_chain(&self, step: &CompiledStep) -> Option<Instant> {
@@ -308,7 +305,7 @@ impl<'a, 'p> Runner<'a, 'p> {
 
     /// A budget that ran out. A required expect FAILS and ENDS THE SCRIPT — the
     /// message it waits for is missing, so the run cannot compose what comes
-    /// after it (§11.2); an `optional` one is released, because the budget is how
+    /// after it; an `optional` one is released, because the budget is how
     /// long the document tolerates the absence it already declared — and a
     /// release is the only rule that does not wedge the steps behind it forever.
     pub(super) fn expire_expects(&mut self) -> bool {
@@ -358,10 +355,10 @@ pub(super) enum Wake {
     Message { actor: String, message: Box<SipMessage> },
     /// A socket closed or errored under the run, in the transport's own words.
     Closed { actor: String, detail: String },
-    /// The lane reported one occurrence of an event (§6.7g).
+    /// The lane reported one occurrence of an event.
     Event(String),
     /// The run is told to hang up.
     HungUp,
-    /// The lane's injector answered an `inject` (§6.6).
+    /// The lane's injector answered an `inject`.
     Injected(super::injects::Answer),
 }

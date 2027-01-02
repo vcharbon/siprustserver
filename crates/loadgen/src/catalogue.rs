@@ -294,7 +294,6 @@ mod tests {
             64,
             8,
             Duration::from_secs(20),
-            sip_clock::Clock::test_at(0),
         )
         .await
         .unwrap();

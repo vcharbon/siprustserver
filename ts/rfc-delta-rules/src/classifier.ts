@@ -1,5 +1,5 @@
 /**
- * The ready classifier over the generic rows (ADR-0062 item 4): a deployment
+ * The ready classifier over the generic rows (ADR-0062): a deployment
  * that places no row of its own ships lane lists only. Its lists name generic
  * ids; a cell's probes are named by the rows in this package's order, under the
  * facts {@link rfcFactsOf} reads off the cell once, and classed by the lane's

@@ -54,7 +54,10 @@ fn claims(direction: SdpDirection) -> bool {
 }
 
 /// The live early dialogs of one offer, by the To tag of each, and the
-/// answer put in force last, as its dialog stated it.
+/// answer put in force last, as its dialog stated it. They are those of one
+/// leg, read from its signalling alone: on the caller's leg of an anchored
+/// call, a fork that the callee's leg puts in force by a new address may
+/// leave another dialog attached.
 #[derive(Debug, Default)]
 pub(crate) struct Early {
     dialogs: BTreeMap<String, Dialog>,
@@ -155,9 +158,9 @@ fn narrowed(dialog: &Dialog, answer: Description) -> Description {
 }
 
 /// What `answer` states after `before`: its addresses and direction, but
-/// that an answer at no address of its own (the unspecified address, RFC
-/// 3264 §8.4) states no new address: it keeps the one stated before, and
-/// receives nothing, since nothing can be sent to it.
+/// that an answer at the unspecified address (RFC 3264 §8.4) keeps the
+/// address stated before and receives nothing. One at a domain name (RFC
+/// 4566 §5.7) is read the same way: the rules resolve no name.
 fn restated(before: Option<Stated>, answer: &Description) -> Stated {
     match (answer.rtp, before) {
         (Some(_), _) => (answer.rtp, answer.rtcp, answer.direction),

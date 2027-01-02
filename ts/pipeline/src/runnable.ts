@@ -23,7 +23,7 @@
  *   whatever the method was.
  * They cost the replay the same way. Where no leg captured the missing half, the
  * step composes out of nothing — a transaction-derived ACK draws its R-URI,
- * Route set, Via and CSeq from a final that is not there (§6.3), and a response
+ * Route set, Via and CSeq from a final that is not there, and a response
  * step answers a transaction the actor never receives — and the run refuses at
  * the step. Where the PEER leg captured it, the B2BUA relays it and it arrives on
  * a leg holding no step for it, an unexpected datagram on a document that is
@@ -83,7 +83,7 @@ const carriesBody = (step: Flow.Step): boolean => {
 
 /**
  * Whether the document states this message as REPEATED — a ladder the capture
- * measured, which the replay re-paces (§6.9).
+ * measured, which the replay re-paces.
  */
 const repeats = (step: Flow.Step): boolean => (step.retransmits ?? 0) > 0
 
@@ -694,7 +694,7 @@ const isRelayedSuccess = (step: Flow.Step, leg: string): boolean =>
 /**
  * The index of the far leg's 2xx the SUT relayed onto `leg` as the 2xx at
  * `at`: the step the 2xx's delay is anchored on, where the cut stamped a
- * cross-leg 2xx-to-INVITE there — the relay the classifier read (§6.9) — and
+ * cross-leg 2xx-to-INVITE there — the relay the classifier read — and
  * otherwise the nearest cross-leg 2xx sent within relay proximity of the 2xx's
  * own instant, before or after it in the merged order: two captures, two
  * clocks, and the classifier anchors a relay stamped later than its arrival

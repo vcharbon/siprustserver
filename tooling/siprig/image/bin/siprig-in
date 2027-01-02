@@ -5,6 +5,8 @@
 #                                  asked of the site itself, never through a proxy
 #   siprig-in busy                 the pack's commands running here, one line each (exit 1: none)
 #   siprig-in verb <verb> <args>…  the pack's command siprig-<verb> (`campaign`, `replay`, …), with the store's environment
+#   siprig-in verbs                the verbs, the pack's then the base's own, one line each as its command's
+#                                  header states it: a line `#   <verb> <args>  <what>`, one per form
 #   siprig-in exec <command>…      any command, with the store's environment
 #   siprig-in pg-dump <file>       pgdata/ started on a private socket and dumped whole (`pg_dumpall`) into <file>
 #   siprig-in pg-restore <file>    <file> restored into a fresh pgdata.new/; pgdata/ is never touched
@@ -14,7 +16,7 @@
 # process is marked busy (/run/siprig/busy/<pid>) while it lives; `busy` also
 # lists what the pack's own `siprig-busy` prints, where it ships one. The
 # base's commands (`siprig-in`, `-site`, `-store`, `-workspace`, `-busy`) are
-# no verb. The pg verbs run in a one-off container of a stopped workspace.
+# no verb. `verbs` and the pg verbs run in a one-off container of a stopped workspace.
 set -euo pipefail
 verb="${1:-}"; shift || true
 
@@ -60,6 +62,34 @@ need_verb() {
   esac
 }
 
+# The forms of the verb <name>, off the header of its command <file>, or its name alone.
+forms_of() {
+  local name=$1 file=$2 forms
+  forms="$(LC_ALL=C sed -n -e '1d' -e '/^[^#]/q' -e "s/^#   \($name .*\)/  \1/p" "$file")"
+  printf '%s\n' "${forms:-  $name}"
+}
+
+# Every verb PATH answers, under a heading for each directory that holds one; a command hidden by
+# another of its name earlier on PATH is left out, and so are BASE_COMMANDS.
+verbs() {
+  local dirs dir file name forms seen=" " base
+  base="$(dirname "$(readlink -f "$0")")"
+  IFS=: read -ra dirs <<<"$PATH"
+  for dir in "${dirs[@]}"; do
+    forms=""
+    for file in "$dir"/siprig-*; do
+      name="${file##*/siprig-}"
+      case "$seen$BASE_COMMANDS" in *" $name "*) continue ;; esac
+      [ -x "$file" ] || continue
+      seen+="$name "
+      forms+="$(forms_of "$name" "$file")"$'\n'
+    done
+    [ -n "$forms" ] || continue
+    if [ "$(readlink -f "$dir")" = "$base" ]; then echo "The base image's verbs:"; else echo "The pack's verbs:"; fi
+    printf '%s' "$forms"
+  done
+}
+
 # <file>, a dump of a cluster whose superuser is siprig, restored into the running cluster
 # on the private socket; the dump's `CREATE ROLE siprig;` is left out, since initdb made that
 # role, and any other error stops the restore (its status returned).
@@ -97,6 +127,7 @@ case "$verb" in
     echo "$$ $name $*" > "$BUSY/$$"
     exec "siprig-$name" "$@"
     ;;
+  verbs) verbs ;;
   exec) server; exec "$@" ;;
   pg-dump)
     file="${1:?pg-dump <file>}"

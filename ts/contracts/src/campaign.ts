@@ -31,7 +31,7 @@ export const PivotReplayCell = Schema.Struct({
   /** The lane preset's own name — deployment vocabulary, so an open token. */
   lane: Schema.String,
   /**
-   * The §4.3 overlay, passed to the run verbatim. The escape hatch for a case
+   * The run overlay, passed to the run verbatim. The escape hatch for a case
    * whose routing no compiler states yet.
    */
   overlay: Schema.optionalKey(RunOverlay),

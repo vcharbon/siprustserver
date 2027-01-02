@@ -168,8 +168,8 @@ export interface Run extends Schema.Schema.Type<typeof Run> {}
 /**
  * The case set a run names: `full` is every case the pinned prep cut for the
  * capture, `cases` an explicit subset, `timeline` the capture whole on its
- * captured timing. Any of them is a run of the cases it holds; a
- * `full` one also states the capture's case set.
+ * captured timing (reserved: no run makes one). Any of them is a run of the
+ * cases it holds; a `full` one also states the capture's case set.
  */
 export const SetKind = Schema.Literals(["full", "cases", "timeline"])
 export type SetKind = Schema.Schema.Type<typeof SetKind>

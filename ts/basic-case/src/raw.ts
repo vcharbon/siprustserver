@@ -2,7 +2,7 @@
  * What a message the author states is written with: the values of the run as
  * variables, and the `sip` template that writes a datagram of any bytes with
  * them. A variable is put in a text or a template as `${…}` of the language;
- * the run resolves it when the message leaves (`PCAP2TEST_PIVOT_V3.md` §8.1),
+ * the run resolves it when the message leaves,
  * so none is ever spelled by hand.
  */
 import { Tokens } from "@sip/contracts"
@@ -28,7 +28,7 @@ export interface LegVariables {
   readonly remoteTarget: Variable
   /** The dialog's route set, as the value of one Route. */
   readonly routeSet: Variable
-  /** The CSeq number the leg's next request takes. */
+  /** The CSeq number the leg's next request takes; refused while several early dialogs of the leg ring. */
   readonly nextCseq: Variable
   /** The party's own `host:port`. */
   readonly address: Variable
@@ -41,7 +41,7 @@ export interface StepVariables {
   /** The branch of its top Via: a CANCEL, and the ACK of a refusal, carry their INVITE's (RFC 3261 §9.1, §17.1.1.3). */
   readonly branch: Variable
   readonly cseq: Variable
-  /** The value of its header `name`. */
+  /** The value of the first row of its header `name`: a message with several Via rows is answered with an ordinary `send`. */
   readonly header: (name: string) => Variable
 }
 

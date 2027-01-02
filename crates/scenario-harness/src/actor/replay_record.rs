@@ -13,7 +13,7 @@ pub struct RecordedFinal {
 
 /// One entry of the replay record — an observed final beside its expectation,
 /// a request the reactor (not the script) serviced on a `Scripted` actor, or a
-/// policy-blessed substitution (ADR-0024 §6).
+/// policy-blessed substitution (ADR-0024).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplayEntry {
     Final(RecordedFinal),

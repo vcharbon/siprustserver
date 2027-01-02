@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # The base's `fuzz` command (`ts/siprig/src/fuzz-cli.ts`): calls drawn from a seed on one lane, judged.
+#
+#   fuzz --lane <lane>                calls drawn from a seed on a lane, judged
 set -euo pipefail
 pkg=/opt/siprig/ts/siprig
 exec "$pkg/node_modules/.bin/tsx" "$pkg/src/fuzz-cli.ts" "$@"

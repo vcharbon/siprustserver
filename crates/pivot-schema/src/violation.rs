@@ -1,7 +1,7 @@
-//! `rfc_violations` (`PCAP2TEST_PIVOT_V3.md` §11.1): a rule a message the flow
+//! `rfc_violations`: a rule a message the flow
 //! ALREADY carries breaks, stated as a fact about the run.
 //!
-//! Distinct from `deviations` (§11), which changes what an emission looks like.
+//! Distinct from `deviations`, which changes what an emission looks like.
 //! A violation here is behavioural: the message is byte-compliant and its
 //! TIMING or its context is what breaks the rule, so an interpreter reproduces
 //! it by replaying the flow unchanged.

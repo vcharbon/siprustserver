@@ -30,6 +30,11 @@
 //!   one offer/answer exchange at a time, through the elements its answered
 //!   exchanges show relaying the media, a verdict per stream; what the
 //!   capture does not show of a call's start is not judged.
+//! - **Limits.** A video stream and a second audio stream are not read:
+//!   their datagrams stay `non_sip`. STUN or DTLS on a stated port is an
+//!   unreadable record. A capture sees no delivery, so an answer holds for
+//!   both ends from its capture instant and a packet an element kept is a
+//!   note.
 //!
 //! ADR-0077 holds the decisions.
 

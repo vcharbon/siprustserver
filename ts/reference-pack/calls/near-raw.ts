@@ -1,3 +1,4 @@
+/** One OPTIONS whose Content-Length states more bytes than it has: the system answers 400 (RFC 3261 §18.3). */
 import { CallFlow, defineFlow } from "@sip/basic-case"
 
 const CALLER = "sip:alice@atlanta.example.com"

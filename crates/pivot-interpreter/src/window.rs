@@ -1,5 +1,5 @@
 //! How long a run keeps its endpoints past the start of its settle, and who
-//! is told the instant its flow settled within it (§10).
+//! is told the instant its flow settled within it.
 
 use std::sync::Arc;
 use std::time::Duration;

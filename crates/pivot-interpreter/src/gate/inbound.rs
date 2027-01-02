@@ -27,7 +27,7 @@ pub struct Inbound {
     /// response.
     pub ruri: Option<String>,
     /// The From/To dialog identity, off `sip-message`'s own accessors: the two
-    /// tags, the two user parts and the two whole URIs the §9 check vocabulary
+    /// tags, the two user parts and the two whole URIs the check vocabulary
     /// names.
     pub from_tag: Option<String>,
     pub to_tag: Option<String>,

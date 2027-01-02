@@ -1,5 +1,5 @@
 //! RFC 3261 §17.2 absorption — the live classification of inbound datagrams
-//! (a capture marks its own, ADR-0072 §4) — and the two views of the datagram
+//! (a capture marks its own, ADR-0072) — and the two views of the datagram
 //! stream it separates.
 //!
 //! A receiving stack sees one stream of datagrams and owes two answers about
@@ -412,8 +412,8 @@ impl Absorption {
         std::mem::take(&mut *self.repeats.lock().unwrap())
     }
 
-    /// Every datagram sighted, in arrival order — what §14 of the pivot spec
-    /// records and what retransmission ladders are counted from.
+    /// Every datagram sighted, in arrival order: what a run's recording
+    /// holds and what retransmission ladders are counted from.
     pub fn wire_view(&self) -> Vec<WireEntry> {
         self.log.entries()
     }

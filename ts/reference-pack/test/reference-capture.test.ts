@@ -1,6 +1,5 @@
 /**
- * The recording of the pack's captures (`README.md`, "The reference capture"
- * and "The recorded samples"): for each recorded case, the base's campaign
+ * The recording of the pack's captures: for each recorded case, the base's campaign
  * run plays its source on the reference lane, through a workspace holding it
  * on free loopback addresses, and the B2BUA runner it stands captures the
  * call. Each cell passes and its capture shows the call on both legs: the
@@ -11,7 +10,9 @@
  * the callee side; the re-INVITE's hold offer and its answer on both legs.
  * Each answered call shows the parties' display names and numbers on the
  * caller's leg. With `REFERENCE_CAPTURE_WRITE=1` each run's capture replaces
- * its committed one under `capture/` (`just reference-capture`). Each
+ * its committed one under `capture/` (`just reference-capture`). The parties
+ * sit on 127.0.0.2 and the runner on 127.0.0.1: the cut tells the system from
+ * its parties by address, and no documentation address binds unprivileged. Each
  * committed capture shows the same, with no database or binary at hand.
  *
  * A case source leading out of the pack is refused before the run's job

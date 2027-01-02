@@ -126,7 +126,7 @@ fn read(socket: &UdpSocket) -> io::Result<UdpPacket> {
         let mut buf = buf.try_borrow_mut().map_err(io::Error::other)?;
         let (len, src) = socket.recv_from(&mut buf)?;
         let datagram = buf.get(..len).unwrap_or_default().to_vec();
-        Ok(UdpPacket::unparsed(datagram, src, 0))
+        Ok(UdpPacket::unparsed(datagram, src, None))
     });
     received.map_err(io::Error::other)?
 }
@@ -210,10 +210,6 @@ impl UdpEndpoint for MediaSocket {
     /// The kernel does not say how many wait.
     fn queue_depth(&self) -> usize {
         0
-    }
-
-    fn arrival_age(&self, _arrival_ms: u64) -> Duration {
-        Duration::ZERO
     }
 
     fn queue_max(&self) -> usize {

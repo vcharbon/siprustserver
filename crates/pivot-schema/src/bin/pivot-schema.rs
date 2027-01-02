@@ -1,9 +1,10 @@
 //! `pivot-schema` — publish the pivot contracts, normalise documents to them and
 //! check what a schema cannot.
 //!
-//! Six subcommands, one product each: `schema` emits the JSON Schema other
-//! languages' mirrors are checked against — for the two authored documents and
-//! for the four record kinds a run leaves behind — `fmt` is the normative
+//! Six subcommands, one product each: `schema` emits the JSON Schema of every
+//! format of the replay tooling, each field with what it means — the two
+//! authored documents, the record kinds a run leaves behind and, as
+//! `ts/contracts` publishes them, the formats TypeScript owns — `fmt` is the normative
 //! canonical formatter, `lint` runs the semantic rules over one file or over
 //! one document per stdin line, `tiers` emits the
 //! tier / body-handling data a generator would otherwise reverse-engineer,
@@ -30,7 +31,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Print a JSON Schema on stdout.
+    /// Print a format's JSON Schema on stdout: every field and what it means.
+    ///
+    /// In the formats from `pivot` to `rfc`, a key a file does not hold means
+    /// "none", and nothing else; the last four say what an absent key means.
+    ///
+    /// A cell holds other files. `verifications.json`: each check of the cell and
+    /// what it answered, where `pending` is no failure (a check answered once the
+    /// cell had landed keeps it, on a cell that passed too). `error.txt`: why the
+    /// cell reached no verdict. `stderr.txt`: what the interpreter of a cell that
+    /// did not pass printed. `skipped.json`, alone: why the cell did not run.
     Schema {
         #[arg(value_enum)]
         which: Contract,
@@ -79,24 +89,49 @@ enum Command {
     },
 }
 
-/// The contracts this crate owns: the two documents a pipeline authors, and the
-/// four record kinds one run leaves behind.
+/// The formats `schema` prints: the two documents a pipeline authors, the
+/// record kinds one run leaves behind, and the four last, which TypeScript owns
+/// and `fmt` does not read.
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Contract {
-    /// The pivot v3 scenario document.
+    /// The pivot v3 scenario document: a case as it was cut, and a cell's
+    /// `pivot.json`, the same document as it ran.
     Pivot,
     /// The correlation-rule file.
     Rules,
-    /// A run bundle's `run-config.json`: the lane's compiled configuration.
+    /// A cell's `run-config.json`: the lane's compiled configuration.
     RunConfig,
-    /// A run bundle's `verdict.json`: what the run decided, and why.
+    /// A cell's `verdict.json`: what the run decided, and why.
     Verdict,
-    /// A run bundle's `timing.json`: when the run started and settled.
+    /// A cell's `timing.json`: when the run started and settled.
     Timing,
-    /// One line of a run bundle's `recording/<leg>.jsonl`.
+    /// One line of a cell's `recording/<leg>.jsonl`.
     Recording,
-    /// A run bundle's `rfc.json`: the post-run RFC audit, or that none ran.
+    /// A cell's `rfc.json`: the post-run RFC audit, or that none ran.
     Rfc,
+    /// One line of a cell's `confrontation.ndjson`: a difference from the
+    /// capture, and the class a lane's rules give it.
+    Confrontation,
+    /// A cell's `classification.json`: how many differences of each class.
+    Classification,
+    /// What `compare --json` prints: two run sets, call by call.
+    CompareReport,
+    /// The report of one run set: how every call of it ended.
+    RunReport,
+}
+
+/// The schema derived from the type that models the format.
+fn derived<T: schemars::JsonSchema>() -> Result<String, String> {
+    canonical::format(&schemars::schema_for!(T)).map_err(|e| e.to_string())
+}
+
+/// A schema `ts/contracts` publishes, built into this binary: an installed one
+/// has no checkout to read it from. The library embeds none, since products
+/// build it from contexts that hold no `ts/`.
+macro_rules! published {
+    ($file:literal) => {
+        Ok(include_str!(concat!("../../../../ts/contracts/schemas/", $file)).to_string())
+    };
 }
 
 fn main() -> ExitCode {
@@ -113,15 +148,19 @@ fn run(cli: Cli) -> Result<(), String> {
     match cli.command {
         Command::Schema { which } => {
             let schema = match which {
-                Contract::Pivot => schemars::schema_for!(PivotV3),
-                Contract::Rules => schemars::schema_for!(RuleFile),
-                Contract::RunConfig => schemars::schema_for!(RunConfig),
-                Contract::Verdict => schemars::schema_for!(RunVerdict),
-                Contract::Timing => schemars::schema_for!(RunTiming),
-                Contract::Recording => schemars::schema_for!(RecordedMessage),
-                Contract::Rfc => schemars::schema_for!(RunRfcAudit),
+                Contract::Pivot => derived::<PivotV3>(),
+                Contract::Rules => derived::<RuleFile>(),
+                Contract::RunConfig => derived::<RunConfig>(),
+                Contract::Verdict => derived::<RunVerdict>(),
+                Contract::Timing => derived::<RunTiming>(),
+                Contract::Recording => derived::<RecordedMessage>(),
+                Contract::Rfc => derived::<RunRfcAudit>(),
+                Contract::Confrontation => published!("confrontation.schema.json"),
+                Contract::Classification => published!("classification.schema.json"),
+                Contract::CompareReport => published!("compare-report.schema.json"),
+                Contract::RunReport => published!("run-report.schema.json"),
             };
-            print!("{}", canonical::format(&schema).map_err(|e| e.to_string())?);
+            print!("{}", schema?);
             Ok(())
         }
         Command::Fmt { file, as_contract, write, check } => {
@@ -236,6 +275,12 @@ fn format_as(text: &str, contract: Option<Contract>) -> Result<String, String> {
             Err("a recording is JSON Lines — one message per line, not one document; \
              `schema recording` publishes the line's contract"
                 .into())
+        }
+        Contract::Confrontation
+        | Contract::Classification
+        | Contract::CompareReport
+        | Contract::RunReport => {
+            Err("TypeScript owns this format: `schema` prints it, `fmt` does not read it".into())
         }
     }
 }

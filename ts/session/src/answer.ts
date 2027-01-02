@@ -1,4 +1,4 @@
-/** What a session answers to a call and to a stop (ADR-0092 item 3, appendix §3). */
+/** What a session answers to a call and to a stop (ADR-0092). */
 import * as Schema from "effect/Schema"
 
 /** One error of the type check, at its place in the code the caller sent. */

@@ -73,12 +73,31 @@ export const CASES = `import { answered, busy, dialling, held, silent, thereAndB
 /** The answer of session `id` to `code`, waited for as long as it takes. */
 export const asked = (place: Place, id: string, code: string, wait = 50) => SessionClient.evaluate(place.root, id, code, { wait, answers: "2 minutes" })
 
-/** The `value` of an expression after `code`, a value JSON holds. */
+/** What session `id` prints of `code`; any other answer than `Done` fails with the whole of it. */
+export const done = (place: Place, id: string, code: string) =>
+  Effect.flatMap(asked(place, id, code), (answer) =>
+    answer._tag === "Done" ? Effect.succeed(answer.printed) : Effect.die(new Error(JSON.stringify(answer, null, 2))))
+
+/** What the call `run` of session `id` printed, once it is done, each ask waiting as long as one may. */
+const printedBy = (place: Place, id: string, run: string): Effect.Effect<string, unknown, Services> =>
+  Effect.flatMap(
+    asked(place, id, `{ const over = yield* wait("${run}"); if (over._tag === "Done") print(output("${run}")); else if (over._tag !== "Running") throw new Error(JSON.stringify(over)) }`),
+    (answer) =>
+      answer._tag !== "Done"
+        ? Effect.die(new Error(JSON.stringify(answer, null, 2)))
+        : answer.printed === ""
+        ? printedBy(place, id, run)
+        : Effect.succeed(answer.printed)
+  )
+
+/** The `value` of an expression after `code`, a value JSON holds, waited for past the answer of an ask that goes on. */
 export const valued = (place: Place, id: string, code: string, value: string) =>
-  Effect.flatMap(asked(place, id, `${code}\nprint(JSON.stringify(${value}))`), (answer) =>
-    answer._tag === "Done"
-      ? Effect.sync(() => JSON.parse(answer.printed.trim().split("\n").at(-1)!))
-      : Effect.die(new Error(JSON.stringify(answer, null, 2))))
+  Effect.gen(function*() {
+    const answer = yield* asked(place, id, `${code}\nprint(JSON.stringify(${value}))`)
+    if (answer._tag !== "Done" && answer._tag !== "Running") return yield* Effect.die(new Error(JSON.stringify(answer, null, 2)))
+    const printed = answer._tag === "Done" ? answer.printed : yield* printedBy(place, id, answer.id)
+    return JSON.parse(printed.trim().split("\n").at(-1)!)
+  })
 
 /** Whether the process `pid` is there; one its parent has not reaped is. */
 export const isThere = (pid: number): boolean => fs.existsSync(`/proc/${pid}`)

@@ -1,5 +1,5 @@
 //! The lane's media plane: what a rewritten SDP body carries
-//! (`PCAP2TEST_PIVOT_V3.md` §8.3, tokens `c=addr` and `m=port`).
+//! (tokens `c=addr` and `m=port`).
 //!
 //! One source answers both tokens — the address every rewritten `c=` line takes
 //! and the port every rewritten `m=` line takes — so a replayed offer never

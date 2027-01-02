@@ -354,8 +354,7 @@ async fn deliver<'a>(
             after_a_refusal(shared, connection, reading).await;
         }
         PreIngressAction::Accept | PreIngressAction::AcceptAhead => {
-            let arrival_ms = u64::try_from(shared.clock.now_ms()).unwrap_or(0);
-            let mut packet = arrival.into_packet(connection.peer, arrival_ms);
+            let mut packet = arrival.into_packet(connection.peer, Instant::now());
             packet.connection = Some(connection.id);
             packet.zone.clone_from(&reading.zone);
             let Some(place) = place(shared, connection, reading, packet.raw.len()).await else {

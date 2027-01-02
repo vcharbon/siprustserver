@@ -1,6 +1,6 @@
 /**
- * The operation steps of one cell on a hosted lane (upstream ADR-0060
- * appendix §7, `@sip/rig` `OperationStep`): each inject its run asks is the
+ * The operation steps of one cell on a hosted lane (upstream ADR-0060,
+ * `@sip/rig` `OperationStep`): each inject its run asks is the
  * operation its lane binds by that name, run with the cell's context and the
  * binding's parameters (`@sip/rig` `OperationRun`); once its cell ended, every
  * step whose inject started is healed in reverse, a failed inject's too, each

@@ -1,5 +1,5 @@
 /**
- * The run of one operation instance (ADR-0060 appendix §7, with the rules of
+ * The run of one operation instance (ADR-0060, with the rules of
  * ADR-0049 §2): `inject`, then, whatever happened since, `heal` and its
  * `probe`. Each step is announced and concluded by an {@link Event}:
  * `inject`, then `injected` or `failed`; `heal`, then `healed` or `failed`;

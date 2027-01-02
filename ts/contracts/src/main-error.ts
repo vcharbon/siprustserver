@@ -3,84 +3,63 @@
  * reader leads with. Pure — the bundle reader hands it what it read, and this
  * decides nothing about disk or SQL.
  *
- * The precedence is the one {@link MainError} states: the interpreter's
- * refusal, else the charged audit finding on the earliest offending message,
- * else the step the run died waiting at, else the first failure under its own
- * tag, else the first record no rule accepts, else the earliest body row no
- * rule accepts — the earliest a rule names, where one does. Where the body
- * gate is what refused the cell (every verdict failure a named rule accepts),
- * that row leads right after the refusal and the charges, ahead of the header
- * gate's rows: a body row leads where both gates refused the cell. A verdict
- * failure a lane rule answered (a passing shape record at its step) never
- * leads over a record no rule accepts. A scripted party's
- * source fault is never a main error: it fails no cell, and stands beside the
- * SUT's failure where one stands. A cell that passed or was skipped has no
- * main error. A failing cell with nothing to read is said to have none rather
- * than left blank, so a row never shows a failure with no name.
+ * The precedence is the one {@link MainErrorKind} states. Two gates move it:
+ * where the body gate is what refused the cell (every verdict failure a named
+ * rule accepts), the body row leads right after the refusal and the charges,
+ * then the header gate's rows; and a verdict failure a lane rule answered (a
+ * passing shape record at its step) never leads over a record no rule accepts.
+ * A failing cell with nothing to read is said to have none rather than left
+ * blank, so a row never shows a failure with no name.
  */
 import * as Schema from "effect/Schema"
 import * as Bundle from "./bundle/index.js"
 import * as Records from "./confrontation.js"
 import * as HeaderFailure from "./header-failure.js"
 
-export const MainErrorKind = Schema.Literals(["rfc", "died", "failure", "bad-body", "refused"])
+export const MainErrorKind = Schema.Literals(["rfc", "died", "failure", "bad-body", "refused"]).annotate({
+  description: "Which evidence the cell leads with, the first of these it has. `refused`: the run was refused or " +
+    "crashed before a verdict. `rfc`: an RFC violation charged to the system. `died`: the first " +
+    "`unmatched-datagram` or `expect-timed-out`. `failure`: the verdict's first other failure, else the " +
+    "first header or shape difference no rule accepts. `bad-body`: a body difference no rule accepts."
+})
 export type MainErrorKind = typeof MainErrorKind.Type
 
-/**
- * A scripted party's violation the document does not state, on the earliest
- * offending message: the replayed party repeats a captured message where, in
- * this run, the RFC no longer allows it. `rule` the rule id, `rfc` its
- * citation, `detail` led by the party.
- */
 export const SourceFault = Schema.Struct({
-  rule: Schema.String,
-  rfc: Schema.NullOr(Schema.String),
-  detail: Schema.String
+  rule: Schema.String.annotate({ description: "The RFC rule's id." }),
+  rfc: Schema.NullOr(Schema.String).annotate({ description: "The section it cites." }),
+  detail: Schema.String.annotate({ description: "The party, then what it did." })
+}).annotate({
+  description: "An RFC violation of a SCRIPTED party the document does not state, on its earliest message: the " +
+    "party repeats a captured message where, in this run, the RFC does not allow it. Never the " +
+    "system's, and it fails no cell."
 })
 export interface SourceFault extends Schema.Schema.Type<typeof SourceFault> {}
 
-/**
- * The ONE thing a failing cell is said to have failed on, so a row leads with
- * it and a chip can count it. Precedence, for a cell that did not pass and was
- * not skipped: `refused` (the interpreter refused the cell — `rule`
- * `interpreter-refused`, `detail` its first line), else `rfc` (the charged
- * audit finding on the earliest offending message — `rule` the rule id, `rfc`
- * its citation), else `died` (the first `unmatched-datagram` /
- * `expect-timed-out` — `step` where, `expected` the message it waited for),
- * else `failure` (the first failure, `rule` its tag; a header check's `rule`
- * names the header, what happened to it and its message, `detail` lists every
- * header check that failed — `header-failure.ts`), else `failure` for the
- * first non-body record no rule accepts (`rule` its class, `unknown` or
- * `unlisted`, `step` its step, `detail` the naming rule and its signature),
- * else `bad-body` (the first body row no rule accepts, the session
- * description's included, a row a rule names ahead of an unnamed one — `rule`
- * `bad-body`, `step` the row's, `detail` the naming rule, its signature and the
- * first differing captured → replayed line). Where the header gate refused the
- * cell, its header rows lead right after a gating body row, in the header
- * form a failed header check takes (`header-failure.ts`), and a header record
- * no rule accepts reads in that form wherever it leads. A death or
- * failure a passing shape record answers at its own step is skipped where a
- * record no rule accepts, or a body row, can be named instead. Every kind
- * carries the cell's source fault, where it has one, in `source`. A cut's own
- * refusal rides the same shape: `rule` is the first refusal reason.
- */
 export const MainError = Schema.Struct({
   kind: MainErrorKind,
-  rule: Schema.NullOr(Schema.String),
-  /** The RFC the rule cites, `RFC 3581 §4`; null where the detail cites none. */
-  rfc: Schema.NullOr(Schema.String),
-  step: Schema.NullOr(Schema.String),
-  expected: Schema.NullOr(Schema.String),
-  detail: Schema.String,
-  /** The cell's source fault, beside the SUT's failure; absent where the cell has none. */
-  source: Schema.optionalKey(SourceFault),
-  /**
-   * Every header the detail lists a failure of, canonical (an item selector
-   * dropped, a compact form resolved), each once in the detail's order: the
-   * key a store and a report group header failures by. Absent on any other
-   * main error.
-   */
-  headers: Schema.optionalKey(Schema.Array(Schema.String))
+  rule: Schema.NullOr(Schema.String).annotate({
+    description: "The name to count by: an RFC rule's id, a failure's tag, a record's class, `bad-body`, " +
+      "`interpreter-refused`, or, where a header failed, the header, what happened to it and its " +
+      "message."
+  }),
+  rfc: Schema.NullOr(Schema.String).annotate({
+    description: "The section an RFC rule cites, `RFC 3581 §4`; null where the detail cites none."
+  }),
+  step: Schema.NullOr(Schema.String).annotate({ description: "The flow step it happened at; null where it has none." }),
+  expected: Schema.NullOr(Schema.String).annotate({ description: "On `died`: the message the step waited for." }),
+  detail: Schema.String.annotate({
+    description: "The evidence on one line: the finding's text, why the step refused what came, every header that " +
+      "failed, or a record's naming rule and signature."
+  }),
+  source: Schema.optionalKey(SourceFault.annotate({
+    description: "A scripted party's own violation in the same run; absent where it has none."
+  })),
+  headers: Schema.optionalKey(Schema.Array(Schema.String).annotate({
+    description: "Every header `detail` lists, each once under its full name; absent where no header failed."
+  }))
+}).annotate({
+  description: "The ONE thing a failing cell is said to have failed on. It is a label to sort and count by, not " +
+    "the cause: the verdict, the audit and the records hold the rest."
 })
 export interface MainError extends Schema.Schema.Type<typeof MainError> {}
 

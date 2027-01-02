@@ -1,6 +1,6 @@
 /**
  * A scope's answers made whole once its collectors and judges answered
- * (ADR-0060 appendix §6, `scope-judging.ts`): never a `pass` over input the
+ * (ADR-0060, `scope-judging.ts`): never a `pass` over input the
  * base did not hand whole, never a promised verification with no line.
  */
 import { Verification } from "@sip/contracts"

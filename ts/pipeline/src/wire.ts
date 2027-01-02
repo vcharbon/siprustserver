@@ -113,7 +113,7 @@ export interface BodyPayload {
   readonly boundary?: string
   /**
    * `contentType` with its `boundary` parameter removed, on a multipart body.
-   * The boundary is the ONE parameter emission regenerates (§8.3); every other
+   * The boundary is the ONE parameter emission regenerates; every other
    * parameter of the container type rides through.
    */
   readonly containerType?: string

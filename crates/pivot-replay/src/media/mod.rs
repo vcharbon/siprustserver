@@ -1,5 +1,5 @@
 //! Shape mode on a hosted lane: each endpoint plays the streams the
-//! document's `media` gives its leg's actor (`PCAP2TEST_PIVOT_V3.md` §12),
+//! document's `media` gives its leg's actor,
 //! in their shape and timing, with synthetic audio, toward the address the
 //! system under test states on that leg, and the run's media trace is
 //! judged at the cell's end.
@@ -9,6 +9,7 @@
 //! - `script`: a stream's shape as the player's script; pure.
 //! - `fold`: what a leg's endpoint does, folded over what its recording
 //!   tells: what to play, where to, and when it ends; pure.
+//! - `negotiated`: the descriptions in force on a leg; pure.
 //! - `declined`: what the party refuses against its case; pure.
 //! - `director`: the endpoints bound before the run (`bind`), one per socket
 //!   of a leg (`sockets`), and the tap that feeds
@@ -58,6 +59,7 @@ pub mod keep;
 mod leaps;
 pub mod listeners;
 mod listening;
+mod negotiated;
 mod outcome;
 pub mod path;
 pub mod plan;

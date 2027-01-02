@@ -1,7 +1,8 @@
 //! The `--verify` verdict: every check over one anonymisation, counted —
 //! numbers of the raw document left in place ([`super::survivors`]), display
-//! names left unmasked ([`super::unmasked_displays`]), harvested names found
-//! again ([`super::names`]), tokens no fake explains ([`super::leaks`]),
+//! names left unmasked ([`super::unmasked_displays`]), User-to-User payloads
+//! no fake explains (`super::payloads`), harvested names found again
+//! ([`super::names`]), tokens no fake explains ([`super::leaks`]),
 //! dialog identifiers merged ([`super::dialogs`], the Call-IDs the rewrite
 //! merged included), and bodies reframed, parts no longer named and message
 //! ids left in place ([`super::references`]). Any count refuses the output.
@@ -21,6 +22,7 @@ use super::leaks::Leaks;
 pub struct Verdict {
     pub survivors: usize,
     pub unmasked_displays: usize,
+    pub unread_payloads: usize,
     pub name_survivors: usize,
     pub leaks: Leaks,
     pub merged_identifiers: usize,
@@ -33,6 +35,7 @@ impl Verdict {
     pub fn total(&self) -> usize {
         self.survivors
             + self.unmasked_displays
+            + self.unread_payloads
             + self.name_survivors
             + self.leaks.total()
             + self.merged_identifiers
@@ -46,11 +49,12 @@ impl Verdict {
         let l = &self.leaks;
         format!(
             "{} numbers of the raw document survive anonymisation, {} display names stay \
-             unmasked, {} names survive, {} dialog identifiers merge, {} body parts are \
+             unmasked, {} User-to-User payloads stay as captured, {} names survive, {} dialog identifiers merge, {} body parts are \
              reframed, {} part references break, {} message ids stay in place, and {} domains, {} addresses, {} words, {} \
              non-ASCII words and {} digit runs no fake explains",
             self.survivors,
             self.unmasked_displays,
+            self.unread_payloads,
             self.name_survivors,
             self.merged_identifiers,
             self.reframed_parts,
@@ -78,6 +82,7 @@ pub fn judge(
     Verdict {
         survivors: super::survivors(raw, anonymised, plan, scope),
         unmasked_displays: super::unmasked_displays(anonymised, scope),
+        unread_payloads: super::payloads::unexplained(anonymised, &report.fakes),
         name_survivors: super::names::name_survivors(raw, anonymised, scope),
         leaks: super::leaks::leaks(anonymised, scope, &report.fakes, reading),
         merged_identifiers: super::dialogs::merged(raw, anonymised, reading)

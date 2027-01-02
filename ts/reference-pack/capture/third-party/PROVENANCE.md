@@ -1,8 +1,7 @@
 # Provenance of the vendored captures
 
 The two captures in this directory were produced by another SIP stack's test harness and are
-copied here unchanged. `test/third-party-captures.test.ts` asserts that each file still has
-the SHA-256 stated below.
+copied here unchanged, each with the SHA-256 stated below.
 
 - **Source repository**: <https://github.com/NormB/sipnab> (sipnab)
 - **Commit**: `bb9bbf70e7386e5fec6818cf74373f1044c35ab3`, the last commit to change either file

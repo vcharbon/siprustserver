@@ -1,7 +1,7 @@
 //! The `call-records` export of a simulated system whose worker writes the
 //! B2BUA's own record per call ([`CdrRecord`]): each record a line keyed by
 //! its a-leg's Call-ID, the Call-ID the caller sent, so the base joins it to
-//! the cell whose `call_id` key holds it (ADR-0060 appendix §4, §6).
+//! the cell whose `call_id` key holds it (ADR-0060).
 
 use std::path::{Path, PathBuf};
 

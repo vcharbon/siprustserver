@@ -1,3 +1,4 @@
+/** Alice calls Bob, who rings and answers; a check in code fails the case when the 180 takes over 500 ms to reach her. */
 import { type Checks, defineBasicCase } from "@sip/basic-case"
 
 export default [

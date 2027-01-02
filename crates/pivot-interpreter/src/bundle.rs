@@ -167,8 +167,8 @@ impl Drop for BundleWriter {
     }
 }
 
-/// Every record kind lands in the ONE byte form the contract states
-/// (`PCAP2TEST_PIVOT_V3.md` §2.1), the same as `pivot.json` beside it: a reader
+/// Every record kind lands in the ONE byte form the contract states,
+/// the same as `pivot.json` beside it: a reader
 /// diffing two bundles diffs their content, never their layout.
 fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     let text = pivot_schema::canonical::format(value)

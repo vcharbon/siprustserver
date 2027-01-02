@@ -1,5 +1,5 @@
-//! What one leg holds beside an INVITE a deviation stated
-//! (`PCAP2TEST_PIVOT_V3.md` §11): each refusal is acknowledged, the ACK of a
+//! What one leg holds beside an INVITE a deviation stated:
+//! each refusal is acknowledged, the ACK of a
 //! refusal the leg sent is still its own, and its own INVITE is awaited
 //! whatever becomes of the other.
 //!

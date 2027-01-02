@@ -4,7 +4,7 @@
 //!
 //! The run tests the system under test: a gating finding is the SUT's, and it
 //! fails the cell. A document actor's violation is named as that actor's and
-//! never fails the cell as the SUT's (§11.1): the document's statement of the
+//! never fails the cell as the SUT's: the document's statement of the
 //! same violation on the same transaction cancels it (written beside it, for
 //! information); one the document does not state is a SOURCE FAULT — the
 //! replayed party repeats a captured message where, in this run, the RFC no
@@ -89,7 +89,9 @@ pub struct RfcFinding {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MessageRef {
+    /// The leg: the recording's file name.
     pub leg: String,
+    /// The message's `seq` in that file.
     pub seq: u64,
 }
 
@@ -102,9 +104,13 @@ pub enum RunRfcAudit {
         /// Why: the lane's own words.
         reason: String,
     },
-    /// The full suite ran over the recorded wire; every finding, advisory
-    /// included.
-    Audited { findings: Vec<RfcFinding> },
+    /// The full suite ran over the recorded wire.
+    Audited {
+        /// Every finding, the advisory ones included. One with `gating` true
+        /// fails the cell, unless the post-run ruling reads in the recording
+        /// that the system only carried it from another leg.
+        findings: Vec<RfcFinding>,
+    },
 }
 
 impl RunRfcAudit {

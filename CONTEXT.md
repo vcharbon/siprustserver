@@ -1,7 +1,7 @@
 # siprustserver
 
 This SIP B2BUA stack's vocabulary: one line per term, grouped by area. Grep a term here.
-Each line's full definition, _Avoid_ list, examples and relationships are on the area page its section links.
+Where a section links an area page, each line's full definition, _Avoid_ list, examples and relationships are there.
 
 ## Language
 
@@ -212,8 +212,6 @@ Definitions: [call-reaper.md](docs/glossary/call-reaper.md).
 
 ## E2E test-management vocabulary
 
-Definitions: [e2e-test-management.md](docs/glossary/e2e-test-management.md).
-
 - **Callflow shape**: a registered compiled-Rust message-sequence template over an input schema and checks. ADR-0021.
 - **Infra shape**: the label of a run's topology and clock: fake or real.
 - **Test Agent**: a scenario-driven UA the framework controls.
@@ -281,8 +279,6 @@ Definitions: [failover-sweep.md](docs/glossary/failover-sweep.md).
 - **Declared window**: an RFC-rule window or dialog-verdict waiver of the window table.
 
 ## The rig
-
-Definitions: [rig.md](docs/glossary/rig.md).
 
 - **Rig** (siprig): the capture replay, the campaign runner, their store and site, as one tool. ADR-0060.
 - **Base**: what this repository holds of the rig. ADR-0060.
@@ -358,8 +354,6 @@ Definitions: [media-relay.md](docs/glossary/media-relay.md).
 
 ## RTP wire vocabulary
 
-Definitions: [rtp-wire.md](docs/glossary/rtp-wire.md).
-
 - **Serial number**: an RTP sequence number or timestamp, which wraps.
 - **Extended sequence number** (`ExtendedSeq`): a sequence number with its stream's wraps counted above it.
 - **Arrival**: what a sequence number is to its stream so far.
@@ -368,8 +362,6 @@ Definitions: [rtp-wire.md](docs/glossary/rtp-wire.md).
 - **Packet index** (SRTP): a sequence number under its rollover counter.
 
 ## RTP player vocabulary
-
-Definitions: [rtp-player.md](docs/glossary/rtp-player.md).
 
 - **Player**: the RTP endpoint of the tests.
 - **Script**: the verbs one play sends in order.
@@ -383,8 +375,6 @@ Definitions: [rtp-player.md](docs/glossary/rtp-player.md).
 
 ## Agent media vocabulary
 
-Definitions: [agent-media.md](docs/glossary/agent-media.md).
-
 - **Agent media** (`Agent::media`): a scripted agent's player. Avoid: talker.
 - **Own clip**: the reference clip an agent's media says unless told otherwise.
 - **Media variant**: the canonical call with media.
@@ -393,8 +383,6 @@ Definitions: [agent-media.md](docs/glossary/agent-media.md).
 - **Media measure**: what the media rules count rather than gate. ADR-0082.
 
 ## Media trace vocabulary
-
-Definitions: [rtp-trace.md](docs/glossary/rtp-trace.md).
 
 - **Media bind**: an endpoint a scene binds through the recording's media view.
 - **Media record**: one datagram between two media binds.
@@ -409,8 +397,6 @@ Definitions: [rtp-trace.md](docs/glossary/rtp-trace.md).
 - **Capture copy**: one packet a capture wrote twice. ADR-0077.
 
 ## Media rules vocabulary
-
-Definitions: [rtp-rules.md](docs/glossary/rtp-rules.md).
 
 - **Media rule**: a rule over a media trace.
 - **Media finding**: one kind of fact on one flow, at its first packet, with a short fact and a count of the later ones. Avoid: violation.

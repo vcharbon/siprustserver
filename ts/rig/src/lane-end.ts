@@ -1,19 +1,8 @@
 /**
  * An end of a lane's target, `[target.caller]` or `[target.called]` (`[caller]`
- * and `[called]` in the plain form, where `at` stands for `host` or
+ * and `[called]` in the short form, where `at` stands for `host` or
  * `addresses`): where the rig's endpoints bind there, and what their SIP goes
- * over (ADR-0060 appendix §11).
- *
- * ```toml
- * [caller]
- * at = "192.0.2.20:5061"                # the party's address and port
- * transport = "tls"                     # udp where absent, tcp or tls
- * listens = false                       # the system never connects to it; true where absent
- * certificates = "../certificates"      # ca.pem, customer.pem and customer.key, beside the lane file
- * name = "customer"                     # the party's own certificate is for it
- * system_name = "sbc.example"           # the system's certificate is for it
- * srtp = true                           # the party's media is SRTP; RTP where absent
- * ```
+ * over ({@link End}).
  *
  * A party over TCP or TLS keeps one connection to the side of the system that
  * faces it, which every call of the lane is on. So its address is a fixed one,
@@ -36,21 +25,25 @@ export const SUITES = ["AEAD_AES_256_GCM", "AEAD_AES_128_GCM", "AES_CM_128_HMAC_
 
 /** An end as a lane file states it. */
 export const End = Schema.Struct({
-  /** Each endpoint on a port the OS places on it. */
-  host: Schema.optionalKey(Text),
-  /** The n-th endpoint of a case at the n-th, fixed before the target starts. */
-  addresses: Schema.optionalKey(Schema.NonEmptyArray(HostPort)),
-  transport: Schema.optionalKey(Schema.Literals(TRANSPORTS)),
-  /** Whether the system may connect to the parties of this end; an attempt to connect to one that does not listen is refused and counted. */
-  listens: Schema.optionalKey(Schema.Boolean),
-  /** The directory of `ca.pem`, `<name>.pem` and `<name>.key`, from the lane file's own. */
-  certificates: Schema.optionalKey(Text),
-  /** The name the parties' own certificate is for. */
-  name: Schema.optionalKey(Text),
-  /** The name the system's certificate is for. */
-  system_name: Schema.optionalKey(Text),
-  /** Whether its parties' media is SRTP, or the suites it is under. */
-  srtp: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.NonEmptyArray(Schema.Literals(SUITES))]))
+  host: Schema.optionalKey(Text).annotateKey({ description: "The host the parties of this end bind at, each at a port the OS places. In place of `addresses`." }),
+  addresses: Schema.optionalKey(Schema.NonEmptyArray(HostPort)).annotateKey({
+    description: "In place of `host`, fixed addresses, the n-th party of a case at the n-th: of a called end whose system dials a configured address, and of any end over TCP or TLS. A case with more parties there than addresses does not run."
+  }),
+  transport: Schema.optionalKey(Schema.Literals(TRANSPORTS)).annotateKey({
+    description: "What the SIP of this end goes over. Over tcp and tls each party keeps one connection to the side of the system that faces it, which every call of the lane shares: the lane then states fixed addresses and a [correlation].",
+    default: "udp"
+  }),
+  listens: Schema.optionalKey(Schema.Boolean).annotateKey({
+    description: "Over tcp and tls, whether the system may open a connection to the parties of this end. Where it may not, an attempt is refused and counted, and the calls go on. Keep it true over tcp, where a system has only the party's address to send a request to.",
+    default: true
+  }),
+  certificates: Schema.optionalKey(Text).annotateKey({ description: "Over tls, and required there: the directory of ca.pem, <name>.pem and <name>.key, from the lane file's own." }),
+  name: Schema.optionalKey(Text).annotateKey({ description: "Over tls, and required there: the name the parties' own certificate is for." }),
+  system_name: Schema.optionalKey(Text).annotateKey({ description: "Over tls, and required there: the name the system's certificate is for." }),
+  srtp: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.NonEmptyArray(Schema.Literals(SUITES))])).annotateKey({
+    description: "Whether the media of the parties of this end is SRTP, its keys in their descriptions (RFC 4568), or the suites it is under, in the order the parties offer them. True is every suite, in the order listed here; false is RTP. The keys are readable on the way where the SIP of this end is not over tls.",
+    default: false
+  })
 })
 export interface End extends Schema.Schema.Type<typeof End> {}
 
@@ -128,7 +121,7 @@ const TLS_KEYS = Object.keys(OF_TLS) as ReadonlyArray<keyof typeof OF_TLS>
 /** Why `end`, the lane's `which` one facing the side `system`, does not hold, or `undefined`. */
 export const meaningOf = (which: "caller" | "called", end: End, system: string): string | undefined => {
   const { addresses, host, transport } = end
-  if ((host === undefined) === (addresses === undefined)) return `target.${which}: states one of host and addresses (at, in the plain form)`
+  if ((host === undefined) === (addresses === undefined)) return `target.${which}: states one of host and addresses`
   if (transport !== "tls") {
     const stated = TLS_KEYS.find((key) => end[key] !== undefined)
     if (stated !== undefined) return `target.${which}.${stated}: ${OF_TLS[stated]}, of an end over TLS: state transport = "tls" with it`

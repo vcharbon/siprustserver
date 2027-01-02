@@ -1,12 +1,8 @@
 /**
  * The ANONYMISATION LEVEL a capture enters a workspace's pcap root at, by its
- * inbox take: `keep-all-ips` (the default: numbers, names, hosts and charging
- * ids faked, every address kept), `keep-sut` (public peers faked, the SUT
- * ranges and the private addresses kept), `shareable` (every address faked: a
- * copy fit to leave the network, whose SUT the cut no longer finds, so it
- * yields no case) and `none` (the capture lands as dropped: a lab capture
- * holding nothing private). The configuration file's `[anonymise] level`
- * states a workspace's default.
+ * inbox take ({@link Section}). The system's ranges and the private addresses
+ * stay at every level but `shareable`, a copy fit to leave the network, whose
+ * system the cut no longer finds.
  */
 import * as Schema from "effect/Schema"
 
@@ -24,6 +20,8 @@ export const isLevel = (text: string): text is Level => (LEVELS as ReadonlyArray
 
 /** The configuration file's `[anonymise]` section. */
 export const Section = Schema.Struct({
-  /** The level a capture copied into the inbox is taken at where nothing beside it states one. */
-  level: Schema.optionalKey(Level)
+  level: Schema.optionalKey(Level).annotateKey({
+    description: "The level a capture copied into the inbox is taken at where nothing beside it states one. keep-all-ips: numbers, names, hosts and charging ids faked, every address kept; keep-sut: public peers faked too; shareable: every address faked, so it yields no case; none: taken as it is.",
+    default: DEFAULT
+  })
 })

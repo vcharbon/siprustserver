@@ -1,5 +1,5 @@
 /**
- * The image kit's reading of a pack (ADR-0060 appendix §16): what the pack's
+ * The image kit's reading of a pack (ADR-0060): what the pack's
  * image is built from its `pack.toml`, or why the kit cannot honour it. The
  * manifest is the rig's (`@sip/rig` `Pack`, no key beyond its schema); every
  * path it names exists in the pack's staged tree (what the image receives) as

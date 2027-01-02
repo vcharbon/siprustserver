@@ -1,6 +1,6 @@
 /**
  * The RUN-SPEC the driver emits: one case, one lane, one output directory, and
- * the compiled §4.3 overlay.
+ * the compiled run overlay.
  *
  * The `lane` block is deliberately opaque here. Which systems play the SUT, and
  * on what ports, is a DEPLOYMENT's vocabulary — the interpreter binary defines

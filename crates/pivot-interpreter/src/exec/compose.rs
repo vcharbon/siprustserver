@@ -34,10 +34,10 @@ impl<'a, 'p> Runner<'a, 'p> {
 
     /// The final an auto ACK step acknowledges: the newest one still answering an
     /// un-ACKed INVITE of the leg's own, else the newest the leg received: the
-    /// refusal of one stated beside its call (§11), or a final naming a CSeq the
+    /// refusal of one stated beside its call, or a final naming a CSeq the
     /// leg never sent ([`Self::foreign_final`]).
     ///
-    /// LEG STATE names the transaction, never the step's captured `cseq` (§6.3)
+    /// LEG STATE names the transaction, never the step's captured `cseq`
     /// — the same resolution `LegStack::ack_for` composes against, fallback
     /// included. RFC 3261 §14.1 leaves one INVITE outstanding per dialog, so a
     /// compliant peer offers one candidate. A captured peer that pipelined a
@@ -73,7 +73,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         self.stacks.get(leg).map(|s| s.sent_invite_cseqs().collect()).unwrap_or_default()
     }
 
-    /// The lane's per-call directives (§4.3) on the message `step` sends. They
+    /// The lane's per-call directives on the message `step` sends. They
     /// reach exactly one composed message, the INVITE that opens the call's
     /// caller leg: every other carries the run-wide headers alone.
     pub(super) fn call_headers(&self, step: &str) -> BTreeMap<String, String> {
@@ -84,7 +84,9 @@ impl<'a, 'p> Runner<'a, 'p> {
 
     /// Compose the message a send step emits. A response answers the request
     /// `answering` names — CSeq number and dialog To-tag — where given, else
-    /// the leg's latest of its CSeq method.
+    /// the leg's latest of its CSeq method. A preserved emission keeps a stated
+    /// Content-Type IN the stored block; a `cseq-override` where the CSeq is not
+    /// the stack's to choose is refused.
     pub(super) fn compose(
         &mut self,
         step: &CompiledStep,
@@ -139,9 +141,6 @@ impl<'a, 'p> Runner<'a, 'p> {
         // answers nothing again.
         self.instance.leg_mut(&step.leg).mscml.answer(&rendered.mscml_answered);
         let body = rendered.template.body().to_vec();
-        // A preserved emission (§11) keeps a stated Content-Type IN the stored
-        // block: lifting it out would frame the body under a header the stack
-        // places, which is exactly the reordering the deviation forbids.
         let preserved = !effects.preserve_stored_block.is_empty();
         let content_type = rendered
             .template
@@ -172,9 +171,6 @@ impl<'a, 'p> Runner<'a, 'p> {
         }
         stack.state_contact(rendered.contact_display.as_deref(), rendered.contact_user.as_deref());
 
-        // Where the CSeq is NOT the stack's to choose, an override cannot be
-        // honoured, and a message that quietly kept the compliant number would
-        // not reproduce the defect (§11).
         if let Some((deviation, _)) = &cseq_override {
             let owned = crate::deviation::cseq_override_refusal(
                 step.msg.status,
@@ -211,11 +207,6 @@ impl<'a, 'p> Runner<'a, 'p> {
         }
         let method = Method::from_wire(step.msg.method.as_deref().unwrap_or_default());
         let request = match method {
-            // The stack owns the ACK's COMPOSITION — its CSeq is the INVITE's,
-            // never the step's stored one, and only a `cseq-override` (§11)
-            // states another — and the step owns its content: the frozen
-            // headers, and on a 2xx the body a delayed offer's answer rides
-            // (RFC 3261 §13.2.1).
             Method::Ack => {
                 let response = acked_final.ok_or_else(|| {
                     fail(if sent_invites.is_empty() {
@@ -304,7 +295,7 @@ fn listed(cseqs: &[u32]) -> String {
     cseqs.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
 }
 
-/// Hold a preserved emission to the block the document stores (§11): a
+/// Hold a preserved emission to the block the document stores: a
 /// `verbatim-emission` or `raw-order` step is VERIFIED against the message that
 /// was composed, so the property is a guarantee and not an intention.
 fn preserved_block(

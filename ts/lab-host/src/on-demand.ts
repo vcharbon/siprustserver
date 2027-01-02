@@ -1,6 +1,6 @@
 /**
- * An ON-DEMAND collector run on cells of one lane run (upstream ADR-0060
- * appendix §5, `@sip/corpus` `OnDemand`), as the site's call details and a
+ * An ON-DEMAND collector run on cells of one lane run (upstream ADR-0060,
+ * `@sip/corpus` `OnDemand`), as the site's call details and a
  * pack's collect verb ask it: the cells named by their directory under the run's,
  * each landed under its run row and case id; the lane named by its catalog
  * id, as the run row states it. Each ask's directory is its own under the

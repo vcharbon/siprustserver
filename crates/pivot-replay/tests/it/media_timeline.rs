@@ -1,11 +1,11 @@
-//! An authored media timeline (`PCAP2TEST_PIVOT_V3.md` §12.2) on the
+//! An authored media timeline on the
 //! simulated lane, under the paused clock: alice calls bob through the plain
 //! system, which passes each description on as it took it, so that media
 //! crosses from player to player and nothing stands between what one sends
 //! and the other hears. Such a system keeps no stranger out and repairs no
 //! numbering: each shape is heard as it was played, and each expectation
 //! that only a system standing in the media path can meet fails here, under
-//! the failure that names it. A path (§12.3) stands between a party and the
+//! the failure that names it. A path stands between a party and the
 //! system, and what it loses the system never owes. Each cell is judged by
 //! packets and by audio.
 

@@ -4,7 +4,7 @@ import * as Rpc from "effect/unstable/rpc/Rpc"
 import * as RpcGroup from "effect/unstable/rpc/RpcGroup"
 import { Answer, NothingToStop, Stopped } from "./answer.ts"
 
-/** The seconds a call waits for its code when it states none, and at most (ADR-0092 item 3). */
+/** The seconds a call waits for its code when it states none, and at most (ADR-0092). */
 export const DEFAULT_WAIT_S = 45
 export const MAX_WAIT_S = 50
 

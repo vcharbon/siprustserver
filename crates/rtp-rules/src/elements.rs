@@ -12,6 +12,10 @@ use std::net::SocketAddr;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Elements {
     ports: BTreeSet<SocketAddr>,
+    /// As whoever builds them states them, from a relay's own grant or from the
+    /// descriptions of a capture's hops: the rules derive no pair. One whose
+    /// ports two calls' sessions state is judged by where its copies go, not
+    /// against the signalling.
     pairs: BTreeMap<SocketAddr, BTreeMap<u64, SocketAddr>>,
 }
 

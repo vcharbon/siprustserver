@@ -23,20 +23,18 @@ export const DIR = "preparers"
 export const DEFAULT_PREPARE_S = 120
 
 export const Preparer = Schema.Struct({
-  schema: Schema.Literal(SCHEMA),
-  /** Its directory's name. */
-  name: Name,
-  /** The part kinds a lane names for the preparer to be wired on it. */
-  needs: Schema.Array(Name),
-  /**
-   * Whether what it writes routes each call of a case as the case's capture
-   * shows: a lane it is wired on has `scripted-routing` on a capture replay.
-   */
-  routes: Schema.optionalKey(Schema.Boolean),
-  params: Schema.optionalKey(Params),
-  timeouts: Schema.optionalKey(Schema.Struct({ prepare_s: Schema.optionalKey(Seconds) })),
-  run: Schema.Struct({ prepare: RelativePath })
-})
+  schema: Schema.Literal(SCHEMA).annotateKey({ description: "The version of this format." }),
+  name: Name.annotateKey({ description: "Its directory's name." }),
+  needs: Schema.Array(Name).annotateKey({ description: "The part kinds a lane names for the preparer to run there, one at least." }),
+  routes: Schema.optionalKey(Schema.Boolean).annotateKey({ description: "true: what it writes routes each call as its capture shows, so the lane has `scripted-routing` on a capture replay.", default: false }),
+  params: Schema.optionalKey(Params).annotateKey({ description: "Its parameters with their values; a replay overrides those that are strings." }),
+  timeouts: Schema.optionalKey(Schema.Struct({
+    prepare_s: Schema.optionalKey(Seconds).annotateKey({ description: "How long `prepare` may take, in seconds.", default: DEFAULT_PREPARE_S })
+  })).annotateKey({ description: "How long its executable may take." }),
+  run: Schema.Struct({
+    prepare: RelativePath.annotateKey({ description: "What writes the system's configuration from the cases of the batch, before the system starts." })
+  }).annotateKey({ description: "Its executable, by its path from this directory." })
+}).annotate({ description: "preparers/<name>/preparer.toml: what writes the configuration a managed system starts with for one batch of a capture replay." })
 export interface Preparer extends Schema.Schema.Type<typeof Preparer> {}
 
 /** The bound of `preparer`'s `prepare`, in milliseconds. */

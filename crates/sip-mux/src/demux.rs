@@ -175,7 +175,7 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
                 }
                 None => {
                     mux.stats.unclaimed(raw);
-                    tap_unrouted(mux, slot, pkt);
+                    tap_unrouted(slot, pkt);
                     return Vec::new();
                 }
             }
@@ -204,7 +204,7 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
                             Some(i) => i,
                             None => {
                                 mux.stats.orphan(OrphanReason::NoRoute, raw);
-                                tap_unrouted(mux, slot, pkt);
+                                tap_unrouted(slot, pkt);
                                 return Vec::new();
                             }
                         }
@@ -213,7 +213,7 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
                         // Several receivers but no picker to disambiguate — a
                         // scenario bug, not a silent first-wins.
                         mux.stats.orphan(OrphanReason::NoRoute, raw);
-                        tap_unrouted(mux, slot, pkt);
+                        tap_unrouted(slot, pkt);
                         return Vec::new();
                     }
                 },
@@ -345,7 +345,7 @@ fn handle_inbound(mux: &MuxSocket, d: &Delivery, dg: &Datagram<'_>, pkt: &UdpPac
         mux.stats.dropped_in.fetch_add(1, Ordering::Relaxed);
         // A recorded (sampled) call still shows the arrival on its ladder,
         // tagged as modeled loss — the RFC audit filters it out.
-        tap_discard(mux, d, pkt, sip_net::RecvDisposition::LossModel);
+        tap_discard(d, pkt, sip_net::RecvDisposition::LossModel);
         if let Some(taps) = &d.taps {
             taps.on_received(dg, pkt.src, Fate::Lost);
         }
@@ -366,27 +366,25 @@ fn handle_inbound(mux: &MuxSocket, d: &Delivery, dg: &Datagram<'_>, pkt: &UdpPac
     if let Some(txns) = &d.txns {
         if !txns.on_inbound(dg, pkt.src) {
             // duplicate absorbed (engine did any re-ACK / re-answer)
-            tap_discard(mux, d, pkt, sip_net::RecvDisposition::AbsorbedRetransmit);
+            tap_discard(d, pkt, sip_net::RecvDisposition::AbsorbedRetransmit);
             return;
         }
     }
     let place = d.taps.as_ref().and_then(|taps| taps.on_received(dg, pkt.src, Fate::Delivered));
-    let arrival_ms = mux.clock.now_ms().max(0) as u64;
     let packet = UdpPacket {
         place,
         connection: pkt.connection,
         peer: pkt.peer.clone(),
-        ..UdpPacket::unparsed(pkt.raw.clone(), pkt.src, arrival_ms)
+        ..UdpPacket::unparsed(pkt.raw.clone(), pkt.src, pkt.arrived)
     };
     deliver(&mux.stats, &d.queue, packet);
 }
 
 /// Report a demuxed-but-discarded datagram to a recorded inbox's delivery tap
 /// (no-op — not even an allocation — on the unsampled path).
-fn tap_discard(mux: &MuxSocket, d: &Delivery, pkt: &UdpPacket, disp: sip_net::RecvDisposition) {
+fn tap_discard(d: &Delivery, pkt: &UdpPacket, disp: sip_net::RecvDisposition) {
     if let Some(tap) = d.queue.recv_tap() {
-        let arrival_ms = mux.clock.now_ms().max(0) as u64;
-        tap(&UdpPacket::unparsed(pkt.raw.clone(), pkt.src, arrival_ms), disp);
+        tap(&UdpPacket::unparsed(pkt.raw.clone(), pkt.src, pkt.arrived), disp);
     }
 }
 
@@ -396,12 +394,11 @@ fn tap_discard(mux: &MuxSocket, d: &Delivery, pkt: &UdpPacket, disp: sip_net::Re
 /// `Unrouted`, rendered on the `ip:port#noendpoint` sub-lane. Uncorrelated
 /// datagrams never reach here and stay counter-only, so cross-call noise
 /// cannot contaminate a sampled trace.
-fn tap_unrouted(mux: &MuxSocket, slot: &CallSlot, pkt: &UdpPacket) {
+fn tap_unrouted(slot: &CallSlot, pkt: &UdpPacket) {
     let Some(tap) = slot.receivers.first().and_then(|r| r.queue.recv_tap()) else {
         return;
     };
-    let arrival_ms = mux.clock.now_ms().max(0) as u64;
-    let packet = UdpPacket::unparsed(pkt.raw.clone(), pkt.src, arrival_ms);
+    let packet = UdpPacket::unparsed(pkt.raw.clone(), pkt.src, pkt.arrived);
     tap(&packet, sip_net::RecvDisposition::Unrouted);
 }
 

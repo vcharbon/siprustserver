@@ -1,6 +1,6 @@
-//! What an arrival **no armed expect matched** does to the run
-//! (`PCAP2TEST_PIVOT_V3.md` §14): which step it is charged to, what it
-//! retires, and whether the run can still **go on** (§11.2).
+//! What an arrival **no armed expect matched** does to the run:
+//! which step it is charged to, what it
+//! retires, and whether the run can still **go on**.
 //!
 //! **A response is charged to the expect of its own transaction.** A response
 //! rides the client transaction of the request it answers, identified by CSeq
@@ -8,7 +8,7 @@
 //! the client of that transaction, so the transaction an expect gated on
 //! `status` plus `cseq-method` waits on is the one the leg's own send of that
 //! method opened — read off the leg's RECORDING, never off the step's captured
-//! `cseq` (§6.3). Among the armed expects on the datagram's transaction the
+//! `cseq`. Among the armed expects on the datagram's transaction the
 //! charge lands on the one naming the very status that arrived, else the first
 //! REQUIRED one in leg order, else the first `optional`; only then does the
 //! status say whether it is a substitution.
@@ -81,7 +81,7 @@ pub struct Unmatched<'a> {
     /// for (RFC 3261 §17.2.1): the final is the first response on the
     /// transaction, so a step behind the 100 may still take it.
     pub omitted: bool,
-    /// Whether the script ends here (§11.2), where no omission is taken.
+    /// Whether the script ends here, where no omission is taken.
     pub ends: bool,
 }
 

@@ -25,7 +25,7 @@ const DAVE: &str = "198.51.100.40:5004";
 
 /// One port of an owner panics; those of another session carry on.
 async fn a_port_panics_beside_others(media: Media) {
-    let mut hands = Hands::new(Ways { media, panics_dating: Some(FIRST_PORT), ..Ways::default() });
+    let mut hands = Hands::new(Ways { media, panics_reading: Some(FIRST_PORT), ..Ways::default() });
     let (a, _) = hands.call(DOOMED, [ALICE, BOB]).await;
     let (other_a, other_b) = hands.call(OTHER, [CAROL, DAVE]).await;
     hands.put(a.rtp, ALICE, 0);

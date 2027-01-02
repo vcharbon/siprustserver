@@ -81,11 +81,14 @@ const CommandsEntry = Schema.Struct({
 })
 
 const File = Schema.Struct({
+  /** Where cases live: case directories, or bare `<name>.json` documents. Every root is scanned again on each request. */
   caseRoots: Schema.Array(RootEntry),
+  /** Where run bundles live. */
   runRoots: Schema.optional(Schema.Array(RootEntry)),
   /** Where capture flows documents live: the source a captured case was cut from. */
   flowsRoots: Schema.optional(Schema.Array(RootEntry)),
   triage: Schema.optional(TriageEntry),
+  /** The port the site listens on, where no variable states one. */
   port: Schema.optional(Schema.Number),
   /** Built SPA to serve when the viewer runs without Vite. */
   staticDir: Schema.optional(Schema.String),

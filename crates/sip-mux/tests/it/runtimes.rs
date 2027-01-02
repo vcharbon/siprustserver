@@ -9,7 +9,6 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use sip_clock::Clock;
 use sip_mux::{
     CallRouting, Correlation, EndpointSpec, MuxCore, Role, RELEASED_FINAL, RELEASED_REQUEST,
 };
@@ -134,7 +133,6 @@ fn a_call_whose_runtime_is_gone_is_still_answered_on_the_batch_runtime() {
             64,
             8,
             OWED,
-            Clock::system(),
         ))
         .unwrap();
     let callers = core.local_addr("127.0.0.1:0".parse().unwrap()).unwrap();

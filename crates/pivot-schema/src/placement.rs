@@ -1,4 +1,4 @@
-//! `endpoints`, `actors` and `legs` (`PCAP2TEST_PIVOT_V3.md` §5): where the
+//! `endpoints`, `actors` and `legs`: where the
 //! replay binds, what it simulates there, and the symbolic dialogs it plays.
 //!
 //! An **endpoint** is one mux socket. An **actor** is one simulated network
@@ -122,7 +122,9 @@ pub struct CountBound {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_least: Option<u32>,
     /// Upper bound. `at_most: 0` and `exactly: 0` are how a document states an
-    /// absence.
+    /// absence. That proves something only where the system under test could
+    /// reach this actor: a lane that never routes to it passes whatever the
+    /// system does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_most: Option<u32>,
     /// Exact count. Exclusive with the two bounds above.

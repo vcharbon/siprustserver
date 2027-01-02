@@ -7,6 +7,7 @@
  * line per path, and `init --mcp` turns the MCP server on in the file it writes.
  */
 import type { Refused } from "@sip/cli/host-env"
+import { described, exits, wrapped } from "@sip/cli/help"
 import * as Runner from "@sip/cli/runner"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
@@ -99,7 +100,23 @@ export const check = <A extends ConfigFile.Base>(
       for (const [key, value] of Object.entries(Layout.defaultsOf(pack, layout, config))) {
         yield* Console.log(`${key}=${shown(value)}`)
       }
-    })).pipe(Command.withDescription(`Validate ${pack.configFile} and print the environment it states`))
+    })).pipe(described(
+    `Validate ${pack.configFile} and print the environment it states`,
+    wrapped(
+      `It reads what the site reads at start: ${pack.configFile}, then the lanes, the targets and the plug-ins of the ` +
+        "workspace. `<file>: valid` comes first, then KEY=value lines, a password masked. It writes nothing."
+    ),
+    exits({ 0: "valid", 2: "a file is refused, named with its key, or no workspace is" })
+  ))
+
+/** What `init` does to a directory, as its help says it. */
+export const INIT_READING = [
+  wrapped(
+    "It makes what the directory lacks and names each path it writes: the subdirectories, a commented configuration file, " +
+      "the lines of .gitignore that leave out what a run writes, an empty census run. Run it again after an upgrade."
+  ),
+  exits({ 0: "ready", 1: "a path could not be made, saying why" })
+].join("\n\n")
 
 /** What `init` made, one line per path, the workspace's root first. */
 export const madeLines = <D extends string>(made: Init.Made<D>): ReadonlyArray<string> => [

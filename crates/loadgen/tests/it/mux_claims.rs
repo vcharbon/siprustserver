@@ -11,7 +11,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use loadgen::{CallRouting, ClaimRule, Correlation, EndpointSpec, MuxCore, Role};
-use sip_clock::Clock;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 
@@ -48,17 +47,10 @@ async fn setup(
     specs: Vec<EndpointSpec>,
 ) -> (Arc<SimulatedSignalingNetwork>, Arc<MuxCore>, Box<dyn UdpEndpoint>) {
     let sim = Arc::new(SimulatedSignalingNetwork::new(1));
-    let core = MuxCore::bind_on(
-        sim.as_ref(),
-        specs,
-        Correlation::header("X-Loadgen-Id"),
-        64,
-        8,
-        RECV,
-        Clock::test_at(0),
-    )
-    .await
-    .unwrap();
+    let core =
+        MuxCore::bind_on(sim.as_ref(), specs, Correlation::header("X-Loadgen-Id"), 64, 8, RECV)
+            .await
+            .unwrap();
     let sut = sim.bind_udp(BindUdpOpts::new(addr(base + 9), 64)).await.unwrap();
     (sim, core, sut)
 }

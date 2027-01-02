@@ -127,7 +127,6 @@ async fn bind(
         256,
         sample_cap as usize,
         recv_timeout,
-        clock.clone(),
     )
     .await?;
     let bound = |requested| core.local_addr(requested).expect("every role's address is bound");

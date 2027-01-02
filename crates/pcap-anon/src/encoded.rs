@@ -19,8 +19,7 @@
 //! Random bytes decode to text by accident, about 0.45 per byte, so a run is
 //! never the decoded reading's alone: the passes read it as written too
 //! ([`rewrite`]). Text is beyond accident ([`Text::sure`]) at [`SURE_TEXT`]
-//! bytes, or holding the digits of a phone number, or where its place states
-//! base64 ([`Site::sure`]): the harvest and the leak checks that judge by
+//! bytes, or holding the digits of a phone number: the harvest and the leak checks that judge by
 //! shape read that text decoded. A shorter text adds no key and is judged as
 //! written; the rewrite maps in it the keys the rest of the capture gives,
 //! and the leak checks search it for what the raw document held.

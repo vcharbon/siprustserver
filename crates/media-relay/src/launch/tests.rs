@@ -35,7 +35,6 @@ const INACTIVITY: Duration = Duration::from_secs(30);
 /// ports give nothing to who awaits them while it is `held`.
 #[derive(Clone)]
 struct Fabric {
-    origin: Instant,
     held: Arc<watch::Sender<bool>>,
     ports: Arc<Mutex<BTreeMap<u16, Arc<PacketQueue>>>>,
 }
@@ -53,13 +52,10 @@ impl Drop for Port {
 }
 
 impl Fabric {
-    fn now_ms(&self) -> u64 {
-        u64::try_from(self.origin.elapsed().as_millis()).unwrap() + 1
-    }
-
     /// A datagram from Alice, at `port` now.
     fn put(&self, port: u16) {
-        let packet = UdpPacket::unparsed(vec![0x80; 172], ALICE.parse().unwrap(), self.now_ms());
+        let packet =
+            UdpPacket::unparsed(vec![0x80; 172], ALICE.parse().unwrap(), Some(Instant::now()));
         assert!(self.ports.lock().unwrap()[&port].offer(packet));
     }
 }
@@ -117,9 +113,6 @@ impl UdpEndpoint for Port {
     fn queue_depth(&self) -> usize {
         self.queue.depth()
     }
-    fn arrival_age(&self, arrival_ms: u64) -> Duration {
-        Duration::from_millis(self.fabric.now_ms() - arrival_ms)
-    }
     fn queue_max(&self) -> usize {
         self.queue.capacity()
     }
@@ -145,7 +138,7 @@ fn launched(fabric: &Fabric, pairs: u16) -> Launched {
 
 fn fabric() -> Fabric {
     let held = Arc::new(watch::Sender::new(false));
-    Fabric { origin: Instant::now(), held, ports: Arc::default() }
+    Fabric { held, ports: Arc::default() }
 }
 
 /// [`Bench`] with 2 pairs.

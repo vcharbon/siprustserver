@@ -102,6 +102,10 @@ const cellEvidence = Effect.fn("CompareReport.cellEvidence")(function*(cell: Com
   }
 })
 
+/** The code a row was made by, as a report states it: `dirty` on a tree known to differ from its commit, else absent. */
+export const codeJson = (code: Model.Provenance): ReadonlyArray<CompareReport.CellComponent> =>
+  code.map((component) => ({ name: component.name, sha: component.sha, ...(component.dirty === true ? { dirty: true } : {}) }))
+
 /** One cell as the report states it, with the evidence read off its bundle. */
 export const cellJson = (
   viewer: string,
@@ -115,7 +119,7 @@ export const cellJson = (
   lane: cell.lane,
   env: cell.env,
   branch: cell.branch,
-  code: cell.code.map((component) => ({ name: component.name, sha: component.sha })),
+  code: codeJson(cell.code),
   verdict: cell.verdict,
   passed: cell.passed,
   repeats: Compare.repeatsOf(cell),

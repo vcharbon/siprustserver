@@ -1,4 +1,4 @@
-//! Lint of `media` (§12), on the base document of [`super::lint`]: a stream
+//! Lint of `media`, on the base document of [`super::lint`]: a stream
 //! names a declared leg, a start step of that leg, a call group of the case,
 //! and instants within its span; the document refuses a field it does not
 //! model.

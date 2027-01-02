@@ -11,7 +11,7 @@ fn a_line_that_ends_as_a_message_comes_gives_way_to_the_next_found() {
     let far = |last: u8| SocketAddr::from(([192, 0, 2, last], 5060));
     let lines = [1_u8, 2].map(|n| Arc::new(Line::new(n.into(), far(n), &limits)));
     let outside = Outside { transport: Transport::Tcp, address: far(9) };
-    let end = End::new(&[outside], limits, Clock::test_at(0));
+    let end = End::new(&[outside], limits);
     let facts = GoesTo { outside, peer: None, of_the_link: None, handed: None };
     let message = b"OPTIONS sip:a@192.0.2.1 SIP/2.0\r\nContent-Length: 0\r\n\r\n";
     let put = || {

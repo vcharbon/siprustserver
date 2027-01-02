@@ -24,7 +24,7 @@ pub struct ActorCall {
     pub settle: SettleBarrier,
     /// The endings this call accepts as success ([`Expect`]).
     pub expect: Expect,
-    /// The lane-chosen stack automatics for this plan (ADR-0024 §5): plumbed
+    /// The lane-chosen stack automatics for this plan (ADR-0024): plumbed
     /// onto the [`CallPlan`] by [`run_actor_scenario`]. Default = none.
     pub automatics: Automatics,
     /// The controller's per-barrier / goal-guard wait ceiling for this call.
@@ -35,7 +35,7 @@ pub struct ActorCall {
     /// larger ceiling; a plan sets one only where it waits longer than that on
     /// a message no dwell of its own paces.
     pub ceiling: Option<std::time::Duration>,
-    /// The plan's accepted-delta policy (ADR-0024 §6), riding the plan. `None` (the default) = hook absent, behavior unchanged.
+    /// The plan's accepted-delta policy (ADR-0024), riding the plan. `None` (the default) = hook absent, behavior unchanged.
     pub delta_policy: Option<AcceptedDeltaPolicy>,
 }
 
@@ -66,7 +66,7 @@ impl ActorCall {
         }
     }
 
-    /// Attach the plan's lane-chosen stack automatics (ADR-0024 §5).
+    /// Attach the plan's lane-chosen stack automatics (ADR-0024).
     pub fn with_automatics(mut self, automatics: Automatics) -> Self {
         self.automatics = automatics;
         self

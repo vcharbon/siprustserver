@@ -1,5 +1,5 @@
 /**
- * The `msg` spec (`PCAP2TEST_PIVOT_V3.md` §8), mirroring `pivot_schema::msg`:
+ * The `msg` spec, mirroring `pivot_schema::msg`:
  * what a step sends or expects, under the three-tier model.
  *
  * - **Tier 1, stack-owned**, never stored: Via and branch, Call-ID, From/To

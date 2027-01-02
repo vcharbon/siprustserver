@@ -497,7 +497,7 @@ fn an_arrival_sharing_a_discriminator_with_one_armed_does_not_arm() {
 }
 
 /// A cross-leg anchor carrying a REAL dwell is a duration the DOCUMENT
-/// holds, and §6.7a's closing rule stands for it: its order is its own.
+/// holds: its order is its own.
 /// Only the synthetic zero of a relay walks past a send.
 #[test]
 fn a_cross_leg_dwell_the_document_holds_waits_its_turn() {
@@ -592,7 +592,7 @@ fn retirement_is_refused_outside_a_pending_required_message_expect() {
     assert!(cursor.retired().is_empty());
 }
 
-/// A retired final CLOSES its transaction for §6.7c: a later answer of the
+/// A retired final CLOSES its transaction: a later answer of the
 /// same method behind it is another transaction's, not yet opened, and is
 /// not walked to.
 #[test]
@@ -612,7 +612,7 @@ fn a_required_expect_behind_a_retired_final_of_its_transaction_is_not_walked_to(
     assert_eq!(cursor.frontier(), ["s4"], "the 200 is not the retired transaction's answer");
 }
 
-/// An answer armed beside a REQUIRED expect still pending (§6.7c) releases
+/// An answer armed beside a REQUIRED expect still pending releases
 /// no tolerated absence standing between the two: their order against the
 /// answer is unknown, and the INVITE's 180 behind its pending 183 may still
 /// come.
@@ -639,7 +639,7 @@ fn an_answer_armed_beside_a_pending_expect_releases_no_optional_behind_it() {
     assert!(cursor.is_done());
 }
 
-/// A relay armed early behind a send this leg has not made (§6.7b) releases
+/// A relay armed early behind a send this leg has not made releases
 /// no tolerated absence standing behind that send: the send has not gone
 /// out, so nothing says the optional's message will not still come.
 /// Optionals standing before the pending send are released as ever.

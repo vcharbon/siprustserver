@@ -1,4 +1,4 @@
-//! A send that awaits a lane event (`PCAP2TEST_PIVOT_V3.md` §6.7g): the caller's
+//! A send that awaits a lane event: the caller's
 //! CANCEL goes out only once the lane reports that the system has a request to
 //! its decision backend in flight, and a run whose lane cannot report the event
 //! refuses before it dials.

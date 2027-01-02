@@ -1,5 +1,5 @@
 /**
- * The `flow` (`PCAP2TEST_PIVOT_V3.md` §6), mirroring `pivot_schema::flow`: the
+ * The `flow`, mirroring `pivot_schema::flow`: the
  * choreography, in order.
  *
  * Four node kinds, discriminated by `op`: a message step (`send` / `expect`), an
@@ -50,7 +50,7 @@ export interface Observed extends Schema.Schema.Type<typeof Observed> {}
 
 /**
  * One message at one actor's vantage. `auto`, `in_dialog`, `confirms_dialog` and
- * `optional` are omitted when false: no field's emptiness carries meaning (§2.2).
+ * `optional` are omitted when false: no field's emptiness carries meaning.
  */
 export const Step = Schema.Struct({
   id: Schema.String,
@@ -66,7 +66,7 @@ export const Step = Schema.Struct({
    * pacing: `retransmits` says how many rungs and this says when, so a peer
    * whose ladder is not the RFC's is replayed as it ran. Absent — on every
    * authored step, and on a generated one whose producer measured none — the
-   * ladder falls back to the RFC pacing for the message class (§6.9).
+   * ladder falls back to the RFC pacing for the message class.
    */
   retransmit_intervals_ms: Schema.optionalKey(Schema.Array(Schema.Int)),
   check: Schema.optionalKey(CheckMode),
@@ -75,7 +75,7 @@ export const Step = Schema.Struct({
   checks: Schema.optionalKey(Schema.Array(Check)),
   early: Schema.optionalKey(Schema.String),
   overlap: Schema.optionalKey(Schema.String),
-  /** `send` only: a lane event that must have occurred before the message goes out (§6.7g). */
+  /** `send` only: a lane event that must have occurred before the message goes out. */
   awaits: Schema.optionalKey(Schema.String),
   msg: MsgSpec,
   delay: Delay,

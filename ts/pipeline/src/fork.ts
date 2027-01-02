@@ -1,5 +1,5 @@
 /**
- * Early dialogs: which fork of a forking leg each step belongs to (§6.1
+ * Early dialogs: which fork of a forking leg each step belongs to (a step's
  * `early`).
  *
  * A forking peer rings several times on ONE INVITE transaction, and RFC 3261
@@ -186,8 +186,8 @@ export const stampEarlyDialogs = (
     rode.get(early)!.push(step.id)
   }
   // A name no step ended up carrying is no dialog the document opens: the one
-  // response that rang it sits inside a confirmed dialog, where §6.1 has the
-  // `in_dialog` marker say which dialog it is.
+  // response that rang it sits inside a confirmed dialog, where the
+  // `in_dialog` marker says which dialog it is.
   return forks.filter((f) => rode.get(f.early)!.length > 0)
     .map((f) => ({ ...f, steps: rode.get(f.early)! }))
 }

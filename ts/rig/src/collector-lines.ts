@@ -1,5 +1,5 @@
 /**
- * The lines a collector's `collect` answers (ADR-0060 appendix §5), one JSON
+ * The lines a collector's `collect` answers (ADR-0060), one JSON
  * object each, on its stdout or in {@link OUT_FILE} under `SIPRIG_OUT`: a
  * record joined by key or assigned to a cell, a verification answer, a key
  * added to a cell, an attachment. A line without `cell` answers for the scope

@@ -38,7 +38,9 @@ impl Identity {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Identities {
+    /// The From header's.
     pub from: Identity,
+    /// The To header's.
     pub to: Identity,
     /// The Request-URI's: requests only.
     #[serde(default, skip_serializing_if = "Option::is_none")]

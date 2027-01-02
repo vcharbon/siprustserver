@@ -49,6 +49,7 @@ import * as Option from "effect/Option"
 import { Argument, Command, Flag } from "effect/unstable/cli"
 import type { CliFacts } from "../facts.js"
 import { laneFlag, pathFlags } from "../flags.js"
+import { RUN_FILES, wrapped } from "../help.js"
 import * as IdFlags from "../id-flags.js"
 import { overridesOf, pathsOf } from "../options.js"
 import { exit } from "../runner.js"
@@ -124,7 +125,9 @@ const where = Effect.fn("Store.where")(function*(
         "as the corpus directory is named"
     )
   }
-  for (const entry of read.entries) yield* Console.log(`  ${entry.label.padEnd(10)} ${entry.text}`)
+  for (const entry of read.entries) {
+    yield* Console.log(`  ${entry.label.padEnd(10)} ${entry.text}${entry.means === undefined ? "" : `  (${entry.means})`}`)
+  }
   if (!options.cases && read.cases > 0) {
     yield* Console.log(`  ${"cases".padEnd(10)} ${read.cases} case(s) — --cases lists each case directory`)
   }
@@ -332,8 +335,9 @@ export const verbs = <E, R>(facts: CliFacts, rootPaths: Effect.Effect<Paths, E, 
 
   const compareCommand = Command.make("compare", Compare.flags(facts), Compare.handler(facts, true)).pipe(
     Command.withDescription(
-      `What moved between two run sets (\`${facts.invocation("compare")}\`); a bare integer is a sweep here`
-    )
+      `What moved between two run sets (\`${facts.invocation("compare")}\`); a bare integer is a sweep here\n\n${Compare.READING}`
+    ),
+    Command.withShortDescription("What moved between two run sets, call by call; a bare integer is a sweep here")
   )
 
   const whereCommand = Command.make(
@@ -358,7 +362,9 @@ export const verbs = <E, R>(facts: CliFacts, rootPaths: Effect.Effect<Paths, E, 
           cases: input.cases
         })
       })
-  ).pipe(Command.withDescription("Every artifact of one capture"))
+  ).pipe(Command.withDescription(
+    `Every artifact of one capture, and its current run on each lane\n\n${RUN_FILES}`
+  ), Command.withShortDescription("Every artifact of one capture, and its current run on each lane"))
 
   const caseDocCommand = Command.make(
     "case-doc",
@@ -466,7 +472,15 @@ export const verbs = <E, R>(facts: CliFacts, rootPaths: Effect.Effect<Paths, E, 
         const pinned = yield* Effect.flatMap(Pins.Service, (pins) => pins.pin(ids, Option.getOrNull(input.ticket)))
         yield* Console.log(`[store] pinned ${pinned.length} run(s) of ${ids.length} named; the others were pinned already`)
       })
-  ).pipe(Command.withDescription("Keep runs and their bundles through retention and the wipe"))
+  ).pipe(Command.withDescription(
+    `Keep runs and their files through retention and the wipe\n\n${
+      wrapped(
+        "Pin every run a ticket's answer cites. A run keeps its row for ever, but the files of a simulated lane's run " +
+          "go with the cleanup that ends each sweep once it is a day old, unless it is pinned, named by a ticket the " +
+          "store knows, still open, or the current run of a call: its ladders, messages and stderr.txt go with them."
+      )
+    }`
+  ), Command.withShortDescription("Keep runs and their files through retention and the wipe"))
 
   const unpinCommand = Command.make("unpin", { selector: selectorArgument }, (input) =>
     Effect.gen(function*() {

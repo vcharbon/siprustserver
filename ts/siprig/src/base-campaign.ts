@@ -128,7 +128,7 @@ export const lanesRootOf = (pack: string, manifest: Pack.Pack): string =>
 /**
  * The lanes a run of the pack at `pack` reads, as the base reads them: the
  * named workspace's lane and part files in place of the pack's, which are its
- * default ones (ADR-0060 appendix §16), so none of the pack's is read beside
+ * default ones (ADR-0060), so none of the pack's is read beside
  * a workspace, which states its lanes or none; else the pack's own.
  */
 export const catalogOf = (pack: string, manifest: Pack.Pack, workspace: string | undefined) =>

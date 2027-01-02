@@ -55,12 +55,12 @@
 //! numbers elsewhere map, and the whole compact form is redacted by the
 //! [`names`] pass — a kept signature would confirm a guessed number. A body
 //! part of a media type the anonymiser does not understand is redacted
-//! whole (`bodies`). A hex User-to-User payload
-//! ([`crate::uui`]) is handled the same way — its decoded digit runs are dial
-//! forms — an `ascii`/`text` one is its own bytes, whose runs are keys the
-//! pass rewrites in place, and a payload in any other encoding is counted
-//! ([`Report::uui_skipped`]), never guessed at. A base64 run that decodes to
-//! text — a base64 User-to-User payload among them — is that text standing
+//! whole (`bodies`). A User-to-User payload ([`crate::uui`]) is rewritten
+//! where it stands and nowhere else: one that says numbers alone, as text or
+//! as the hex or the base64 of it, takes their fakes, and any other is
+//! redacted whole ([`Report::uui_redacted`]), as is what stands beside one
+//! but the standard parameters. A base64 run that decodes to
+//! text is that text standing
 //! in clear at the same place ([`crate::encoded`]): every pass reads the
 //! datagram with it decoded too, and what they write into the text is
 //! re-encoded.
@@ -88,6 +88,7 @@ use crate::fake::Seed;
 use crate::model::Flows;
 use crate::plan::{Plan, MIN_KEY_WIDTH};
 use crate::rewrite::{DigitSubs, DisplaySubs};
+use crate::uui;
 use stretches::outside;
 
 pub(crate) mod bodies;
@@ -98,6 +99,7 @@ mod document;
 pub mod fakes;
 mod guard;
 mod identifiers;
+mod media;
 mod memo;
 mod message_ids;
 pub mod names;
@@ -150,11 +152,8 @@ pub struct Report {
     /// Legs whose rewritten Call-ID equals another leg's while the originals
     /// differed (a shared fake merged them).
     pub merged_call_ids: usize,
-    /// Distinct User-to-User payloads left as found because their encoding is
-    /// neither hex nor ascii/text nor base64 of text (absent, unknown, base64
-    /// of bytes that are no text): the count a human decides on.
-    pub uui_skipped: usize,
-    /// Distinct hex User-to-User payloads that decode to no text, redacted.
+    /// Distinct User-to-User payloads that say more than numbers the run
+    /// maps, redacted whole ([`crate::uui`]).
     pub uui_redacted: usize,
     /// Every name the names pass mapped ([`names`]), as the number pass left
     /// it: on the wire before this pass, never written out by it.
@@ -243,7 +242,6 @@ pub fn anonymize_in(
         raw_displays,
         passports,
         uuis,
-        uui_skipped,
         trunks,
         separated,
         composed,
@@ -319,11 +317,15 @@ pub fn anonymize_in(
         .collect();
     let display_subs = DisplaySubs::new(display_pairs);
 
-    let payload_rewrite::Rewritten { pairs: payload_pairs, uui_redacted } =
-        payload_rewrite::rewritten(&passports, &uuis, &payload_subs);
+    let payload_pairs = payload_rewrite::pairs(&passports, &uuis, &payload_subs);
     let trunk_pairs = trunks.iter().map(|t| (t.clone().into_bytes(), t.clone().into_bytes()));
-    let payloads: HashSet<Vec<u8>> =
-        passports.iter().chain(&uuis).map(|p| p.clone().into_bytes()).collect();
+    let payloads: HashSet<Vec<u8>> = passports
+        .iter()
+        .chain(uuis.iter().map(|u| &u.payload))
+        .map(|p| p.clone().into_bytes())
+        .collect();
+    let payload_digits = |said: &[u8]| payload_subs.apply(said, None);
+    let uui_redacted = payload_rewrite::redacted(&uuis, payload_digits);
     let raw_pairs: Vec<(Vec<u8>, Vec<u8>)> = strong_pairs
         .into_iter()
         .chain(payload_pairs)
@@ -349,22 +351,10 @@ pub fn anonymize_in(
         .collect();
     // No name's fake writes a number key as a whole digit run.
     let number_keys: HashSet<Vec<u8>> = number_fakes.keys().cloned().collect();
-    // The phone numbers (a CC-scoped national number) and their composed
-    // runs: an `o=` session id one of them spells whole maps.
-    let mut phones: HashSet<Vec<u8>> = entries
-        .iter()
-        .filter(|e| e.class.starts_with("cc "))
-        .map(|e| e.original.clone().into_bytes())
-        .collect();
-    let composed_phones: Vec<Vec<u8>> = composed
-        .iter()
-        .filter(|(_, key)| phones.contains(key.as_bytes()))
-        .map(|(run, _)| run.clone().into_bytes())
-        .collect();
-    phones.extend(composed_phones);
+    let phones = phones(&entries, &composed);
     let raw_subs = DigitSubs::anchored(raw_pairs, weak_pairs, anchors)
         .standing_alone(&payloads)
-        .mapping_phones_in_origin(&phones);
+        .mapping_phones_in_sdp(&phones);
     let name_pass =
         names::NamePass::new(names, seed, scope, &number_keys, |name| raw_subs.apply(name, None));
 
@@ -414,29 +404,37 @@ pub fn anonymize_in(
         let mut out = head.to_vec();
         out.extend(id_pass.apply_outside(&named, &protected));
         message_id_pass.apply(&mut out);
+        media::rewrite(raw, &mut out, scope.bodies(), &name_pass, |v| raw_subs.apply(v, None));
         out
     };
     let rw_bytes = |raw: &[u8], keep: Option<(&[u8], &[u8])>| -> Vec<u8> {
-        crate::encoded::rewrite(raw, &cx, |reading| passes(reading, keep))
+        uui::sites::rewrite(raw, payload_digits, |masked| {
+            crate::encoded::rewrite(masked, &cx, |reading| passes(reading, keep))
+        })
     };
     let rw = |s: &str| -> String {
         String::from_utf8(rw_bytes(s.as_bytes(), None))
             .expect("same-charset substitutions keep UTF-8")
     };
-    // A Call-ID or a tag in the model: rewritten exactly as the value of a
-    // `Call-ID` line is on the wire.
-    let rw_id = |s: &str| -> String {
-        const LINE: &str = "Call-ID: ";
-        let out = rw_bytes(format!("{LINE}{s}").as_bytes(), None);
-        String::from_utf8(out[LINE.len()..].to_vec())
+    let rewritten_on_a_line = |name: &str, s: &str| -> String {
+        let out = rw_bytes(format!("{name}: {s}").as_bytes(), None);
+        String::from_utf8(out[name.len() + 2..].to_vec())
             .expect("same-charset substitutions keep UTF-8")
     };
+    let uui_texts: HashSet<&str> = uuis.iter().map(|u| u.payload.as_str()).collect();
+    let rw_token = |s: &str| match uui::sites::is_value(s, &uui_texts) {
+        true => rewritten_on_a_line("User-to-User", s),
+        false => rw(s),
+    };
+    let rw_id = |s: &str| rewritten_on_a_line("Call-ID", s);
 
     let original_call_ids: Vec<String> = flows.legs.iter().map(|l| l.call_id.clone()).collect();
-    let (texts, identifiers) = (Memo::default(), Memo::default());
+    let (texts, tokens, identifiers) = (Memo::default(), Memo::default(), Memo::default());
     let text = |s: &str| texts.of(s, rw);
+    let token = |s: &str| tokens.of(s, rw_token);
     let identifier = |s: &str| identifiers.of(s, rw_id);
-    let rewrite = document::Rewrite { bytes: &rw_bytes, text: &text, identifier: &identifier };
+    let rewrite =
+        document::Rewrite { bytes: &rw_bytes, text: &text, token: &token, identifier: &identifier };
     let redacted_parts = document::rewrite(flows, &rewrite, scope.bodies());
 
     guard_numeric_fields(flows)?;
@@ -451,13 +449,25 @@ pub fn anonymize_in(
         entries,
         collisions,
         merged_call_ids,
-        uui_skipped,
         uui_redacted,
         names,
         name_collisions,
         fakes,
         redacted_parts,
     })
+}
+
+/// The phone numbers of a document: every key recognised behind a CC, and
+/// every `composed` run that holds one.
+fn phones(entries: &[MappingEntry], composed: &[(String, String)]) -> HashSet<Vec<u8>> {
+    let keys: HashSet<&str> = entries
+        .iter()
+        .filter(|e| e.class.starts_with("cc "))
+        .map(|e| e.original.as_str())
+        .collect();
+    let runs = composed.iter().filter(|(_, key)| keys.contains(key.as_str()));
+    let runs = runs.map(|(run, _)| run.as_str());
+    keys.iter().copied().chain(runs).map(|n| n.as_bytes().to_vec()).collect()
 }
 
 /// Whether a display name is left as found: `anonymous` (any case) or a
@@ -485,7 +495,17 @@ mod framing_probe_tests;
 #[cfg(test)]
 mod kept_text_probe_tests;
 #[cfg(test)]
+mod media_grammar_probe_tests;
+#[cfg(test)]
+mod media_line_probe_tests;
+#[cfg(test)]
+mod media_names_probe_tests;
+#[cfg(test)]
 mod media_tests;
+#[cfg(test)]
+mod payload_probe_tests;
+#[cfg(test)]
+mod payload_value_probe_tests;
 #[cfg(test)]
 mod protocol_text_probe_tests;
 #[cfg(test)]
@@ -493,6 +513,10 @@ mod reference_probe_tests;
 #[cfg(test)]
 mod refusal_probe_tests;
 #[cfg(test)]
+mod registered_value_probe_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod uui_probe_tests;
 #[cfg(test)]
 mod vocabulary_probe_tests;

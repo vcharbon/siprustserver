@@ -4,7 +4,6 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
 
 use async_trait::async_trait;
 use sip_message::CustomParser;
@@ -39,9 +38,6 @@ impl UdpEndpoint for OnALink {
     }
     fn queue_depth(&self) -> usize {
         self.0.queue_depth()
-    }
-    fn arrival_age(&self, arrival_ms: u64) -> Duration {
-        self.0.arrival_age(arrival_ms)
     }
     fn queue_max(&self) -> usize {
         self.0.queue_max()

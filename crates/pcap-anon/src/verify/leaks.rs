@@ -1,8 +1,9 @@
 //! The leak check that does not trust the harvest: it reads the anonymised
 //! document alone and judges it by the fakes the run wrote
 //! ([`crate::anonymize::Fakes`]). Every domain-shaped token, every address
-//! the scope maps, every word of free text (`words`), every digit run that
-//! is no protocol counter (`digits`) and every non-ASCII run, head and body
+//! the scope maps, every word of free text (`words`), everything a media
+//! line names (`media`), every digit run that is no protocol counter
+//! (`digits`) and every non-ASCII run, head and body
 //! alike, is identity-shaped, and so is every address the document names
 //! outside its messages (a hop's ends, a correlation's sockets, a media
 //! stream's source and destination); one that is neither a fake of the run, nor protocol
@@ -54,6 +55,7 @@ struct Tokens {
 }
 
 mod digits;
+mod media;
 mod words;
 
 /// What of `anonymised`, read under `reading`, the run's `fakes` do not
@@ -126,6 +128,10 @@ fn tokens(anonymised: &Flows, scope: &Scope, fakes: &Fakes, reading: &Reading) -
                     }
                 }
             }
+            let (named, numbers) =
+                media::unexplained(as_written.as_ref().unwrap_or(&raw), scope, fakes);
+            out.words.extend(named);
+            out.digits.extend(numbers);
             let read = decoded.as_ref().unwrap_or(&written);
             let unmedia = super::without_vocabulary(read, scope.bodies());
             out.digits.extend(digits::unexplained(&unmedia, fakes));
@@ -235,13 +241,17 @@ fn field_name(bytes: &[u8], start: usize, end: usize) -> bool {
 /// Whether the token at `start` stands where protocol vocabulary does: behind
 /// a single `/` (a media subtype, a path, an XML end tag — a `//` opens a
 /// host), a `+` (a feature tag, its `!` name tree included) or a `<` (an XML
-/// start tag), on an SDP `a=extmap` line (an extension's URI), as a `branch`
+/// start tag), on an SDP `a=extmap` line (an extension's URI), as the
+/// `channel-order` of an `a=fmtp`, as a `branch`
 /// or `tag` value (an opaque id the element minted, RFC 3261 §8.1.1.7,
 /// §19.3, whose digit runs and addresses the other classes read), or inside
 /// a `urn:`.
 fn vocabulary_context(bytes: &[u8], start: usize) -> bool {
     // An SDP extension map names its extension by URI (RFC 8285): vocabulary.
     if crate::rewrite::fields::line_at(bytes, start).starts_with(b"a=extmap") {
+        return true;
+    }
+    if orders_channels(bytes, start) {
         return true;
     }
     // A feature tag's name tree (`+g.poc!vendor.example.com`) is vocabulary.
@@ -266,6 +276,15 @@ fn vocabulary_context(bytes: &[u8], start: usize) -> bool {
         .rposition(|b| b.is_ascii_whitespace() || b"<\"=,;".contains(b))
         .map_or(0, |p| p + 1);
     bytes[word_start..].get(..4).is_some_and(|s| s.eq_ignore_ascii_case(b"urn:"))
+}
+
+/// Whether the token at `start` is the value of the `channel-order` of an
+/// `a=fmtp` line (RFC 3190): a convention and an order of it, `DV.LRLsRs`.
+fn orders_channels(bytes: &[u8], start: usize) -> bool {
+    let line = crate::rewrite::fields::line_at(bytes, start);
+    let name = start.checked_sub(b"channel-order=".len()).map(|from| &bytes[from..start]);
+    line.starts_with(b"a=fmtp:")
+        && name.is_some_and(|name| name.eq_ignore_ascii_case(b"channel-order="))
 }
 
 /// Every address of `bytes` the scope maps and no fake explains: each run of

@@ -129,7 +129,7 @@ export const isExcluded = (result: Pick<Result, "skipped">): boolean => result.s
 /**
  * Whether a cell skipped for `skipped` ran: one skipped as not checkable ran
  * every check its lane could make, and holds the line of the one it could not
- * (none for a claim not requested, ADR-0060 appendix §8).
+ * (none for a claim not requested, ADR-0060).
  */
 export const ranUnchecked = (skipped: string): boolean => skipped.startsWith(`${NOT_CHECKABLE}:`)
 

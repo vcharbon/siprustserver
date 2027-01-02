@@ -19,7 +19,7 @@ import { runnerBinaryOf } from "./base-hosted-lane.ts"
 import { BIN_DIR_VARIABLE, deploymentOf, hostingOf, replayBinaryOf } from "./base-lane-hosting.ts"
 import { openCallsAt } from "./base-open-calls.ts"
 import { CHECKOUT, LAB } from "./base-site-pack.ts"
-import { declaredOf, of as workspaceOf, PACK_VARIABLE, packDirOf } from "./base-workspace.ts"
+import { declaredOf, FORMATS, of as workspaceOf, PACK_VARIABLE, packDirOf } from "./base-workspace.ts"
 import { type RunPack, sessionModuleOf } from "./run-module.ts"
 
 const { env } = process
@@ -63,6 +63,7 @@ export const PACK: RunPack<Cell, LaneView.View, NodeServices.NodeServices> = {
   declared: Effect.suspend(() => declaredOf(workspace)),
   pivotSchema: Effect.succeed(pivotSchemaOf(env, CHECKOUT)),
   unrunnable: () => undefined,
+  formats: FORMATS,
   services: Layer.merge(NodeServices.layer, Roots.layer(LAB)),
   imports
 }

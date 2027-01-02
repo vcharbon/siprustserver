@@ -7,7 +7,6 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use sip_clock::Clock;
 use sip_net::socket_stats::was_clamped;
 use sip_net::types::BindUdpOpts;
 use sip_net::{BindError, RealSignalingNetwork, SignalingNetwork, UdpEndpoint};
@@ -35,8 +34,7 @@ pub struct ShardSockets {
     pub external: Option<Box<dyn UdpEndpoint>>,
 }
 
-/// Bind every socket `cfg` names, each signalling endpoint stamping arrivals
-/// on `clock`, in this order: the metrics/probe HTTP listener, the
+/// Bind every socket `cfg` names, in this order: the metrics/probe HTTP listener, the
 /// internal-face signalling sockets, the external-face signalling sockets, the
 /// probe and notice sockets. The metrics listener is the node-singleton lock;
 /// its accept loop starts later.
@@ -49,7 +47,6 @@ pub struct ShardSockets {
 /// external face sheds every one (`IntakeFace`).
 pub async fn bind_sockets(
     cfg: &ProxyConfig,
-    clock: &Clock,
     proxy_metrics: &Arc<ProxyMetrics>,
     registry: &Arc<dyn WorkerRegistry>,
 ) -> Result<Sockets, String> {
@@ -96,8 +93,7 @@ pub async fn bind_sockets(
                 let opts = with_buffers(
                     BindUdpOpts::new(listen_sa, queue_max)
                         .with_reuse_port(recv_shards > 1)
-                        .with_pre_ingress(internal_shed.clone())
-                        .with_clock(clock.clone()),
+                        .with_pre_ingress(internal_shed.clone()),
                 );
                 async move { net.bind_udp(opts).await }
             },
@@ -119,8 +115,7 @@ pub async fn bind_sockets(
                     let opts = with_buffers(
                         BindUdpOpts::new(*ext_sa, queue_max)
                             .with_reuse_port(recv_shards > 1)
-                            .with_pre_ingress(external_shed.clone())
-                            .with_clock(clock.clone()),
+                            .with_pre_ingress(external_shed.clone()),
                     );
                     async move { net.bind_udp(opts).await }
                 },
@@ -144,7 +139,7 @@ pub async fn bind_sockets(
         bind_deadline,
         is_udp_in_use,
         || {
-            let opts = with_buffers(BindUdpOpts::new(probe_sa, 1024).with_clock(clock.clone()));
+            let opts = with_buffers(BindUdpOpts::new(probe_sa, 1024));
             async move { net.bind_udp(opts).await }
         },
     )
@@ -157,7 +152,7 @@ pub async fn bind_sockets(
         bind_deadline,
         is_udp_in_use,
         || {
-            let opts = with_buffers(BindUdpOpts::new(probe_sa, 1024).with_clock(clock.clone()));
+            let opts = with_buffers(BindUdpOpts::new(probe_sa, 1024));
             async move { net.bind_udp(opts).await }
         },
     )

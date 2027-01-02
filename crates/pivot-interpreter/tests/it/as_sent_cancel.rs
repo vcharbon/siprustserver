@@ -1,5 +1,5 @@
 //! A caller that states a second INVITE of its own call before the first is
-//! over (`PCAP2TEST_PIVOT_V3.md` §11), and whose script is then given up: the
+//! over, and whose script is then given up: the
 //! INVITE that rings is cancelled, once (RFC 3261 §9.1).
 //!
 //! The system side is a scripted agent.

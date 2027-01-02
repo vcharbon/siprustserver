@@ -1,6 +1,6 @@
 /**
  * The rig's JOB-scope collectors around a job's work (`@sip/rig`
- * `CollectorRun`, ADR-0060 appendix §3), whoever runs the job (a capture
+ * `CollectorRun`, ADR-0060), whoever runs the job (a capture
  * replay, a campaign): the ones the deployment wires over the job's lanes
  * (`Collectors.job`) open before the work, collect over every cell it ran to a
  * bundle once it ended, and close after it, whatever ended it: a failure, an

@@ -94,3 +94,12 @@ it("refuses to declare the name of a function it offers, a module's too, and its
       expect(answers.map(({ _tag }) => _tag)).toEqual(answers.map(() => "Done"))
       expect(yield* session.run("import { Effect } from \"effect\"\noutput(\"r1\")\nyield* Effect.succeed(typeof bash)")).toMatchObject({ value: "function" })
     }), { modules: [gates] }))
+
+it("gives by its name what a file of the workspace may state, beside the modules to import", () => {
+  const formats = Effect.succeed([{ name: "gate.toml", summary: "How a gate stands. It opens once.", declarations: () => "width: number, required\n  In metres." }])
+  return inSession((session) =>
+    Effect.gen(function*() {
+      expect(yield* session.run("print(help(\"gate.toml\"))")).toMatchObject({ printed: "How a gate stands. It opens once.\n\nwidth: number, required\n  In metres.\n" })
+      expect(yield* session.run("print(help())")).toMatchObject({ printed: expect.stringMatching(/^ {2}gate\.toml: How a gate stands\.$/m) })
+    }), { modules: [{ ...gates, formats }] })
+})

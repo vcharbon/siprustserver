@@ -1,9 +1,9 @@
-//! Verifying a **preserved emission** (`PCAP2TEST_PIVOT_V3.md` §11):
+//! Verifying a **preserved emission**:
 //! `verbatim-emission` and `raw-order` state that the stored message rides as
 //! the document holds it, and this is where the composed message is held to it.
 //!
 //! What the property can cover is exactly what the document stores. Tier-1 is
-//! never stored (§8), so there is no absolute interleaving to restore: the
+//! never stored, so there is no absolute interleaving to restore: the
 //! guarantee is over the stored block — every stated header present, in the
 //! stated order, under the stated name casing, with the stated value — sitting
 //! among the tier-1 lines the stack regenerates around it.

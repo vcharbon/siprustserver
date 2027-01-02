@@ -1,4 +1,4 @@
-//! The registration seam (ADR-0060 appendix §13): what a product
+//! The registration seam (ADR-0060): what a product
 //! registers with the replay, and when the replay calls it.
 //!
 //! | A product registers | Called |

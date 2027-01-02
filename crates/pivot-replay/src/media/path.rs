@@ -1,4 +1,4 @@
-//! The network between a leg's party and the system (§12.3): what the case
+//! The network between a leg's party and the system: what the case
 //! states of it, what its sockets stand behind during the run, the instants
 //! its outages and rebinds fall at, and which of the packets the recording
 //! shows arriving its translator let in. The recording stands outside the

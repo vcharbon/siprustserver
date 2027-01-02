@@ -1,4 +1,4 @@
-//! `deviations` (`PCAP2TEST_PIVOT_V3.md` §11): named, reviewed, grep-able
+//! `deviations`: named, reviewed, grep-able
 //! non-compliance the replay must REPRODUCE — captured from a peer, or
 //! deliberate in an authored test.
 //!
@@ -8,8 +8,8 @@
 //! corpus, and a document naming a kind a given interpreter does not implement
 //! must still parse so lint can say so.
 //!
-//! A held automatic is NOT a deviation: §6.3 states the hold as the auto step's
-//! `delay` and the repeat count as `retransmits` on the final that was repeated.
+//! A held automatic is NOT a deviation: the hold is the auto step's `delay`
+//! and the repeat count is `retransmits` on the final that was repeated.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

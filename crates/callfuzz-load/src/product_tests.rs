@@ -109,8 +109,8 @@ fn the_command_line_is_refused_where_a_flag_states_nothing_it_may() {
     assert!(refused("--fuzz-cells", "then=dance").contains("no cell states then=dance"));
 }
 
-/// What docs/testing/callfuzz.md types to put each row of its table back:
-/// beside `--fuzz-black-box`, the last in its place.
+/// What the help of `--fuzz-black-box` says to put back each thing it leaves
+/// out: beside the flag, the last in its place.
 const KEEPALIVE: &str = "end=caller-bye|callee-bye|cancel-before-1xx|cancel-crossing-1xx|\
     cancel-after-1xx|cancel-then-early-bye|cancel-crossing-final|cancel-after-final|\
     ack-withheld|bye-before-ack|prack-withheld|bye-crossing-ack|keepalive-unanswered";
@@ -126,10 +126,10 @@ const PROBED: [&str; 6] = [
     "origin-break=0",
 ];
 
-/// The black-box draw leaves out what the preset names. Each term the page
-/// gives puts its row back and nothing else.
+/// The black-box draw leaves out what the preset names. Each term the help
+/// gives puts its own back and nothing else.
 #[test]
-fn each_row_of_the_black_box_draw_is_put_back_as_the_page_types_it() {
+fn what_the_black_box_draw_leaves_out_is_put_back_as_the_help_says() {
     let config = |args: &[&str]| flags(args).config().unwrap();
     let endings = |args: &[&str]| -> BTreeSet<String> {
         let flags = flags(args);

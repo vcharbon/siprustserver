@@ -12,6 +12,7 @@ use insn_counter::InsnCounter;
 use layer_harness::Stamped;
 use sip_net::{ReEmitKind, RecvDisposition, UdpPacket};
 use sip_net_testkit::{to_sip_entries, SendOutcome, SignalingNetworkEvent, WireStamp};
+use tokio::time::Instant;
 
 const CALLER: &str = "192.0.2.10:5060";
 const CALLEE: &str = "198.51.100.20:5060";
@@ -80,7 +81,8 @@ impl Recording {
     }
 
     fn arrived(&mut self, msg: &[u8]) -> UdpPacket {
-        let packet = UdpPacket::unparsed(msg.to_vec(), CALLER.parse().unwrap(), self.seq);
+        let packet =
+            UdpPacket::unparsed(msg.to_vec(), CALLER.parse().unwrap(), Some(Instant::now()));
         self.push(SignalingNetworkEvent::RecvItem {
             bind_key: CALLEE.to_string(),
             packet: packet.clone(),

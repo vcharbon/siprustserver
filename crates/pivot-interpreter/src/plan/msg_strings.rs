@@ -1,5 +1,5 @@
 //! The strings one message spec carries, each labelled by the part of the
-//! message it sits in: every place an accessor may appear (§8.1).
+//! message it sits in: every place an accessor may appear.
 
 use pivot_schema::body::Body;
 use pivot_schema::msg::{MsgSpec, Ref};

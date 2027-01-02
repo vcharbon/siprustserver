@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sip_clock::testkit::advance_settled;
-use sip_clock::Clock;
 use sip_message::Transport;
 use sip_net::link::LinkLimits;
 use sip_net::stream::{ByteStreams, StreamEndpoint};
@@ -39,7 +38,7 @@ impl Listener {
     async fn of(proxy: &Proxy) -> Self {
         let streams = SimulatedStreams::new(TRANSIT);
         let outside = over(Transport::Tcp);
-        let bind = BindUdpOpts::new(outside.address, 100).with_clock(Clock::test_at(0));
+        let bind = BindUdpOpts::new(outside.address, 100);
         let endpoint = StreamEndpoint::bind(Arc::new(streams.clone()), BindStreamOpts::new(bind));
         let endpoint = endpoint.await.expect("listens");
         assert!(proxy.links.tell_of(outside, &endpoint));
@@ -193,7 +192,7 @@ async fn a_storm_of_connections_is_told_as_few() {
 #[tokio::test(start_paused = true)]
 async fn a_listener_tells_of_a_connection_open_already() {
     let streams = SimulatedStreams::new(TRANSIT);
-    let bind = BindUdpOpts::new(at(9), 100).with_clock(Clock::test_at(0));
+    let bind = BindUdpOpts::new(at(9), 100);
     let listener = StreamEndpoint::bind(Arc::new(streams.clone()), BindStreamOpts::new(bind));
     let listener = listener.await.expect("listens");
     let _open = streams.connect(at(PEER), at(9)).await.expect("opens");

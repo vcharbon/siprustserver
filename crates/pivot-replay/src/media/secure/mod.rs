@@ -1,5 +1,18 @@
 //! SRTP on a leg's endpoint, its keys in the descriptions of the leg (SDES,
 //! RFC 4568).
+//!
+//! What it does not tell apart:
+//! - callees that answer under one To tag are one dialog, its keys the last one's;
+//! - a second callee's 183 after the first one's 2xx takes over the keys and
+//!   the audio;
+//! - once a dialog settled a later offer, a 2xx that answers the INVITE
+//!   otherwise than an unreliable 18x did is taken for a repeat: neither the
+//!   keys nor the audio follow it;
+//! - an offer the party makes before the 2xx is keyed for the early dialog that
+//!   last settled an exchange;
+//! - a hold at the unspecified address is no move: the system's key may stay;
+//! - a party that answers early, then from another port, states another key in
+//!   the 200: a system that holds to the first answer does not hear it.
 
 use std::collections::BTreeMap;
 
@@ -9,12 +22,13 @@ use srtp::Suite;
 
 mod contexts;
 mod description;
-mod dialogs;
+pub(super) mod dialogs;
 mod draw;
 mod endpoint;
 mod ends;
-mod exchange;
+pub(super) mod exchange;
 mod frames;
+mod in_force;
 mod judged;
 mod leg;
 mod plain;
@@ -137,3 +151,11 @@ mod frames_tests;
 #[cfg(test)]
 #[path = "sequences_tests.rs"]
 mod sequences_tests;
+
+#[cfg(test)]
+#[path = "capability_tests.rs"]
+mod capability_tests;
+
+#[cfg(test)]
+#[path = "settled_address_tests.rs"]
+mod settled_address_tests;

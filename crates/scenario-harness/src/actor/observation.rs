@@ -81,7 +81,7 @@ pub enum Observation {
     /// appended to the replay record so divergence is never silent.
     ServicedStray { leg: &'static str, method: String, action: &'static str },
     /// An accepted-delta policy blessed a non-matching inbound as satisfying
-    /// the due scripted expectation (ADR-0024 §6) — appended to the replay
+    /// the due scripted expectation (ADR-0024) — appended to the replay
     /// record so an acceptance is never silent.
     AcceptedDelta {
         leg: &'static str,

@@ -204,7 +204,7 @@ fn a_repeat_past_the_transaction_envelope_is_a_fresh_emission() {
     assert_eq!(retx, vec![false, true, false, false]);
 }
 
-/// A message that grew a body is not the one before it re-sent: §6.9
+/// A message that grew a body is not the one before it re-sent: the cut
 /// collapses a repeat onto a `retransmits` count, and a count replays N
 /// copies of ONE stored message, so a 183 that gained an SDP offer must
 /// stay a step of its own. The bodiless pair on either side still repeats.

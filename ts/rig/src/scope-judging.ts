@@ -1,5 +1,5 @@
 /**
- * A scope's collect, its records joined and judged (ADR-0060 appendix §4-§6):
+ * A scope's collect, its records joined and judged (ADR-0060):
  *
  * 1. The keys its exports add are added to its cells.
  * 2. Its collectors collect in order, each over its cells as the earlier ones

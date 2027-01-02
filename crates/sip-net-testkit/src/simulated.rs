@@ -26,7 +26,6 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use layer_harness::time::now_ms;
-use sip_clock::Clock;
 use sip_message::Bytes;
 use sip_net::stream::{ByteStreams, StreamEndpoint, StreamWatch};
 use sip_net::{Arrival, BindStreamOpts, StreamCounters};
@@ -76,8 +75,6 @@ struct BoundEndpoint {
     queue: Arc<PacketQueue>,
     counters: Arc<Counters>,
     pre_ingress: Option<PreIngressHook>,
-    /// This bind's arrival-stamp timeline (see [`BindUdpOpts::clock`]).
-    clock: Clock,
 }
 
 /// What an address routes to: one endpoint, or the members of a shared
@@ -94,16 +91,6 @@ impl Route {
         match self {
             Route::One(b) => Some(b),
             Route::Shared { pick, members } => members.get(pick(src)).and_then(Option::as_ref),
-        }
-    }
-
-    /// The endpoint bound in slot `member` of a shared address, or alone at
-    /// its address when `member` is `None`.
-    fn bound(&self, member: Option<usize>) -> Option<&BoundEndpoint> {
-        match (self, member) {
-            (Route::One(b), None) => Some(b),
-            (Route::Shared { members, .. }, Some(slot)) => members.get(slot)?.as_ref(),
-            _ => None,
         }
     }
 
@@ -278,7 +265,6 @@ impl SignalingNetwork for SimulatedSignalingNetwork {
             queue: queue.clone(),
             counters: counters.clone(),
             pre_ingress: opts.pre_ingress.clone(),
-            clock: opts.clock.clone(),
         };
         let member = {
             let mut routing = self.shared.routing.lock().unwrap();
@@ -392,11 +378,12 @@ fn deliver(shared: Arc<SimShared>, raw: Vec<u8>, src: SocketAddr, dst: SocketAdd
     Box::pin(async move {
         let target = {
             let routing = shared.routing.lock().unwrap();
-            routing.get(&dst).and_then(|r| r.target(src)).map(|b| {
-                (b.queue.clone(), b.counters.clone(), b.pre_ingress.clone(), b.clock.clone())
-            })
+            routing
+                .get(&dst)
+                .and_then(|r| r.target(src))
+                .map(|b| (b.queue.clone(), b.counters.clone(), b.pre_ingress.clone()))
         };
-        let (queue, counters, pre, clock) = match target {
+        let (queue, counters, pre) = match target {
             Some(t) => t,
             None => {
                 shared.undeliverable.lock().unwrap().push(UndeliveredPacket {
@@ -427,7 +414,7 @@ fn deliver(shared: Arc<SimShared>, raw: Vec<u8>, src: SocketAddr, dst: SocketAdd
                 });
             }
             action @ (PreIngressAction::Accept | PreIngressAction::AcceptAhead) => {
-                let pkt = arrival.into_packet(src, clock.now_ms().max(0) as u64);
+                let pkt = arrival.into_packet(src, tokio::time::Instant::now());
                 if queue.offer_as(&action, pkt) {
                     counters.enqueued.fetch_add(1, Ordering::Relaxed);
                 } else {
@@ -510,15 +497,6 @@ impl UdpEndpoint for SimEndpoint {
 
     fn queue_wait(&self) -> Duration {
         self.queue.wait()
-    }
-
-    /// Read on the clock the fabric's route holds and stamps this bind's
-    /// arrivals on; the route lasts as long as the endpoint.
-    fn arrival_age(&self, arrival_ms: u64) -> Duration {
-        let routing = self.shared.routing.lock().unwrap();
-        let bound = routing.get(&self.addr).and_then(|route| route.bound(self.member));
-        let clock = &bound.expect("an endpoint is routed until it drops").clock;
-        sip_net::types::arrival_age(arrival_ms, clock)
     }
 
     fn queue_max(&self) -> usize {

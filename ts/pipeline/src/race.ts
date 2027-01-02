@@ -1,6 +1,6 @@
 /**
  * Declared races: which pairs of steps the capture ordered by nothing a replay
- * can reproduce (§6.1 `overlap`).
+ * can reproduce (a step's `overlap`).
  *
  * A capture states the order it saw. It does not always state an order that
  * HOLDS. Where a leg carries a `send` and an ARRIVAL anchored on the same step,

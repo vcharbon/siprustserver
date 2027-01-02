@@ -1,5 +1,4 @@
-//! The **early dialogs** a leg's steps ride
-//! (`PCAP2TEST_PIVOT_V3.md` §6.1 `early`, §8).
+//! The **early dialogs** a leg's steps ride (a step's `early`).
 //!
 //! A forking callee rings several times on one leg, and RFC 3261 §12.1.1 tells
 //! them apart by the To-tag the UAS mints per early dialog. An `early` id is the
@@ -160,7 +159,7 @@ mod tests {
         assert_ne!(dialogs.tag("B", "f1"), dialogs.tag("C", "f1"));
     }
 
-    /// Compile once, run MANY (§14): two runs of one plan mint disjoint forks.
+    /// Compile once, run MANY: two runs of one plan mint disjoint forks.
     #[test]
     fn two_runs_of_one_plan_mint_disjoint_fork_tags() {
         let steps = [step("s4", "B", Some("f1"))];

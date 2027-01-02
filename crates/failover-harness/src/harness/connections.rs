@@ -225,7 +225,6 @@ impl FailoverHarness {
             outsides: held.clone(),
             workers: proxy.registry.places(),
             limits: LinkLimits::DEFAULT,
-            clock: self.clock.clone(),
         };
         let links = Arc::new(ProxyLinks::open(self.link_streams(), opts));
         let roles = || std::collections::HashSet::from([UaRole::Proxy]);

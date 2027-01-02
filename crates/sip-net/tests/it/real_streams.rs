@@ -32,12 +32,15 @@ async fn received(endpoint: &dyn UdpEndpoint) -> UdpPacket {
 async fn messages_and_their_answer_cross_one_connection() {
     let (alice, bob) = (bind().await, bind().await);
     let sent: Vec<Vec<u8>> = (0..20).map(|n| message(n, n * 1_000)).collect();
+    let before = tokio::time::Instant::now();
     for message in &sent {
         alice.send_to(message, bob.local_addr()).await.expect("sends");
     }
     let mut from = alice.local_addr();
     for message in &sent {
         let got = received(&*bob).await;
+        let arrived = got.arrived.expect("a message states its arrival");
+        assert!(before <= arrived && arrived <= tokio::time::Instant::now());
         assert_eq!(&got.raw[..], &message[..]);
         from = got.src;
     }

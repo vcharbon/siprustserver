@@ -1,5 +1,4 @@
-//! The **run configuration**: everything a lane compiled for one run
-//! (`PCAP2TEST_PIVOT_V3.md` §4.3).
+//! The **run configuration**: everything a lane compiled for one run.
 //!
 //! The driver lowers `calls` — attempt order, causes, dwells, provisional
 //! profile, provisioning, number allocation — into whatever its lane needs, and
@@ -36,8 +35,8 @@ pub enum ClockMode {
     Real,
 }
 
-/// What the run's media plane did to the session descriptions it sent
-/// (`PCAP2TEST_PIVOT_V3.md` §8.3): whether the lane REBOOKED the lane-owned
+/// What the run's media plane did to the session descriptions it sent:
+/// whether the lane REBOOKED the lane-owned
 /// tokens a body states — every `c=` address and every active `m=` port taken
 /// from the lane's booking — or left every session description VERBATIM, the
 /// tokens read as the body's content label only. A lane that exercises no
@@ -66,7 +65,7 @@ impl MediaMode {
 /// spends no wall time on the timeline itself.
 const WALL_MARGIN_MS: u64 = 120_000;
 
-/// What a check class costs on one run (`PCAP2TEST_PIVOT_V3.md` §9.1).
+/// What a check class costs on one run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum CheckDisposition {
@@ -77,12 +76,15 @@ pub enum CheckDisposition {
     Informative,
 }
 
-/// One run's lane-compiled configuration.
+/// One run's lane-compiled configuration: what the driver lowers a document's
+/// `calls` into, since the interpreter never reads them to steer a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct RunConfig {
     /// The lane's own name. Echoed into the bundle and never interpreted.
     pub lane: String,
+    /// The clock the run kept: virtual on a simulated lane, where no dwell
+    /// costs wall time, real everywhere else.
     pub clock: ClockMode,
     /// Headers the lane stamps on every message the interpreter SENDS — a lane
     /// artifact (a test-correlation header, a forced egress hint), never part of
@@ -104,10 +106,10 @@ pub struct RunConfig {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub call_headers: BTreeMap<String, BTreeMap<String, String>>,
     /// The ± window, in milliseconds, this run accepts around a timer-anchored
-    /// dwell (`PCAP2TEST_PIVOT_V3.md` §9.2).
+    /// dwell. The verdict reports every reading, absorbed or not.
     ///
     /// It reads ONE kind of fact: how long the system's own timer ran before it
-    /// emitted (a `timer_linked` delay, §6.8). It never widens an ORDER and never
+    /// emitted (a `timer_linked` delay). It never widens an ORDER and never
     /// softens a COUNT — a message that arrives out of order or does not arrive
     /// fails whatever the tolerance says. Zero, the default, accepts only the
     /// declared value.
@@ -218,6 +220,7 @@ impl RunConfig {
         self.known_bugs.contains(&bug)
     }
 
+    /// Stamp `name: value` on every message the run sends.
     pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.injected_headers.insert(name.into(), value.into());
         self
@@ -240,7 +243,7 @@ impl RunConfig {
         self.call_headers.get(call)
     }
 
-    /// State the ± window this run accepts around a timer-anchored dwell (§9.2).
+    /// State the ± window this run accepts around a timer-anchored dwell.
     pub fn with_timing_tolerance(mut self, ms: u64) -> Self {
         self.timing_tolerance_ms = ms;
         self
@@ -273,6 +276,7 @@ impl RunConfig {
         }
     }
 
+    /// Resolve `${num:…}` against `identities`.
     pub fn with_identities(mut self, identities: IdentityBindings) -> Self {
         self.identities = identities;
         self
@@ -301,8 +305,6 @@ mod tests {
         let text = serde_json::to_string(&config).unwrap();
         assert_eq!(serde_json::from_str::<RunConfig>(&text).unwrap(), config);
 
-        // §2.2: a lane that bound nothing writes no map, like every other
-        // collection here.
         let unbound = RunConfig::new("upstream-fake", ClockMode::Real, "h:1");
         let text = serde_json::to_string(&unbound).unwrap();
         assert!(!text.contains("identities"), "{text}");

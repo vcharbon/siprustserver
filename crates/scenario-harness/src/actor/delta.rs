@@ -1,4 +1,4 @@
-//! The **accepted-delta policy** seam (ADR-0024 §6): a caller-supplied hook the
+//! The **accepted-delta policy** seam (ADR-0024): a caller-supplied hook the
 //! executor consults when a reception goal's DUE expectation is confronted with
 //! a non-matching but classifiable inbound (different request method, different
 //! response status) — BEFORE falling back to the mismatch path (auto-react /

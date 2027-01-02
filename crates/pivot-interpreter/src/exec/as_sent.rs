@@ -1,5 +1,5 @@
 //! A send whose message the document states as it goes on the wire
-//! (`stated-lines`, `raw-message`, `PCAP2TEST_PIVOT_V3.md` §11): its bytes,
+//! (`stated-lines`, `raw-message`): its bytes,
 //! and what its leg learns from them.
 //!
 //! The leg learns from the message read back off its own bytes, by the run's

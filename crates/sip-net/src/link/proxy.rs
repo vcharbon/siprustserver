@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use shared_loop::AbortOnDrop;
-use sip_clock::Clock;
 use sip_message::Bytes;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -36,7 +35,6 @@ pub struct ProxyLinksOpts {
     /// The workers, told again as they change.
     pub workers: watch::Receiver<Arc<[SocketAddr]>>,
     pub limits: LinkLimits,
-    pub clock: Clock,
 }
 
 struct Shared {
@@ -95,11 +93,11 @@ impl ProxyLinks {
     /// Opens a link over `streams` to each worker `opts` states, and again each time it
     /// ends for as long as that worker is stated.
     pub fn open(streams: Arc<dyn ByteStreams>, opts: ProxyLinksOpts) -> Self {
-        let ProxyLinksOpts { local, outsides, workers, limits, clock } = opts;
+        let ProxyLinksOpts { local, outsides, workers, limits } = opts;
         let shared = Arc::new(Shared {
             streams,
             local,
-            end: End::new(&outsides, limits, clock),
+            end: End::new(&outsides, limits),
             serials: AtomicU32::new(1),
             signs: outsides.iter().map(|outside| (*outside, Arc::default())).collect(),
             words: AtomicU32::new(1),
@@ -235,7 +233,7 @@ impl Shared {
                     or_on: Vec::new(),
                 })
             });
-            let packet = UdpPacket::unparsed(message, line.far, self.end.now_ms());
+            let packet = UdpPacket::unparsed(message, line.far, Some(Instant::now()));
             let handed = came.handed.map(Box::new);
             inlet.give_back(UdpPacket { meant_for: sender, unreached: true, handed, ..packet });
         });
@@ -249,7 +247,7 @@ impl Shared {
             Some(OfTheLink::Held { .. }) => return,
             None => {}
         }
-        let packet = UdpPacket::unparsed(message, line.far, 0);
+        let packet = UdpPacket::unparsed(message, line.far, None);
         let (meant_for, handed) = (to.peer.map(Box::new), to.handed.map(Box::new));
         let packet = UdpPacket { meant_for, handed, ..packet };
         if self.end.inlet(to.outside).is_none() {
@@ -346,10 +344,6 @@ async fn keep_open(shared: Arc<Shared>, worker: SocketAddr) {
 impl Way for Own {
     fn local(&self) -> SocketAddr {
         self.shared.local
-    }
-
-    fn clock(&self) -> &Clock {
-        &self.shared.end.clock
     }
 
     fn send(

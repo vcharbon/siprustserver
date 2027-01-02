@@ -47,7 +47,7 @@ impl Drop for Port {
 }
 
 fn datagram() -> UdpPacket {
-    UdpPacket::unparsed(vec![0x80; 172], ALICE.parse().unwrap(), 0)
+    UdpPacket::unparsed(vec![0x80; 172], ALICE.parse().unwrap(), None)
 }
 
 #[async_trait]
@@ -92,9 +92,6 @@ impl UdpEndpoint for Port {
     }
     fn queue_depth(&self) -> usize {
         0
-    }
-    fn arrival_age(&self, _arrival_ms: u64) -> Duration {
-        Duration::ZERO
     }
     fn queue_max(&self) -> usize {
         1

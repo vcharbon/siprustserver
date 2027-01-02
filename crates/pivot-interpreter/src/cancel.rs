@@ -1,5 +1,4 @@
-//! The answer to a CANCEL sent after its INVITE's non-2xx final
-//! (`PCAP2TEST_PIVOT_V3.md` §6.7d).
+//! The answer to a CANCEL sent after its INVITE's non-2xx final.
 //!
 //! A UAS keeps its INVITE server transaction in Completed after a non-2xx final
 //! until the ACK or Timer H (RFC 3261 §17.2.1). A CANCEL matching a transaction

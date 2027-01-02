@@ -1,5 +1,5 @@
 //! The gates the batch's end reads, each answered apart: one verification
-//! line of the batch per gate the lane wires (ADR-0060 appendix §8),
+//! line of the batch per gate the lane wires (ADR-0060),
 //! carried on the `end` line's `gates`. A gate the lane wires none of has no
 //! line; what fails a gate is its finding, a gate whose end read nothing it
 //! could judge is not checkable, and the batch's `dirty` is the failing

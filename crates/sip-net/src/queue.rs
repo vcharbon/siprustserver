@@ -337,7 +337,11 @@ mod tests {
     const MS: Duration = Duration::from_millis(1);
 
     fn packet() -> UdpPacket {
-        UdpPacket::unparsed(Bytes::from_static(b"x"), SocketAddr::from(([192, 0, 2, 1], 5060)), 0)
+        UdpPacket::unparsed(
+            Bytes::from_static(b"x"),
+            SocketAddr::from(([192, 0, 2, 1], 5060)),
+            None,
+        )
     }
 
     #[tokio::test(start_paused = true)]
@@ -356,7 +360,7 @@ mod tests {
     }
 
     fn tagged(tag: u64) -> UdpPacket {
-        UdpPacket { arrival_ms: tag, ..packet() }
+        UdpPacket { place: Some(tag), ..packet() }
     }
 
     #[tokio::test(start_paused = true)]
@@ -372,7 +376,7 @@ mod tests {
         assert_eq!(queue.load(), QueueLoad { depth: 2, wait: 100 * MS }, "the lane left out");
         assert_eq!(queue.depth(), 2 + AHEAD_MAX, "every packet queued");
         let taken = |n: usize| -> Vec<u64> {
-            (0..n).filter_map(|_| queue.poll()).map(|p| p.arrival_ms).collect()
+            (0..n).filter_map(|_| queue.poll()).filter_map(|p| p.place).collect()
         };
         assert_eq!(taken(5), [100, 1, 101, 2, 102], "the lane first, then in turn");
         assert_eq!(taken(AHEAD_MAX).len(), AHEAD_MAX - 3, "the lane alone, to its end");
@@ -390,7 +394,7 @@ mod tests {
             while queue.offer_as(&PreIngressAction::AcceptAhead, tagged(100 + round))
                 && queue.depth() < 4 + AHEAD_MAX
             {}
-            let next = queue.take().await.expect("a packet waits").arrival_ms;
+            let next = queue.take().await.and_then(|p| p.place).expect("a packet waits");
             if next < 100 {
                 from_the_queue.push(next);
             }
@@ -445,7 +449,7 @@ mod tests {
         assert!(queue.offer_as(&PreIngressAction::Accept, tagged(1)));
         assert!(queue.offer_as(&PreIngressAction::Accept, tagged(2)));
         assert!(queue.offer_as(&PreIngressAction::AcceptAhead, tagged(3)));
-        assert_eq!(queue.poll().map(|p| p.arrival_ms), Some(3), "accepted ahead: taken first");
-        assert_eq!(queue.poll().map(|p| p.arrival_ms), Some(1));
+        assert_eq!(queue.poll().and_then(|p| p.place), Some(3), "accepted ahead: taken first");
+        assert_eq!(queue.poll().and_then(|p| p.place), Some(1));
     }
 }

@@ -165,6 +165,8 @@ impl SessionView {
 
     /// Whether every exchange opened by `at_ms` was known answered or
     /// refused by both its ends, `grace_ms` before it: none is under way.
+    /// Early dialogs attached in turn closer together than that never
+    /// settle, and nothing is owed between them.
     pub(crate) fn settled_at(&self, at_ms: u64, grace_ms: u64) -> bool {
         let opened = |x: &&Exchange| x.under_way_from_ms().is_some_and(|from| from <= at_ms);
         self.session.exchanges.iter().filter(opened).all(|x| {

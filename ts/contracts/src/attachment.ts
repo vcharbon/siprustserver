@@ -1,5 +1,5 @@
 /**
- * The **attachment** (ADR-0060 appendix §9): a file a cell, a batch or a job
+ * The **attachment** (ADR-0060): a file a cell, a batch or a job
  * holds, typed by its kind so the site renders every file of a kind with one
  * component and names no file itself.
  *

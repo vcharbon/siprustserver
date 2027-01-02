@@ -15,6 +15,11 @@ use crate::gate::Inbound;
 
 impl<'a, 'p> Runner<'a, 'p> {
     /// Record, absorb-or-surface, attribute and dispatch one arriving datagram.
+    ///
+    /// A repeat the transaction layer does NOT absorb (a 2xx to an INVITE, an
+    /// ACK, a replayed provisional) is counted where the document declares the
+    /// ladder of the step it repeats, and otherwise meets the gate and fails
+    /// there: it never satisfies a second expect.
     pub(super) async fn dispatch(&mut self, actor: &str, message: SipMessage) -> bool {
         let inbound = Inbound::of(&message);
         let bytes: Vec<u8> = match &message {
@@ -45,18 +50,8 @@ impl<'a, 'p> Runner<'a, 'p> {
             return true;
         }
 
-        // A repeat the transaction layer does NOT absorb — a 2xx to an INVITE,
-        // an ACK, a replayed provisional — still satisfies no second expect: the
-        // step it repeats has already matched and the flow has moved on. Where
-        // the document DECLARES the ladder (§6.9) it is counted and recorded;
-        // where it does not, it falls through to the gate and fails there, which
-        // is what an unannounced repeat is.
         if let Some(leg) = self.leg_carrying(actor, &inbound) {
             if let Some(step) = self.repeats.note(&leg, &bytes, self.now_us()) {
-                // A DECLARED ladder's repeat, always recorded as one: §6.9 counts
-                // the repeats of a step's own message, which is not the same unit
-                // as §17.2's duplicate — a repeated provisional is deliberately
-                // never a duplicate, and it is still this step's retransmission.
                 let note = format!("retransmission of the datagram step {step:?} matched");
                 self.instance.recording().push_repeat(
                     &leg,
@@ -66,9 +61,6 @@ impl<'a, 'p> Runner<'a, 'p> {
                     None,
                     Some(&note),
                 );
-                // A repeated 2xx draws its own ACK (§6.3): the seam has already
-                // ruled it visible to the transaction user, so the UAC core owes
-                // one more copy of the ACK it sent.
                 if !self.draw_for_repeat(&message, &step).await {
                     self.end_script(Some(&leg), None);
                     return false;
@@ -95,7 +87,6 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
         }
 
-        // Background next (§5.1): a policy's traffic never touches the cursor.
         // The policy is sought over every actor on the RECEIVING endpoint, not
         // only the one whose pump surfaced it: a loopback endpoint hosts a UAC
         // and a UAS on one socket, and only one of them is pumped.
@@ -117,11 +108,6 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
         }
 
-        // §5.1 arbitration, where the window is not enough to tell the two
-        // apart: a step and a policy can BOTH want this method at this instant,
-        // and arrival order is not evidence of which one it is. A step that
-        // froze headers and got a datagram carrying none of them holds out for
-        // one that carries them, and gives up the moment nothing better lands.
         if let Some(step) = self.holds_out_for_better(known_leg.as_deref(), actor, &inbound) {
             let leg = known_leg.clone().unwrap_or_default();
             self.record_arrival(&leg, bytes.clone(), None, Some(HELD_NOTE), repeat);

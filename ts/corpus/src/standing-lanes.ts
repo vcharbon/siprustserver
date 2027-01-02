@@ -24,7 +24,7 @@ export const Standing = Schema.Struct({
   session: Schema.String,
   root: Schema.String,
   lane: Schema.String,
-  /** The names of the locks a run on the lane takes. */
+  /** The names of the locks a run on the lane takes: a session's from its first call to the end of its last, a job's from before its system stands until it is down. */
   locks: Schema.Array(Schema.String),
   since: Schema.String,
   /** The batch process first: it ends its calls, then itself, once its session died. The system next, where the session stood it. */

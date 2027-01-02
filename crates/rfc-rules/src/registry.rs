@@ -13,7 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::rules::{Obligation, FAMILIES};
 
 /// A rule an adapter can run, named by its kebab-case wire token (the pivot
-/// vocabulary, §11.1). CLOSED: only a family's `rules!` table declares one,
+/// vocabulary). CLOSED: only a family's `rules!` table declares one,
 /// so every id has a body. Ordered by token.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RuleId(&'static str);
@@ -91,7 +91,7 @@ impl RuleId {
     /// Every declared rule, by token.
     pub const ALL: &'static [RuleId] = &ALL;
 
-    /// The pivot §11.1 wire contract: the rules a pivot document may state,
+    /// The pivot's wire contract: the rules a pivot document may state,
     /// which is every declared rule, the deactivated ones included.
     pub const WIRE: &'static [RuleId] = RuleId::ALL;
 
@@ -108,7 +108,7 @@ impl RuleId {
 
     /// The rules whose offence the anchor message carries in its own content,
     /// so a hop that forwards the message unchanged forwards the violation: a
-    /// copy of one can be RELAYED ONWARD rather than originated (pivot §11.1).
+    /// copy of one can be RELAYED ONWARD rather than originated.
     pub const RELAYABLE: &'static [RuleId] = &RELAYABLE;
 
     /// The rule's wire token.

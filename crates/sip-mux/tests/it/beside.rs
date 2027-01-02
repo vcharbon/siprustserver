@@ -1,7 +1,7 @@
 //! What a user of the mux reaches beside its calls' legs: a bind at an
 //! address the mux defines no endpoint at made on another network, each
-//! orphan handed to an observer as it is counted with the key it carries,
-//! and the instant a key's cooling ends.
+//! orphan handed to an observer as it is counted with the key it carries, and
+//! the instant a key's cooling ends.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};

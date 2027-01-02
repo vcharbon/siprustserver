@@ -1,6 +1,6 @@
 /**
  * The reference pack's case source for an operation as a step of a call
- * (ADR-0060 appendix §7), named on its own (`--sources`), since its tag must
+ * (ADR-0060), named on its own (`--sources`), since its tag must
  * be one the run's workspace declares running alone. Alice calls Bob, who
  * answers; once Bob received the ACK, the lane's `restart-worker` kills the
  * system under test, which forgets the call: each party's BYE is answered

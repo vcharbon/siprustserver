@@ -8,8 +8,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use pivot_interpreter::{Booking, Carrier, DescribesLegs, Dir, LegTap};
 use pivot_schema::bundle::Failure;
 use sip_clock::Clock;
-use sip_message::sdp_stream::first_audio_stream;
-use sip_message::sniff;
 
 use super::declined::{refuses, Declined};
 use super::secure::{key_refused, Ends, LegSrtp};
@@ -86,11 +84,9 @@ impl LegTap for Legs {
     fn datagram(&self, leg: &str, dir: Dir, wire: &[u8]) {
         let Some(leg) = self.0.get(leg) else { return };
         leg.ends.crosses(dir, wire);
-        let stream = sniff::session_description(wire).and_then(first_audio_stream);
-        match (dir, stream) {
-            (Dir::In, _) => leg.declined().heard(wire),
-            (Dir::Out, Some(stream)) => drop(leg.declined().said(wire, stream)),
-            (Dir::Out, None) => {}
+        match dir {
+            Dir::In => leg.declined().heard(wire),
+            Dir::Out => leg.declined().said(wire),
         }
     }
 

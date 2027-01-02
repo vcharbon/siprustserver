@@ -14,7 +14,7 @@ use sip_net_testkit::RecordedSipEntry;
 use crate::Failure;
 
 /// What the document says about a finding charged to one of its endpoints:
-/// which actor it names, and the statement that cancels it (§11.1).
+/// which actor it names, and the statement that cancels it.
 pub trait Statements {
     /// The actor a finding charged to `endpoint` names, read through the leg
     /// that carries `offending`'s call — several actors may share an endpoint.
@@ -64,7 +64,7 @@ impl Statements for crate::cancellation::Statements {
 /// offending call, or by the endpoint id where no leg names one.
 ///
 /// Only a finding the harness's own hard gate returned (non-advisory,
-/// unwaived) can fail the cell, and only the system under test's GATES (§11.1).
+/// unwaived) can fail the cell, and only the system under test's GATES.
 /// A document actor's is the scripted party's: the document's statement of the
 /// same violation, by the same actor, on the same transaction cancels it
 /// (`cancelled_by`); unstated, it is a source fault, or `unjudged` where the

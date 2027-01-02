@@ -1,5 +1,5 @@
 /**
- * The rig path (ADR-0060 item 2, appendix §2): the pack, then the workspace,
+ * The rig path (ADR-0060): the pack, then the workspace,
  * each holding `collectors/`, `judges/`, `operations/` and `parts/`, and
  * `preparers/`, which a capture replay alone reads ({@link loadPreparers}).
  * Loading it reads and validates every manifest before anything runs, and

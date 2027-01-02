@@ -38,20 +38,20 @@ pub(crate) struct Served {
 /// A datagram read at a port.
 pub(crate) struct Read {
     pub(crate) packet: UdpPacket,
+    /// When the endpoint says it arrived, else when it was read.
     pub(crate) arrived_at: Instant,
-    /// Whether the endpoint says when it arrived. A socket does not, and
-    /// `arrived_at` is then the instant it was read.
-    pub(crate) dated: bool,
 }
 
 impl Read {
-    /// `packet`, read at `endpoint` now.
-    pub(crate) fn now(endpoint: &dyn UdpEndpoint, packet: UdpPacket) -> Self {
-        let dated = packet.arrival_ms != 0;
-        let now = Instant::now();
-        let age = endpoint.arrival_age(packet.arrival_ms);
-        let arrived_at = now.checked_sub(age).unwrap_or(now);
-        Self { packet, arrived_at, dated }
+    /// `packet`, read now.
+    pub(crate) fn now(packet: UdpPacket) -> Self {
+        let arrived_at = packet.arrived.unwrap_or_else(Instant::now);
+        Self { packet, arrived_at }
+    }
+
+    /// Whether the endpoint says when it arrived. A socket does not.
+    pub(crate) fn is_dated(&self) -> bool {
+        self.packet.arrived.is_some()
     }
 }
 
@@ -145,7 +145,7 @@ async fn decided(
     room: &mut Vec<u8>,
 ) -> Result<Option<Departure>, Stale> {
     let Served { owner, place, .. } = *port;
-    let read = Read::now(port.endpoint.as_ref(), packet);
+    let read = Read::now(packet);
     let decided = if port.unanswered.any() {
         owner.with(|owner| owner.hold(place, read));
         tokio::task::yield_now().await;

@@ -1,6 +1,6 @@
 //! pivot-interpreter — the pivot v3 scenario interpreter.
 //!
-//! **Compile once, run many** (`PCAP2TEST_PIVOT_V3.md` §14): a document
+//! **Compile once, run many**: a document
 //! compiles to an immutable [`Plan`]; a run instance is that plan
 //! plus an identity substitution (`instance::Instance`), and every accessor
 //! resolves against runner dialog state — never against document text. Nothing
@@ -48,9 +48,9 @@
 //!   final.
 //! - `cursor` — the scheduler: readiness, `after`, dwell, `alt` commit,
 //!   `optional` release, `unordered` completion.
-//! - `early` — the early dialogs a forking callee answers under (§6.1).
-//! - `events` — the lane events a `send` waits on (§6.7g).
-//! - `injector` — the lane's injector an `inject` node is handed to (§6.6).
+//! - `early` — the early dialogs a forking callee answers under.
+//! - `events` — the lane events a `send` waits on.
+//! - `injector` — the lane's injector an `inject` node is handed to.
 //! - `deviation` — the reproduced non-compliance an emission must carry.
 //! - `preserve` — holding a preserved emission to the block the document
 //!   stores (`verbatim-emission`, `raw-order`).
@@ -65,7 +65,7 @@
 //!   records written for its calls, never waited for.
 //! - `recording` — MAKING the verbatim per-leg recording.
 //! - `retransmit` — the `retransmits` count: the ladder a `send` emits and
-//!   the repeats an `expect` counts (§6.9).
+//!   the repeats an `expect` counts.
 //! - `bundle` — WRITING the run bundle, on the way out of a run.
 //! - `render` — a `send` step's message, composed for the wire.
 //! - `mscml` — the MSCML request a replayed response answers: its id, and its

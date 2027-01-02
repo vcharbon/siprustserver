@@ -1,4 +1,4 @@
-//! The digits an authored case states (§12.2), held to those each listener
+//! The digits an authored case states, held to those each listener
 //! heard, in the order pressed: a digit its party's path lost whole was
 //! never owed, one the system's description kept from being sent, or the
 //! call cut off, was; a digit heard that no one pressed is one too many.

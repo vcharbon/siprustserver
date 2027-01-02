@@ -1,8 +1,8 @@
-//! Expect budgets and dwells (§6.8): when a budget opens, and a dwell anchored on a block.
+//! Expect budgets and dwells: when a budget opens, and a dwell anchored on a block.
 
 use super::*;
 
-/// **A talk phase longer than the expect budget** (§6.8): an expect's budget
+/// **A talk phase longer than the expect budget**: an expect's budget
 /// opens at the later of its own dwell (`anchor + delay.ms`) and its leg
 /// reaching it — never across the dwell.
 ///
@@ -11,7 +11,8 @@ use super::*;
 /// Arming on the frontier alone would spend the whole budget waiting for a
 /// message the flow has not yet been asked to provoke, so EVERY captured call
 /// whose talk phase outlasts `expect_budget_ms` would fail on a faithful
-/// document.
+/// document. The system polls both endpoints while the call is up, which the
+/// document carries as background traffic.
 #[tokio::test(start_paused = true)]
 async fn an_expect_gated_on_a_dwelling_send_does_not_spend_its_budget_waiting_for_it() {
     let scene = api_scene("pivot-long-talk-phase").await;
@@ -19,9 +20,6 @@ async fn an_expect_gated_on_a_dwelling_send_does_not_spend_its_budget_waiting_fo
     case.document.case.id = "long-talk-phase".into();
     let budget = case.document.timing.expect_budget_ms;
     step_of(&mut case, "s10").delay.ms = budget * 6;
-    // A call held up this long is POLLED: the system keepalives both endpoints
-    // while it is up, which every captured document of a long call carries as
-    // background traffic (§5.1) rather than as flow.
     for actor in &mut case.document.actors {
         actor.background.push(BackgroundPolicy {
             r#match: BackgroundMatch { method: "OPTIONS".into() },
@@ -47,7 +45,7 @@ async fn an_expect_gated_on_a_dwelling_send_does_not_spend_its_budget_waiting_fo
     scene.finish().await;
 }
 
-/// The same rule on the OTHER shape (§6.8): the gap is the expect's OWN, not a
+/// The same rule on the OTHER shape: the gap is the expect's OWN, not a
 /// cross-leg send's.
 ///
 /// `s11` waits for the BYE and declares the whole talk phase as its own dwell,
@@ -83,12 +81,12 @@ async fn an_expect_declaring_its_own_gap_opens_its_budget_at_the_end_of_it() {
     scene.finish().await;
 }
 
-/// A dwell anchored on a BLOCK (§6.8). Branch scoping refuses a reference into
+/// A dwell anchored on a BLOCK. Branch scoping refuses a reference into
 /// an `alt` from outside, so the alt's own id is the ONLY legal way to anchor on
 /// the branch that ran — and a block a run cannot time is a block nothing may be
 /// anchored on.
 ///
-/// The tolerated absence is what makes this observable: §6.5 releases it when
+/// The tolerated absence is what makes this observable: the run releases it when
 /// its own budget expires, and that is the only rule that keeps the steps behind
 /// it from waiting forever. A block that never settles never opens the budget,
 /// so the release never comes and the run dies `flow-incomplete` on a document

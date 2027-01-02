@@ -15,6 +15,7 @@
  * or no store named exits 2, a refused migration 1, each naming why.
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
+import { Help } from "@sip/cli"
 import { AutoMigrate, Current, StoreBinding } from "@sip/store"
 import * as Client from "@sip/store/client"
 import { DATABASE_URL } from "@sip/workspace/workspace-pack"
@@ -74,7 +75,20 @@ const migrate = Command.make("migrate", {}, () =>
     yield* Console.log(appliedLine(outcome.applied))
     const stated = yield* populationStated(process.env[LAB.variables.environment] || "siprig").pipe(Effect.provide(Client.layerFromUrl(url)))
     if (stated !== undefined) yield* Console.log(`[store] current population: env ${stated.env}, every branch`)
-  })).pipe(Command.withDescription("Create the store's database where missing, back it up, and apply the store's schema"))
+  })).pipe(Help.described(
+  "Create the store's database where missing, back it up, and apply the store's schema",
+  Help.wrapped(
+    "The store is DATABASE_URL's where it is exported, else the workspace's (SIPRIG_WORKSPACE, `[database] url` of its " +
+      "rig.toml). One that holds data is dumped into the workspace's backups/ before a pending migration; with no " +
+      "workspace to dump into it is refused, nothing migrated. A store that states no current population is given the " +
+      "environment SIPRIG_ENV names (`siprig` where it names none)."
+  ),
+  Help.exits({
+    0: "the schema is current",
+    1: "the migration was refused, nothing migrated",
+    2: "no store is named, or rig.toml does not read"
+  })
+))
 
 const command = Command.make("siprig-store").pipe(Command.withSubcommands([migrate]))
 

@@ -1,4 +1,4 @@
-//! The pivot v3 document (`PCAP2TEST_PIVOT_V3.md` §2): the top level and the
+//! The pivot v3 document: the top level and the
 //! budgets stated once.
 //!
 //! Design rule, and the one that decides every field: **smart compiler, dumb
@@ -67,12 +67,15 @@ pub struct PivotV3 {
     /// What must hold once the flow has run and everything has settled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub postconditions: Option<Postconditions>,
-    /// The shape of each RTP stream the capture showed on a leg (§12).
-    /// Omitted where none was seen; nothing reads it yet.
+    /// The media a lane that replays it plays toward the system under test
+    /// (the `peer` streams) and judges what the system sends against (the
+    /// `sut` ones): the shape of each RTP stream the capture showed on a leg,
+    /// or what an authored case states. A lane without media ignores it.
+    /// Omitted where no stream sits on a leg.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<CaseMedia>,
-    /// What an authored case puts between its parties' media and the system
-    /// (§12.3); a leg on none of them meets the system directly.
+    /// What an authored case puts between its parties' media and the system;
+    /// a leg on none of them meets the system directly.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<CasePath>,
     /// Budgets stated once.
@@ -85,7 +88,7 @@ impl PivotV3 {
         serde_json::from_str(text)
     }
 
-    /// Serialize canonically (§2.1): keys sorted, two-space indent, one
+    /// Serialize canonically: keys sorted, two-space indent, one
     /// trailing newline.
     pub fn to_canonical_json(&self) -> String {
         crate::canonical::format(self).expect("a pivot document serializes")
@@ -124,7 +127,7 @@ pub struct Timing {
     /// Default assertion timeout for every `expect`; a step's `within_ms`
     /// overrides it per step.
     pub expect_budget_ms: u64,
-    /// The ceiling on the settle phase (§10): how long the runner waits for
+    /// The ceiling on the settle phase: how long the runner waits for
     /// every scripted dialog to reach a terminal state and for the system's
     /// own call count to fall to zero. Failing to settle inside it is test
     /// failure — there is no soft mode.

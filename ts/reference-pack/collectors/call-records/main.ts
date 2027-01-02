@@ -8,8 +8,8 @@
  * a-leg's Call-ID, which the base joins on `call_id`.
  *
  * It needs no library: node runs it with its types stripped, it reads the
- * step's variables and `context.v1` itself, and answers in the lines of
- * ADR-0060 appendix §5 on stdout.
+ * step's variables and `context.v1` itself, and answers in the lines
+ * `@sip/rig` `CollectorLines` states, on stdout.
  */
 import * as fs from "node:fs"
 import { setTimeout as sleep } from "node:timers/promises"

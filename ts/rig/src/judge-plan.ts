@@ -1,5 +1,5 @@
 /**
- * Which judges a batch runs over its exports alone (ADR-0060 appendix §4):
+ * Which judges a batch runs over its exports alone (ADR-0060):
  * on a lane where no collector of a name reads what a scope did, at the
  * batch's or the job's scope, or at a cell's on a real-clock lane (a
  * pre-check never does), the name's exports are judged as the path's

@@ -80,7 +80,7 @@ export interface Cell {
   readonly shapes?: ReadonlyArray<LaneDifferences.Shape>
   /**
    * The collectors its case claims of that no part of a lane answers
-   * (upstream ADR-0060 appendix §4): a run that passes it skips it, naming
+   * (upstream ADR-0060): a run that passes it skips it, naming
    * them; absent where there is none.
    */
   readonly notRequested?: ReadonlyArray<string>

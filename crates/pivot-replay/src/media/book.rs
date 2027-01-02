@@ -1,5 +1,5 @@
-//! The numberings a leg's streams leave and take up again (§12.2,
-//! `continues`), by the `ssrc` the document gives each: which player carries
+//! The numberings a leg's streams leave and take up again
+//! (`continues`), by the `ssrc` the document gives each: which player carries
 //! one now, and how one stood when its player went on to another. Pure.
 
 use std::collections::BTreeMap;

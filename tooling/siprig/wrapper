@@ -15,8 +15,9 @@
 #   @WRAPPER@ [-w <dir>] exec <command>…          any command in the running container (`psql` reaches the store)
 #   @WRAPPER@ [-w <dir>] upgrade-pg [--from <image>]
 #                                               move pgdata/ to this image's postgres major (dump, then restore)
-#   @WRAPPER@ [-w <dir>] <verb> <args>…           the pack's command siprig-<verb> in the running container
-#                                               (`campaign`, `replay`, … as the pack ships them)
+#   @WRAPPER@ [-w <dir>] <verb> <args>…           a verb of the image, in the running container: `@WRAPPER@ --help`
+#                                               ends with their list, `@WRAPPER@ <verb> --help` has one's flags
+#                                               (the container must run for that too)
 #
 # The workspace is `-w <dir>`, else SIPRIG_WORKSPACE, else the current
 # directory where it holds rig.toml. It is mounted at its own path, so every
@@ -42,6 +43,9 @@
 #
 # The container runs as environment `integration` (SIPRIG_ENV) of its own store.
 # The image is SIPRIG_IMAGE, else @IMAGE@, the one the kit wrote this wrapper for.
+#
+# Exit 0 done; 1 refused or failed, saying why; 2 a line this help does not know. A verb of the image
+# exits with its own code.
 set -euo pipefail
 
 NAME=@WRAPPER@
@@ -52,8 +56,34 @@ STOP_TIMEOUT=60
 UP_TIMEOUT=600
 SITE_NEVER_ANSWERED=3
 
-usage() { sed -n '2,/^set /p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
+header() { sed -n '2,/^set /p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
+usage() { header >&2; exit 2; }
+
+# The verbs the image answers for itself; fails where it is not loaded, or is older than that list.
+image_verbs() { docker run --rm --pull never --network none --entrypoint siprig-in "$IMAGE" verbs 2>/dev/null; }
+
+# The header, then the image's verbs, where it is loaded.
+help() {
+  header
+  echo
+  if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    image_verbs || echo "$IMAGE does not list its verbs."
+  else
+    echo "The verbs of $IMAGE are listed here once it is loaded."
+  fi
+}
 die() { echo "$NAME: $*" >&2; exit 1; }
+
+# A line the help does not know, refused.
+unknown() { echo "$NAME: $* (\`$NAME --help\`)" >&2; exit 2; }
+
+# The verb $1 refused where the image lists its verbs and $1 is none of them.
+need_listed() {
+  local listed
+  listed="$(image_verbs)" || return 0
+  awk -v verb="$1" '/^  / && $1 == verb { found = 1 } END { exit !found }' <<<"$listed" \
+    || unknown "$1 is no verb of $IMAGE"
+}
 
 # The value of the option $1 among the arguments after it, or the usage where none follows.
 value_of() {
@@ -199,7 +229,7 @@ up() {
       --repository) repository=1; shift ;;
       --compose) compose="$(value_of "$@")"; compose="$(realpath -m "$compose")"; shift 2 ;;
       --memory) memory="$(value_of "$@")"; shift 2 ;;
-      *) die "up: unknown flag $1" ;;
+      *) unknown "up: unknown flag $1" ;;
     esac
   done
   if [ "$NETWORK" != host ] && { [ "$lab" = 1 ] || [ -n "$compose" ]; }; then
@@ -263,11 +293,11 @@ init() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --mcp) options=(--mcp); shift ;;
-      -*) die "init: unknown flag $1" ;;
-      *) [ -z "$dir" ] || die "init: one directory, not both $dir and $1"; dir="$1"; shift ;;
+      -*) unknown "init: unknown flag $1" ;;
+      *) [ -z "$dir" ] || unknown "init: one directory, not both $dir and $1"; dir="$1"; shift ;;
     esac
   done
-  [ -n "$dir" ] || die "init: name the directory: \`$NAME init <dir>\`"
+  [ -n "$dir" ] || unknown "init: name the directory"
   workspace="$(realpath -s -m "$dir")"
   need_image
   mkdir -p "$workspace"
@@ -286,18 +316,22 @@ refuse_while_busy() {
   fi
 }
 
+# 1 where the arguments of <verb> hold --force, else 0; any other is refused.
 force_flag() {
-  case "${1:-}" in
-    "") echo 0 ;;
-    --force) echo 1 ;;
-    *) die "unknown flag $1" ;;
-  esac
+  local verb=$1 force=0; shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --force) force=1; shift ;;
+      *) unknown "$verb: unknown argument $1" ;;
+    esac
+  done
+  echo "$force"
 }
 
 down() {
   local name force
   name="$(container)"
-  force="$(force_flag "$@")"
+  force="$(force_flag down "$@")"
   refuse_while_busy "$force"
   if docker inspect "$name" >/dev/null 2>&1; then
     docker stop -t "$STOP_TIMEOUT" "$name" >/dev/null
@@ -314,7 +348,7 @@ logs() {
     case "$1" in
       -f) follow=(-F); shift ;;
       site | postgres | store) which=$1; shift ;;
-      *) die "logs: unknown argument $1" ;;
+      *) unknown "logs: unknown argument $1" ;;
     esac
   done
   case "$which" in
@@ -329,7 +363,7 @@ upgrade_pg() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --from) from="$(value_of "$@")"; shift 2 ;;
-      *) die "upgrade-pg: unknown flag $1" ;;
+      *) unknown "upgrade-pg: unknown flag $1" ;;
     esac
   done
   need_image
@@ -362,7 +396,8 @@ upgrade_pg() {
 while [ $# -gt 0 ]; do
   case "$1" in
     -w | --workspace) workspace="$(value_of "$@")"; shift 2 ;;
-    -h | --help) usage ;;
+    -h | --help) help; exit 0 ;;
+    -*) unknown "unknown flag $1" ;;
     *) break ;;
   esac
 done
@@ -370,16 +405,16 @@ verb="${1:-}"; [ -n "$verb" ] || usage; shift
 
 case "$verb" in
   load)
-    file="${1:?load <tarball>}"
-    zstd -dc "$file" | docker load
+    [ $# -eq 1 ] || unknown "load: name one image tarball"
+    zstd -dc "$1" | docker load
     ;;
   init) init "$@" ;;
   up) resolve_workspace; up "$@" ;;
   down) resolve_workspace; down "$@" ;;
   restart)
     resolve_workspace
+    force="$(force_flag restart "$@")"
     docker inspect "$(container)" >/dev/null 2>&1 || die "no container for $workspace: \`$NAME up\`"
-    force="$(force_flag "$@")"
     refuse_while_busy "$force"
     docker restart -t "$STOP_TIMEOUT" "$(container)" >/dev/null
     echo "$NAME: restarted $(container)"
@@ -387,6 +422,7 @@ case "$verb" in
     ;;
   status)
     resolve_workspace
+    [ $# -eq 0 ] || unknown "status: unknown argument $1"
     if running; then
       echo "$NAME: $(container) runs $(docker inspect -f '{{.Config.Image}}' "$(container)")"
       docker exec "$(container)" siprig-in site-url || echo "$NAME: the site does not answer yet"
@@ -397,5 +433,5 @@ case "$verb" in
   logs) resolve_workspace; logs "$@" ;;
   exec) resolve_workspace; need_running; in_container siprig-in exec "$@" ;;
   upgrade-pg) resolve_workspace; upgrade_pg "$@" ;;
-  *) resolve_workspace; need_running; in_container siprig-in verb "$verb" "$@" ;;
+  *) resolve_workspace; running || need_listed "$verb"; need_running; in_container siprig-in verb "$verb" "$@" ;;
 esac

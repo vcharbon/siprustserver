@@ -65,7 +65,7 @@ fn a_method_scoped_waiver_covers_its_method_alone() {
     assert!(!covered(&w, &unanchored, &entries, &attr), "nor one naming no message");
 }
 
-/// ADR-0024 §6 load-lane specific: sub-lane party attribution. Two logical
+/// Load-lane specific: sub-lane party attribution. Two logical
 /// legs share ONE mux socket; a party-scoped waiver covers ONLY the leg it
 /// names, never its co-socketed sibling — because attribution resolves the
 /// `ip:port#name` sub-lane key, not the addr.

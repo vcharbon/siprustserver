@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sip_clock::Clock;
 use sip_mux::{Correlation, EndpointSpec, MuxCore, Role};
 use sip_net::stream::{DoorLimits, StreamLimits};
 use sip_net::{
@@ -56,8 +55,8 @@ impl SignalingNetwork for OneEach {
 async fn a_connection_past_a_limit_of_this_side_is_counted_as_turned_away() {
     let fabric = OneEach(SimulatedSignalingNetwork::new(1));
     let specs = vec![EndpointSpec { addr: called(), role: Role::Callee }];
-    let (correlation, clock) = (Correlation::header("X-Corr"), Clock::test_at(0));
-    let core = MuxCore::bind_on(&fabric, specs, correlation, 64, 8, RECV, clock).await;
+    let correlation = Correlation::header("X-Corr");
+    let core = MuxCore::bind_on(&fabric, specs, correlation, 64, 8, RECV).await;
     let core = core.expect("binds");
     let mut lines = Vec::new();
     for (port, turned_away) in [(5071, 0), (5072, 1), (5073, 2)] {

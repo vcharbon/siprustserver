@@ -1,5 +1,5 @@
-//! What a call's parties say and must hear, as an authored case states it
-//! (`docs/PCAP2TEST_PIVOT_V3.md` §12.2): a document of one call, whose legs
+//! What a call's parties say and must hear, as an authored case states it:
+//! a document of one call, whose legs
 //! are its caller's and its callee's and whose flow is empty, the call being
 //! played by its actors. What must be heard of each thing drawn is here:
 //!

@@ -1,5 +1,5 @@
 /**
- * The pre-checks of a scope (ADR-0060 appendix §3): its job- or batch-scope
+ * The pre-checks of a scope (ADR-0060): its job- or batch-scope
  * collectors `at = "before"`, collected once before any call of the scope,
  * over no cell, then closed. A `fail` one answers of the scope refuses the
  * scope, its message the refusal's and an event `refused` of its instance. A

@@ -1,5 +1,5 @@
 /**
- * A scope's exports (ADR-0060 appendix §4): what a cell's or the scope's own
+ * A scope's exports (ADR-0060): what a cell's or the scope's own
  * process left under a collector's name, `exports/<name>.jsonl` in the cell's
  * directory or in the scope's. Its lines are record and key lines (§5).
  *

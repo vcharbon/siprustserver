@@ -1,4 +1,4 @@
-//! The normalized report projection (ADR-0024 §7): one shared function that
+//! The normalized report projection (ADR-0024): one shared function that
 //! reduces a [`SeqDoc`] to a lane-, timing- and wire-independent canonical form,
 //! so "the same plan produces the same report on every lane" is a byte
 //! comparison. Every lane's projector calls [`normalize`] — it is NOT

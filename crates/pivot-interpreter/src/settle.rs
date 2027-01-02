@@ -1,4 +1,4 @@
-//! The **settle contract** (`PCAP2TEST_PIVOT_V3.md` §10).
+//! The **settle contract**.
 //!
 //! After the last flow node the runner ALWAYS runs a settle phase: it waits
 //! until every scripted node has completed and the system reports no active
@@ -156,7 +156,7 @@ pub fn open_reasons(flow_done: bool, sut: &dyn Sut) -> Vec<String> {
 /// Evaluate the deployment observables once the run has settled.
 ///
 /// Each finding carries its check's CLASS; what that costs on this lane is the
-/// run's decision (§9.1), taken where the finding is recorded.
+/// run's decision, taken where the finding is recorded.
 pub fn evaluate(
     sut: &dyn Sut,
     postconditions: Option<&Postconditions>,

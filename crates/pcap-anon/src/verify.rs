@@ -23,6 +23,11 @@
 //! code's composed form (CC + short code) is no survivor. A hex UUI
 //! too short to decode into a number's width stays as written.
 //!
+//! Every User-to-User value is judged whole in the anonymised document alone,
+//! by a scan that is not the rewrite's: one that holds more than redactions,
+//! numbers the run wrote and the standard parameters is counted
+//! (`payloads`).
+//!
 //! The display-name check reads the anonymised document alone: a display
 //! name that still carries a non-ASCII byte or a letter other than the masks
 //! is an unmasked name ([`unmasked_displays`]), counted, never shown. The
@@ -37,8 +42,8 @@
 //! bytes that decode to text by accident are shaped like anything.
 //!
 //! No check reads protocol text (a reason phrase, a Reason's or a Warning's
-//! text, a control-protocol attribute value): the rewrite never anonymises
-//! it, so every check blanks it by position first
+//! text, a control-protocol attribute value, a media key with the head of its
+//! line): the rewrite never anonymises it, so every check blanks it by position first
 //! (`without_protocol_text`).
 
 use std::collections::{HashMap, HashSet};
@@ -50,12 +55,13 @@ pub mod references;
 pub mod verdict;
 
 mod haystack;
+mod payloads;
 use haystack::{haystack, left_in_place};
 
 use crate::encoded::{self, Context};
 use crate::fake::address::Scope;
 use crate::identities::PHONE_WIDTH;
-use crate::identities::{self, BodyTypes};
+use crate::identities::{self, BodyTypes, Uui};
 use crate::model::Flows;
 use crate::passport;
 use crate::plan::{NumberClass, Plan, MIN_KEY_WIDTH};
@@ -155,10 +161,10 @@ fn left_in(
         }
         let (end, exempt) = protocol_counter_run_at(hay, i, Some((&keep.0, &keep.1)));
         let run = std::str::from_utf8(&hay[i..end]).expect("digits are ASCII");
-        let phone_in_origin = run.len() >= PHONE_WIDTH
+        let phone_session = run.len() >= PHONE_WIDTH
             && needles.get(run) == Some(&true)
             && origin_field(hay, i, end).is_some();
-        let counted = (!exempt || phone_in_origin) && run.len() >= MIN_KEY_WIDTH;
+        let counted = (!exempt || phone_session) && run.len() >= MIN_KEY_WIDTH;
         if let Some((needle, _)) = needles.get_key_value(run).filter(|_| counted) {
             if before.is_none_or(|b| left_in_place(&haystack, i, end, &blanked, b)) {
                 found.push((haystack.datagram_offset(i), needle.clone()));
@@ -213,7 +219,7 @@ fn needles(raw: &Flows, plan: &Plan, types: &BodyTypes) -> HashMap<String, bool>
             let h = identities::harvest(datagram, types);
             let claims = h.passports.iter().flat_map(|segment| passport::strings(segment));
             let payloads = h.uuis.iter().filter(|_| as_written);
-            let runs = payloads.flat_map(|u| u.digit_runs().unwrap_or_default());
+            let runs = payloads.flat_map(Uui::digit_runs);
             let inner: Vec<String> = claims.chain(runs).collect();
             for user in h.numbers.iter().chain(&inner).chain(&h.digit_runs) {
                 let Some(class) = plan.classify_any(user) else { continue };

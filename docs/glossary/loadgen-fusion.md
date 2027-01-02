@@ -6,7 +6,7 @@ The language of the loadgen × e2e fusion
 ([ADR-0021](../../docs/adr/0021-loadgen-e2e-fusion.md)): **one axis data model**
 (`crates/e2e-model`, holding Test case, checks, Endpoint config, shape descriptors,
 Load profile) feeding the load fleet (`loadgen`: `Send`, wall-clock, fallible,
-rate-driven). The axes of the [E2E test-management vocabulary](e2e-test-management.md)
+rate-driven). The axes of the E2E test-management vocabulary
 (Test case, Endpoint config, Check, Message anchor) carry over unchanged; these are the fusion-specific terms.
 
 **Shape descriptor** (`e2e_model::ShapeDescriptor`):

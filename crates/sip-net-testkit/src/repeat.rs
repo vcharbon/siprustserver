@@ -2,7 +2,7 @@
 //!
 //! A datagram is a repeat iff it is byte-identical to any bytes its
 //! transaction key noted fresh. This is the one live repeat
-//! classification (the capture marks its own, ADR-0072 §4): the recording
+//! classification (the capture marks its own, ADR-0072): the recording
 //! decorator stamps every arrival with it at event
 //! production ([`crate::contracts::WireStamp`]), and the harness absorption
 //! seam (`scenario_harness::absorption`) absorbs/surfaces with the same
@@ -140,7 +140,7 @@ mod tests {
         tables.note(raw, &msg, token)
     }
 
-    /// A final key remembers every image noted under it (ADR-0072 §4): a
+    /// A final key remembers every image noted under it (ADR-0072): a
     /// fork's 2xx again after its siblings' repeats that fork's first
     /// sighting, however many forks answered in between.
     #[test]

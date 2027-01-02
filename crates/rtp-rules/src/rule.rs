@@ -106,7 +106,7 @@ pub enum Purpose {
     Screen,
     /// A test's verdict: a gating finding fails it.
     Assert,
-    /// A test's verdict with its media's quality measured (ADR-0082 §11): as
+    /// A test's verdict with its media's quality measured (ADR-0082): as
     /// [`Assert`](Purpose::Assert), but a [measured](Kind::measured) kind is
     /// a note the measure counts, and a gap on an element's copies that the
     /// packets it owes and holds explain is a loss.
@@ -169,7 +169,9 @@ pub enum Kind {
     /// §5.1 asks for a random first number.
     SsrcContinues,
     /// An earlier source of the path sending again after a later one: two
-    /// sources interleaved on one path (this project's rule).
+    /// sources interleaved on one path (this project's rule). The only sign
+    /// that an element forwards a fork not in force: one forwarded while
+    /// the fork in force is silent charges no one.
     SsrcInterleaved,
     /// An event's first packet without the marker (RFC 4733 §2.5.1.2 MUST).
     EventMarkerMissing,

@@ -1,5 +1,5 @@
 //! The headers a lane adds to the INVITE that opens a call, on a raw INVITE
-//! that is not the caller's first (`PCAP2TEST_PIVOT_V3.md` §4.3, §11).
+//! that is not the caller's first.
 //!
 //! The system side is a scripted agent.
 

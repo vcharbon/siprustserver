@@ -7,8 +7,8 @@ the rig. This page tells you how to start it, what to ask, and how to stop it.
 The page uses the image of the reference pack. Its wrapper, the command that starts the site, is
 `rigref`, and its system is the reference B2BUA. With your own pack, use the name of your wrapper.
 
-The image is all-in-one: the site, its database, the MCP server and the tools. All that you keep is
-in one directory of your machine, the workspace. You choose it. To put it in the repository of
+The image holds the site, its database, the MCP server and the tools. All that you keep is in one
+directory of your machine, the workspace. You choose it. To put it in the repository of
 another project, read [Tests for another project](#tests-for-another-project).
 
 ## Before you start
@@ -66,7 +66,7 @@ it is not there, the agent loses time on calls that your system answers with 404
    Change the addresses in the files of your lane if another program uses them.
 
 The first start writes a token in `.siprig/mcp-token`. Only your user can read the file, and git
-ignores it.
+ignores it. To use another file, write `token_file = "<path>"` below `[mcp]` in `rig.toml`.
 
 **The token is a shell.** The holder of the token can run any command as the user of the site,
 with no sandbox. Keep the token private. To change it, delete the file and use
@@ -101,7 +101,7 @@ Then type `/mcp` in Claude Code. `siprig` must show as connected.
 The tests of a project can be a directory of its repository, here `sip-tests`. The project needs no
 other file of the rig.
 
-First get the wrapper: step 1 of [Turn it on](#turn-it-on).
+First get the wrapper, as in step 1 of [Turn it on](#turn-it-on).
 
 Use the image of the reference pack, or the image of the project's own pack. The image of another
 product's pack can limit an agent's own cases to the lanes of that product.
@@ -126,8 +126,8 @@ workspace with `-w <directory>` or `SIPRIG_WORKSPACE`.
 
 **What `--repository` does.** Without it, the container has only the workspace. If the workspace is a
 subdirectory, a worktree or a submodule, git does not work there, and the agent cannot commit. `up`
-tells you, and names the directories that `--repository` mounts. Read them: the repository can be your
-home directory. To give the agent the workspace only, use `git init` in the workspace: its commits then
+tells you, and names the directories that `--repository` mounts. Read them, because the repository can be your
+home directory. To give the agent the workspace only, use `git init` in the workspace. Its commits then
 stay apart from those of the project.
 
 With `--repository`, the container also has the repository that holds the workspace, and the git
@@ -135,7 +135,7 @@ directory of a worktree or a submodule. The holder of the token can then change 
 repository, and the hooks that your own git runs. `restart` keeps the option. After `down`, give it
 to `up` again.
 
-The other worktrees of the project are not in the container. Do not use `git worktree prune` there: it
+The other worktrees of the project are not in the container. Do not use `git worktree prune` there. It
 deletes their git records. A repository made with `git clone --shared` or `--reference` keeps objects
 in another repository, which the container does not have. Use a full clone.
 
@@ -150,22 +150,16 @@ git config user.email "<address>"
 The hooks of the repository run in the container, with the tools of the image. A hook that needs
 another tool stops the commit.
 
-**What the directory holds.**
+**What to commit.** All that git shows. The `.gitignore` that `init` writes leaves out the database, the
+results, the captures and the token.
 
-| Commit | Ignored by git |
-|---|---|
-| `rig.toml`, `.gitignore` | `pgdata/`, `backups/`: the database |
-| `lanes/`, `targets/` | `runs/`, `artifacts/`, `logs/`, `state/`, `locks/`: the results and the logs |
-| `cases/`, `campaigns/`: the test cases | `pcaps/`, `inbox/`, `.seeds/`, `census/`: the captures |
-| `collectors/`, `judges/`, `operations/`, `parts/`, if you write some | `.siprig/mcp-token`: the token |
-
-If the directory has a `.gitignore`, `init` and each start add the lines it does not have, at its
-end. To commit one of these directories, replace its line with the opposite, such as `!/pcaps/`. To
+If the directory has a `.gitignore` already, `init` and each start add the lines it does not have, at
+its end. To commit one of these directories, replace its line with the opposite, such as `!/pcaps/`. To
 commit a part of one, replace its line with two, such as `/pcaps/*` and `!/pcaps/golden/`.
 
 **Move it or delete it.** First use `rigref down`. Then move the directory, and use `up` in the new
 place. The database, the results and the token go with it. The site keeps the full path of each job's
-log, thus it does not find the logs of the jobs from before the move: read them in `runs/_jobs/`. To
+log, thus it does not find the logs of the jobs from before the move. Read them in `runs/_jobs/`. To
 delete all, delete the directory.
 
 **Two workspaces.** Each has its own container and its own database, and they can be on at the same
@@ -184,7 +178,7 @@ claude mcp add --transport http siprig-2 http://127.0.0.1:5176/mcp \
   --header "Authorization: Bearer $(cat .siprig/mcp-token)"
 ```
 
-The database uses no port of the machine. The lanes do: two workspaces do not know about each
+The database uses no port of the machine. The lanes do. Two workspaces do not know about each
 other, thus give their lanes different addresses, or do not run them at the same time.
 
 **What is not in the directory.** Docker keeps the image, and the container until `down`. Its `/tmp`
@@ -217,30 +211,19 @@ audio, the result says what the file lacks.
 > I want to know if the length of a call matters. Make calls of 1, 5, 15 and 40 seconds, a few of
 > each. Stop the calls of 40 seconds while they are up, and tell me how they ended.
 
-Then check the answer. Ask for the case file, and for the directory of the run: it holds the
+Then check the answer. Ask for the case file, and for the directory of the run. It holds the
 messages of each call, and in `media/` the audio, one file for each party (`heard-by-A.wav`) and
 one for each stretch of talk. Run the new case on a system without the fault
 too. A case that fails on each system shows nothing. Read the reason that the agent gives as an
-opinion: the messages are the evidence.
+opinion. The messages are the evidence.
 
 For audio, the lane must state `media = true`. The lane `reference` states `media = false`, because
 its system relays no audio, and the parties then stay silent. Write `media = true` in the copy of
-your workspace: the parties send their audio directly to each other.
+your workspace. The parties send their audio directly to each other.
 
-## What the agent can do
-
-| The agent can | Where the result stays |
-|---|---|
-| Write and run calls, a few or a hundred, on one lane or several | In the session, and in `runs/` |
-| Read each message, and measure what each party heard | In the session |
-| Start a fuzz job or a campaign | On the site, as a job |
-| Read and write files, and commit them | In the workspace, and in its repository with `up --repository` |
-| Run any command as the user of the site | Where the command writes |
-
-A session keeps the system of a lane on between two runs, for 4 hours. A session with no call for
-8 hours closes. `lane_idle` and `session_idle` in `rig.toml` change these times. If the
-agent loses its connection, the session goes on, and the agent finds it again by its name. `restart`
-and `down` end each session.
+If the agent loses its connection, its session goes on, and the agent finds it again by its name. A
+session with no call for some hours closes, and it lets go of the system that it kept on. `rig.toml` states
+both times. `restart` and `down` end each session.
 
 ## Stop
 
@@ -256,7 +239,7 @@ Without `--force`, `down` and `restart` refuse while a command of the wrapper ru
 agent.
 
 When the agent stops a run, the calls in progress end in less than 10 seconds, with the CANCEL or
-the BYE that each party must send. A call that your system did not answer at all stays open: SIP does
+the BYE that each party must send. A call that your system did not answer at all stays open, because SIP does
 not permit a CANCEL before the first response. The result names it.
 `rigref down` ends the calls of a run in progress too.
 
@@ -266,7 +249,7 @@ not permit a CANCEL before the first response. The result names it.
   costs it some calls.
 - On a lane that finds its calls by the number dialled, two calls to the same number go one after
   the other. A failed call keeps its number for 32 seconds. Give each call its own number.
-- The agent sees your system from the outside: the messages, the audio, and what the lane collects,
+- The agent sees your system from the outside. It has the messages, the audio, and what the lane collects,
   such as a log. It can state a wrong cause for a true failure.
 - What is not in a file is lost when the session closes. Tell the agent to save and commit what
   you want to keep.

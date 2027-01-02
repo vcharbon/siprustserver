@@ -1,5 +1,5 @@
-//! A cell's verdict split into its verification lines (ADR-0060
-//! appendix §8): `verifications.json` in the cell's bundle, the
+//! A cell's verdict split into its verification lines (ADR-0060):
+//! `verifications.json` in the cell's bundle, the
 //! `@sip/contracts` `Verification` line shape, one line per question the
 //! replay answered in process.
 //!

@@ -1,5 +1,5 @@
-//! The NORMATIVE DATA the pivot's tier model rests on
-//! (`PCAP2TEST_PIVOT_V3.md` §8.2): the tier-1 omission list, per-message
+//! The NORMATIVE DATA the pivot's tier model rests on:
+//! the tier-1 omission list, per-message
 //! address-header handling, the compact-form header identity map and the
 //! multipart body-handling registry.
 //!
@@ -49,7 +49,7 @@ pub enum OmissionReason {
     /// The interpreter's stack regenerates it from dialog state.
     Regenerated,
     /// The stack writes its default unless the spec states the header, whose
-    /// stated value it then sends in place of its own (`Max-Forwards`, §8).
+    /// stated value it then sends in place of its own (`Max-Forwards`).
     RegeneratedUnlessStated,
     /// It is represented elsewhere in the document, in a tier-2 or body field.
     RepresentedElsewhere,

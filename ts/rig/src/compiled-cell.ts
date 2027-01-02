@@ -1,5 +1,5 @@
 /**
- * A compiled cell (ADR-0060 appendix §16): what a case source yields for one
+ * A compiled cell (ADR-0060): what a case source yields for one
  * cell. Its id names its directory, the case and sub-case it plays name its
  * results, the pivot document is what the interpreter runs, the resources are
  * the files the document names, and the claims (§4), the tags its case

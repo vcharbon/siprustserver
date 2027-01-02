@@ -12,7 +12,7 @@ const COOP_BUDGET: u64 = 128;
 
 fn packet(tag: u64) -> UdpPacket {
     let from = SocketAddr::from(([192, 0, 2, 1], 5060));
-    UdpPacket::unparsed(Bytes::from_static(b"x"), from, tag)
+    UdpPacket { place: Some(tag), ..UdpPacket::unparsed(Bytes::from_static(b"x"), from, None) }
 }
 
 /// An endpoint's queue holding `count` messages of one connection.
@@ -39,7 +39,7 @@ async fn a_take_out_of_budget_leaves_its_message_queued() {
         assert!(first.is_pending(), "a take out of budget is pending");
     }
     assert_eq!(inbound.load().depth, 1, "the dropped take left its message queued");
-    assert_eq!(inbound.take().await.map(|p| p.arrival_ms), Some(0));
+    assert_eq!(inbound.take().await.and_then(|p| p.place), Some(0));
 }
 
 #[tokio::test(start_paused = true)]
@@ -118,6 +118,6 @@ async fn the_connections_of_a_peer_share_its_places_and_its_turn() {
     let lane = inbound.lane(&limits, Some(&other));
     let place = inbound.free_place(&lane, 1).expect("its own");
     assert!(inbound.put(ConnectionId::new(9), packet(900), place));
-    let taken = [inbound.poll(), inbound.poll()].map(|taken| taken.expect("waits").arrival_ms);
-    assert_eq!(taken, [0, 900], "the next turn is the other's");
+    let taken = [inbound.poll(), inbound.poll()].map(|taken| taken.expect("waits").place);
+    assert_eq!(taken, [Some(0), Some(900)], "the next turn is the other's");
 }

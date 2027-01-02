@@ -8,6 +8,11 @@
 # refuses one of that name the label does not mark as `up`'s. Nothing else is
 # touched.
 #
+# The image is pinned by digest, so that each run meets the same FreeSWITCH. Its
+# own start script would write its stock configuration and start a port mapper on
+# every address, and its health check asks a socket this configuration does not
+# open, so neither runs.
+#
 #   freeswitch/container up|down
 set -euo pipefail
 

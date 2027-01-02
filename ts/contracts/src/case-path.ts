@@ -1,5 +1,5 @@
 /**
- * The pivot's `paths` (`PCAP2TEST_PIVOT_V3.md` §12.3), mirroring `pivot_schema::path`: the network an
+ * The pivot's `paths`, mirroring `pivot_schema::path`: the network an
  * authored case puts between a leg's party and the system, an ordered chain of hops the party's RTP
  * and RTCP cross and its signalling does not.
  */

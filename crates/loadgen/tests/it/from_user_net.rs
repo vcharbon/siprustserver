@@ -106,9 +106,7 @@ async fn rig(
         ],
     };
     let core =
-        MuxCore::bind_on(sim.as_ref(), specs, correlation.clone(), 256, 8, RECV, clock.clone())
-            .await
-            .unwrap();
+        MuxCore::bind_on(sim.as_ref(), specs, correlation.clone(), 256, 8, RECV).await.unwrap();
     let transport = Arc::new(MuxTransport {
         core: core.clone(),
         uac_addr: uac,

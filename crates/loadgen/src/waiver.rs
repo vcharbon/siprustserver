@@ -1,4 +1,4 @@
-//! Per-CAMPAIGN structural-waiver aggregation (ADR-0024 §6). A load campaign
+//! Per-CAMPAIGN structural-waiver aggregation. A load campaign
 //! samples a subset of its calls; the unused-waiver gate must aggregate a
 //! waiver's "did it ever filter a finding" ACROSS those sampled calls, never
 //! per call — a single call legitimately exercises only its own branch, so a
@@ -58,7 +58,7 @@ impl CampaignWaivers {
 mod tests {
     use super::*;
 
-    /// ADR-0024 §6: per-campaign aggregation — an unused NON-conditional waiver
+    /// Per-campaign aggregation: an unused NON-conditional waiver
     /// surfaces; a `.conditional()` one stays silent; a waiver used by SOME
     /// sampled call (not all) does not surface, wherever it sits in that
     /// call's list.

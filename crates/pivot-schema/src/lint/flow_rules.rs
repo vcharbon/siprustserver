@@ -44,10 +44,11 @@ pub(super) fn check(index: &Index<'_>, report: &mut Report) {
     background(index, report);
 }
 
-/// `in_dialog` is TOTAL (§6.1): every step of a leg strictly after that leg's
+/// `in_dialog` is TOTAL: every step of a leg strictly after that leg's
 /// dialog-creating final carries it, every step at or before it carries none.
 ///
-/// The marking is what makes §4.1's citation rule checkable, and a method never
+/// The marking is what lets lint hold a `cause` to the dialog-creating final or
+/// a closer, and a method never
 /// substitutes for it — an OPTIONS rides a dialog or does not, and only the
 /// marker says which — so a leg marked on some of its post-final messages and
 /// not on others states nothing at all. Both halves are errors: an unmarked BYE
@@ -70,7 +71,7 @@ fn in_dialog_marking(index: &Index<'_>, report: &mut Report) {
                     step.leg,
                     opened.expect("a final it runs after"),
                 ),
-                "the marking is total (§6.1): every step after the dialog-creating final carries `in_dialog: true`",
+                "the marking is total: every step after the dialog-creating final carries `in_dialog: true`",
             );
         } else if cancel_scoped(step) {
             report.error(
@@ -87,22 +88,22 @@ fn in_dialog_marking(index: &Index<'_>, report: &mut Report) {
                     "the message is marked `in_dialog`, and no dialog-creating final this step's run reaches precedes it on leg {:?}",
                     step.leg
                 ),
-                "the marker means CONFIRMED (§6.1); an early-dialog message states its fork with `early` and carries no marker",
+                "the marker means CONFIRMED; an early-dialog message states its fork with `early` and carries no marker",
             );
         }
     }
 }
 
 /// `confirms_dialog` sits on the ACK that answers a dialog-creating final, and
-/// on nothing else (§6.1).
+/// on nothing else.
 ///
 /// The method cannot say which ACK that is — a re-INVITE's ACK is an ACK inside
 /// an established dialog too — and a CSeq chase never substitutes for a marker,
 /// so the document STATES which one it is and lint checks the placement:
 /// exactly one per confirmed dialog, on an ACK, after the final it answers.
 /// Requiredness is about the MARKER, not about the message: a flow carrying no
-/// ACK after its dialog-creating final declares no confirming ACK, and §11.1's
-/// `no-ack-to-dialog-creating-2xx` is what speaks to an ACK that never came.
+/// ACK after its dialog-creating final declares no confirming ACK, and the RFC
+/// rule `no-ack-to-dialog-creating-2xx` is what speaks to an ACK that never came.
 fn confirms_dialog_marking(index: &Index<'_>, report: &mut Report) {
     let all: Vec<(Place, &Step)> = index.all_steps().collect();
     let dialogs = dialogs(&all);
@@ -119,7 +120,7 @@ fn confirms_dialog_marking(index: &Index<'_>, report: &mut Report) {
                 "the ACK answering leg {:?}'s dialog-creating final ({}) states no `confirms_dialog`",
                 ack.leg, dialog.final_id,
             ),
-            "the ACK that completes a dialog handshake says so (§6.1); an in-dialog ACK alone does not tell it from a re-INVITE's",
+            "the ACK that completes a dialog handshake says so; an in-dialog ACK alone does not tell it from a re-INVITE's",
         );
     }
 
@@ -134,7 +135,7 @@ fn confirms_dialog_marking(index: &Index<'_>, report: &mut Report) {
                 "in-dialog/confirm-not-ack",
                 &path,
                 "a step that is not an ACK is marked `confirms_dialog`",
-                "only the ACK answering a dialog-creating final confirms a dialog (§6.1); drop the marker",
+                "only the ACK answering a dialog-creating final confirms a dialog; drop the marker",
             );
             continue;
         }
@@ -158,7 +159,7 @@ fn confirms_dialog_marking(index: &Index<'_>, report: &mut Report) {
                     "a second ACK on leg {:?} is marked `confirms_dialog` for the dialog {} created",
                     step.leg, dialog.final_id,
                 ),
-                "one dialog is confirmed once (§6.1); mark the ACK that answers the final and no other",
+                "one dialog is confirmed once; mark the ACK that answers the final and no other",
             );
             continue;
         }
@@ -170,7 +171,7 @@ fn confirms_dialog_marking(index: &Index<'_>, report: &mut Report) {
                     "the ACK is marked `confirms_dialog`, and it is not the one answering leg {:?}'s dialog-creating final ({})",
                     step.leg, dialog.final_id,
                 ),
-                "an ACK to a re-INVITE's 2xx is an ordinary in-dialog ACK (§6.1); the marker belongs on the ACK the final is answered by",
+                "an ACK to a re-INVITE's 2xx is an ordinary in-dialog ACK; the marker belongs on the ACK the final is answered by",
             );
         }
     }
@@ -203,7 +204,7 @@ struct Dialog<'a> {
 /// forking each answered fork's 2xx is its own final owed its own ACK
 /// (§13.2.2.4), and an ACK that names a fork pairs by the tag, whatever order
 /// the ACKs run in; an ACK naming none — one the leg sends, which names no
-/// fork (§6.1) — pairs with the fork's 2xx it discharges.
+/// fork — pairs with the fork's 2xx it discharges.
 fn dialogs<'a>(all: &[(Place, &'a Step)]) -> Vec<Dialog<'a>> {
     let creating: Vec<(Place, &'a Step)> =
         all.iter().filter(|(_, step)| is_dialog_creating(step)).copied().collect();
@@ -288,7 +289,7 @@ fn dialog_of<'a, 'd>(
     }
 }
 
-/// Where a transaction-derived message may carry a STORED body (§6.3).
+/// Where a transaction-derived message may carry a STORED body.
 ///
 /// Three classes can: the ACK to a 2xx, which is where a delayed offer's answer
 /// rides (RFC 3261 §13.2.1), and PRACK with its 2xx (RFC 3262 §5). Two cannot,
@@ -297,7 +298,7 @@ fn dialog_of<'a, 'd>(
 /// transaction (RFC 3261 §17.1.1.3) and never reaches a TU that could read one.
 ///
 /// An EXPECT composes nothing — its body, a shape or a resource, asserts what
-/// arrived (§8.3) — so an expect may state one on any class.
+/// arrived — so an expect may state one on any class.
 fn automatic_body_placement(index: &Index<'_>, report: &mut Report) {
     let all: Vec<(Place, &Step)> = index.all_steps().collect();
     for (place, step) in &all {
@@ -326,7 +327,7 @@ fn automatic_body_placement(index: &Index<'_>, report: &mut Report) {
 }
 
 /// A transaction-derived ACK is composed FROM the final that answered the
-/// INVITE (§6.3: R-URI, Route set, Via and CSeq all come from there), so a flow
+/// INVITE (R-URI, Route set, Via and CSeq all come from there), so a flow
 /// that ACKs a transaction it never finalises asks for a message nothing can
 /// build. The interpreter refuses it at that step; lint says so first.
 ///
@@ -351,7 +352,7 @@ fn automatic_ack_has_a_final(index: &Index<'_>, report: &mut Report) {
                 "auto/ack-without-final",
                 at("flow", &step.id),
                 "a transaction-derived ACK answers a final the flow never states",
-                "state the final this ACK answers, or drop the ACK: §6.3 composes it from that transaction",
+                "state the final this ACK answers, or drop the ACK: the stack composes it from that transaction",
             );
         }
     }
@@ -515,9 +516,6 @@ fn step_rules(step: &Step, report: &mut Report) {
             "`cseq` is an automatic's pairing token; the interpreter numbers a scripted CSeq itself",
         );
     }
-    // §6.3: an ACK rides no retransmission timer, so its count is DRAWN — one
-    // ACK per repeat of the final its transaction drew — and a step marking no
-    // transaction names no ladder to draw.
     if step.retransmits.is_some_and(|n| n > 0)
         && step.msg.method.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("ACK"))
         && !step.auto
@@ -529,8 +527,6 @@ fn step_rules(step: &Step, report: &mut Report) {
             "an ACK's count is drawn per repeat of the final its transaction drew; mark the step `auto`",
         );
     }
-    // §6.9: the stored pacing is one interval per rung, so a count and its
-    // intervals state the same ladder or they state two.
     if !step.retransmit_intervals_ms.is_empty()
         && step.retransmit_intervals_ms.len() != step.retransmits.unwrap_or(0) as usize
     {
@@ -545,13 +541,6 @@ fn step_rules(step: &Step, report: &mut Report) {
             "state one interval per rung, or drop them and let the message class pace the ladder",
         );
     }
-    // §6.9: a `retransmits` count states the NUMBER and borrows the PACING from
-    // the message class, unless the document measured the ladder itself.
-    // Measured intervals ARE a stated pacing, so they answer the objection this
-    // rule raises and the class no longer has to. An unreliable provisional — a 1xx carrying no `RSeq` —
-    // is re-sent at the transaction user's discretion, so RFC 3261 states no
-    // interval and RFC 3262 §3 paces only the reliable one. On an `expect` the
-    // count is verification and stays legal, whatever draws the copies.
     if step.retransmits.is_some_and(|n| n > 0)
         && !is_expect
         && step.retransmit_intervals_ms.is_empty()
@@ -562,7 +551,7 @@ fn step_rules(step: &Step, report: &mut Report) {
             "retransmits/unpaced-provisional",
             &path,
             "a sent unreliable provisional states a retransmission count",
-            "nothing paces a 1xx without `RSeq`; state one step per emission, each with its own dwell",
+            "nothing paces a 1xx without `RSeq`; state its `retransmit_intervals_ms`, or one step per emission, each with its own dwell",
         );
     }
     if step.delay.compressible && step.delay.timer_linked {

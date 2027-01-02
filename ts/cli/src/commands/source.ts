@@ -48,6 +48,7 @@ import { Argument, Command, Flag } from "effect/unstable/cli"
 import * as path from "node:path"
 import type { CliFacts } from "../facts.js"
 import { pathFlags } from "../flags.js"
+import { described, exits, wrapped } from "../help.js"
 import * as IdFlags from "../id-flags.js"
 import { overridesOf, pathsOf } from "../options.js"
 import * as Refusals from "../refusals.js"
@@ -263,7 +264,13 @@ const list = Command.make("list", listFlags, (input) =>
         (input.stale ? " needing ingest or cut" : "") +
         ` — extractor ${Fingerprint.short(extractor)}, cut ${Fingerprint.short(cut)}`
     )
-  })).pipe(Command.withDescription("The source list: ingest, standing cut, counts, span and standing per lane"))
+  })).pipe(described(
+    "The source list: ingest, standing cut, counts, span and standing per lane",
+    wrapped(
+      "`ingest` and `cut` read current, stale, or why they failed: `add` takes a stale ingest again, `--cut` a stale cut. " +
+        "`span s` is the longest call."
+    )
+  ))
 
 export const command = (facts: CliFacts) => {
   /** The root: the path flags every subcommand reads, and a usage line where none was named. */
@@ -345,7 +352,19 @@ export const command = (facts: CliFacts) => {
         yield* Console.log(line)
       }
       if (input.wait) return yield* exit(yield* JobWait.untilEnded(started.id, 0))
-    })).pipe(Command.withDescription("Add pcaps by path on the host: an ingest job, and with --cut the cut after it"))
+    })).pipe(described(
+      "Add pcaps by path on the host: an ingest job, and with --cut the cut after it",
+      wrapped(
+        "It launches the job and returns; --wait stays until the job ended. The job extracts each capture whose pcap or " +
+          "extractor changed, adds it to the population, and under --cut cuts what that left stale. A path outside the " +
+          "roots the host names is refused. A capture is named by its file, a trailing .pcap off (x.pcap.gz keeps its whole name)."
+      ),
+      exits({
+        0: "launched; under --wait, every capture is in and cut",
+        1: "under --wait: a capture's ingest or cut failed",
+        2: "refused before any job, saying why"
+      })
+    ))
 
   return root.pipe(Command.withSubcommands([add, list]))
 }

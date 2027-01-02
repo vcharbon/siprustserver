@@ -63,7 +63,8 @@ pub struct Description {
 }
 
 impl Description {
-    /// When the other end knew it: its delivery, else its send.
+    /// When the other end knew it: its delivery, else its send. One lost
+    /// on the wire counts as known, so its taker is held to it.
     pub fn known_ms(&self) -> u64 {
         self.delivered_ms.unwrap_or(self.sent_ms)
     }

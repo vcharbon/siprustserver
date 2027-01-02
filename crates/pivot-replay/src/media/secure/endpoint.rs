@@ -64,10 +64,6 @@ impl UdpEndpoint for SecureEndpoint {
         self.socket.queue_wait()
     }
 
-    fn arrival_age(&self, arrival_ms: u64) -> Duration {
-        self.socket.arrival_age(arrival_ms)
-    }
-
     fn queue_max(&self) -> usize {
         self.socket.queue_max()
     }

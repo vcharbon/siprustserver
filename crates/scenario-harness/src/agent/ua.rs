@@ -11,7 +11,6 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use sip_clock::Clock;
 use sip_message::generators::{
     generate_in_dialog_request, generate_out_of_dialog_request, GenerateInDialogRequestOpts,
     GenerateOutOfDialogRequestOpts, InDialogMethod, OutOfDialogMethod, StackDialog,
@@ -121,11 +120,6 @@ pub struct Agent {
     /// The sent-by this UA's requests name in their Via when it is not
     /// its socket ([`behind_nat`](Agent::behind_nat)). Shared across clones.
     pub(crate) advertised: Arc<Mutex<Option<SocketAddr>>>,
-    /// The timeline this UA's endpoint stamps arrivals on, when the UA chose
-    /// it at its bind: the receive view judges a datagram at its arrival.
-    /// `None` where the network keeps its own (a load mux): a datagram is
-    /// then judged when it is read.
-    pub(crate) arrivals: Option<Clock>,
     /// This UA's media ([`Agent::media`]), unbound until it asks. Shared
     /// across clones.
     pub(crate) voice: super::voice::AgentVoice,
@@ -404,12 +398,8 @@ impl Agent {
                 Ok(None) => return Err(StepError::QueueClosed { who: self.name.clone() }),
                 Ok(Some(p)) => p,
             };
-            let msg = match self.parse(&pkt.raw) {
-                Ok(msg) => msg,
-                Err(e) => return Err(e),
-            };
-            if let Some(msg) = Box::pin(self.surface(&pkt, msg)).await {
-                return Ok(msg);
+            if let Some(read) = Box::pin(self.read(pkt)).await {
+                return read;
             }
         }
     }
@@ -420,17 +410,13 @@ impl Agent {
     /// keeps is held back, in arrival order, for the body's next receive.
     pub async fn sight_queued(&self) {
         while let Some(pkt) = self.ep.try_recv() {
-            self.sight_held_back(&pkt).await;
+            self.sight_held_back(pkt).await;
         }
     }
 
     /// Sight `pkt`, holding back what the TU view keeps of it.
-    pub(super) async fn sight_held_back(&self, pkt: &UdpPacket) {
-        let held = match self.parse(&pkt.raw) {
-            Err(e) => Some(Err(e)),
-            Ok(msg) => self.surface(pkt, msg).await.map(Ok),
-        };
-        if let Some(held) = held {
+    pub(super) async fn sight_held_back(&self, pkt: UdpPacket) {
+        if let Some(held) = self.read(pkt).await {
             self.holdback.lock().unwrap().push_back(held);
         }
     }
@@ -449,14 +435,18 @@ impl Agent {
                 return Some(held);
             }
             let pkt = self.ep.try_recv()?;
-            match self.parse(&pkt.raw) {
-                Err(e) => return Some(Err(e)),
-                Ok(msg) => {
-                    if let Some(msg) = self.surface(&pkt, msg).await {
-                        return Some(Ok(msg));
-                    }
-                }
+            if let Some(read) = self.read(pkt).await {
+                return Some(read);
             }
+        }
+    }
+
+    /// What a pull sees of `pkt`, sighted once; `None` where the transaction
+    /// layer kept it ([`surface`](Self::surface)).
+    async fn read(&self, pkt: UdpPacket) -> Option<Result<SipMessage, StepError>> {
+        match self.parse(&pkt.raw) {
+            Err(e) => Some(Err(e)),
+            Ok(msg) => self.surface(&pkt, msg).await.map(Ok),
         }
     }
 
@@ -475,7 +465,8 @@ impl Agent {
     /// with what the TU sees, and takes it as the caller's sight of this UA's
     /// non-2xx final only when it is the caller's own ACK, not a hop's.
     pub(crate) async fn surface(&self, pkt: &UdpPacket, msg: SipMessage) -> Option<SipMessage> {
-        let sighting = self.txn.sight(&pkt.raw, &msg, self.arrived(pkt));
+        let sighting =
+            self.txn.sight(&pkt.raw, &msg, pkt.arrived.unwrap_or_else(tokio::time::Instant::now));
         if let SipMessage::Response(r) = &msg {
             if self.re_ack(r, sighting.repeat).await {
                 return None;
@@ -510,16 +501,6 @@ impl Agent {
         if let Some(sessions) = &self.sessions {
             sessions.note(msg);
         }
-    }
-
-    /// When `pkt` arrived, on the runtime's clock: read off its arrival stamp
-    /// where this UA knows the timeline, else now.
-    fn arrived(&self, pkt: &UdpPacket) -> tokio::time::Instant {
-        let now = tokio::time::Instant::now();
-        let Some(clock) = &self.arrivals else { return now };
-        let stamped = i64::try_from(pkt.arrival_ms).unwrap_or(i64::MAX);
-        let age = u64::try_from(clock.now_ms().saturating_sub(stamped)).unwrap_or(0);
-        now.checked_sub(Duration::from_millis(age)).unwrap_or(now)
     }
 
     /// THE request-receive core: receive the next request and check its method,

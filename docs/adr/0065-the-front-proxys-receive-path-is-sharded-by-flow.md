@@ -24,11 +24,10 @@ plane alike. Every signalling socket carries the selective intake-shed hook (ADR
 blind tail-drop at the queue cap would drop emergency and in-dialog requests first come, first
 served.
 
-### §2 One process clock for arrival and dequeue
+### §2 The intake age is taken from the arrival instant
 
-The intake age, the self-gate's pressure reading, is the dequeue time minus the arrival time
-stamped on the packet. Both come from one process clock, built before the first bind and
-shared by every endpoint and every shard's core. A clock per endpoint or per shard was
+The intake age, the self-gate's pressure reading, is what elapsed between the instant the endpoint
+read the packet and its dequeue, both on the runtime's monotonic clock. An epoch time was
 rejected: two clocks anchored at different instants make the difference meaningless. Every
 shard folds its ages into one shared recorder, so the sampled window maximum is the whole
 intake's saturation.

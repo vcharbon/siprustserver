@@ -41,7 +41,7 @@ export type PathInput = Command.Command.Config.Infer<typeof pathFlags>
 /** The lane to drive, the deployment's default where the line names none. */
 export const laneFlag = (facts: CliFacts) =>
   Flag.string("lane").pipe(
-    Flag.withDescription("The lane to drive"),
+    Flag.withDescription(`The lane to drive (default: ${facts.defaultLane})`),
     Flag.withDefault(facts.defaultLane)
   )
 
@@ -51,7 +51,7 @@ export const waitFlag = Flag.float("wait").pipe(
   Flag.optional
 )
 
-/** The collection level a job takes (ADR-0060 appendix §10); absent, the workspace's default. */
+/** The collection level a job takes (ADR-0060); absent, the workspace's default. */
 export const collectionFlag = Flag.string("collection").pipe(
   Flag.withDescription("The collection level of the workspace file this job takes: which collectors run, always, on failure or on demand"),
   Flag.optional

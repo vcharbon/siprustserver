@@ -1,7 +1,7 @@
 /**
  * The CAPTURED violations of a case: what the census decided a scripted party
  * broke in the source capture, stated as `rfc_violations` on the step that
- * carries the message the decision rests on (`PCAP2TEST_PIVOT_V3.md` §11.1).
+ * carries the message the decision rests on.
  *
  * This is the provenance a replay needs before it may excuse a scripted party.
  * The run's RFC audit names a violation by the party that commits it, and it
@@ -69,7 +69,7 @@ export const UNCOVERED = "census-uncovered"
  * this case's vantage, one per rule and step, and a flag where the census never
  * covered the case's capture — an empty list there is no reading at all, so a
  * scripted party's finding is neither cancelled nor a source fault: the run
- * writes it `unjudged`, as information (§11.1). `covered` is the
+ * writes it `unjudged`, as information. `covered` is the
  * report's coverage; absent, coverage is not judged. `hits` is the report's
  * index, so a case reads its own hits and never the whole report.
  *

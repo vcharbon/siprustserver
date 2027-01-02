@@ -5,8 +5,8 @@ use super::*;
 /// Rung five, the MULTIPART rung: an initial INVITE offering SDP beside a
 /// binary deployment payload, in the shape the corpus carries.
 ///
-/// The parts are decomposed on disk and the FRAMING is regenerated — §8.3
-/// stores the container type with its boundary stripped — so what the rung
+/// The parts are decomposed on disk and the FRAMING is regenerated — the
+/// document stores the container type with its boundary stripped — so what the rung
 /// proves is BINARY IDENTITY: the body the callee takes off the wire equals the
 /// captured one byte for byte once the regenerated boundary and the rewritten
 /// SDP address and port are substituted back, and nothing else is allowed to
@@ -93,14 +93,6 @@ async fn rung_five_a_multipart_invite_reaches_the_callee_with_both_parts_byte_ex
         "the container type is the stored one plus its regenerated boundary:\n{head}"
     );
 
-    // THE BINARY-IDENTITY PROOF (§8.3). The body that arrived is the captured
-    // body byte for byte, save exactly the THREE things replay regenerates: the
-    // container boundary, the SDP part's connection address, and the SDP part's
-    // media port. All three are substituted back below — each one substitution,
-    // named — and the equality then proves nothing ELSE moved: not a MIME
-    // parameter, not an entity header or its order, not a delimiter's CRLF, not
-    // the closing marker. A rewrite token this interpreter starts honouring
-    // joins the named list here or fails this assertion, which is the point.
     let captured = stated_multipart(&case_base, &stated);
 
     let head_end = find_bytes(&raw, b"\r\n\r\n").expect("the datagram's head ends") + 4;

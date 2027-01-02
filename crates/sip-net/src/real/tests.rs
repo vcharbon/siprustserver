@@ -22,13 +22,7 @@ async fn a_receive_error_does_not_stop_the_pump() {
     let socket = Arc::new(socket);
     let queue = Arc::new(PacketQueue::new(8));
     let counters = Arc::new(Counters::default());
-    let _pump = tokio::spawn(recv_loop(
-        socket.clone(),
-        queue.clone(),
-        counters.clone(),
-        None,
-        Clock::test_at(0),
-    ));
+    let _pump = tokio::spawn(recv_loop(socket.clone(), queue.clone(), counters.clone(), None));
 
     // The refusal arrives after the send; the peer binds only once the pump has
     // read it, so "to nobody" never reaches the peer.

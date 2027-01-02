@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// Rung one. `s7` checks a header the CAPTURED platform's egress carries and
+/// this system does not: classified, and the lane is not the origin lane, so it
+/// is recorded as informative and the step completes.
 #[tokio::test(start_paused = true)]
 async fn rung_one_a_linear_answered_call_runs_green_and_writes_its_bundle() {
     let scene = api_scene("pivot-linear-attempt").await;
@@ -10,10 +13,6 @@ async fn rung_one_a_linear_answered_call_runs_green_and_writes_its_bundle() {
     assert_bundle_is_complete(&outcome, &dir);
     assert_eq!(outcome.verdict.completed_steps.len(), 13, "every step ran");
 
-    // s7's inline checks include one the CAPTURED platform's egress carries and
-    // this system does not. It is classified, this lane is not the document's
-    // origin lane, so it is evaluated, recorded, and the step still completes
-    // (§9.1) — a downgrade is not a skip, and it is not a pass either.
     assert_eq!(outcome.verdict.informative.len(), 1, "{:#?}", outcome.verdict.informative);
     let note = &outcome.verdict.informative[0];
     assert_eq!(note.class, CheckClass::OriginPlatformHeader);
@@ -158,7 +157,7 @@ async fn a_claim_is_scoped_to_the_socket_the_invite_arrived_on() {
 /// its bundle behind.
 ///
 /// The 200 that arrives is a FINAL on the very transaction `s5` waits for, so
-/// the 486 it gates on can never come and the run CANNOT GO ON (§11.2): its
+/// the 486 it gates on can never come and the run CANNOT GO ON: its
 /// script ends, its call is closed generically, and it still settles.
 #[tokio::test(start_paused = true)]
 async fn a_run_whose_document_asserts_the_wrong_final_fails_by_name_and_keeps_its_bundle() {
@@ -241,10 +240,10 @@ async fn rung_two_a_loopback_endpoint_hosts_both_roles_on_one_socket() {
     scene.finish().await;
 }
 
-/// The block-settling rule on its OTHER path (§6.8): the member that completes
+/// The block-settling rule on its OTHER path: the member that completes
 /// the block is a tolerated absence the BUDGET retired, not a message.
 ///
-/// §6.5's budget-release is a completion like any other, so the alt it closes
+/// A budget-release is a completion like any other, so the alt it closes
 /// settles with it and the send anchored on that alt still fires. A release
 /// path that stamped the step but not the block would strand that send with no
 /// deadline and end the run `flow-incomplete`.
@@ -338,7 +337,7 @@ async fn rung_three_two_calls_interleave_through_after() {
 
 /// A TOLERATED REQUEST and its answer: leg B scripts an `optional` INFO the
 /// system never sends, and its 200 behind it. The caller's BYE releases the
-/// absence (§6.5), and the answer to a request the leg never received is moot:
+/// absence, and the answer to a request the leg never received is moot:
 /// nothing reaches the wire, and the call ends clean.
 #[tokio::test(start_paused = true)]
 async fn an_answer_to_a_tolerated_request_that_never_came_is_moot() {

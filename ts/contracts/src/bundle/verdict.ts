@@ -174,7 +174,7 @@ export const InjectTimedOut = failure("inject-timed-out", {
   action: Schema.String,
   within_ms: Schema.Int
 })
-/** A send awaits a lane event the lane does not report (§6.7g): refused before the dial. */
+/** A send awaits a lane event the lane does not report: refused before the dial. */
 export const LaneEventUnsupported = failure("lane-event-unsupported", {
   step: Schema.String,
   event: Schema.String
@@ -213,7 +213,7 @@ export const RfcViolationUnverified = failure("rfc-violation-unverified", {
   emitter: Schema.String
 })
 /**
- * A step's retransmission ladder (§6.9) is not the one its emitter owed:
+ * A step's retransmission ladder is not the one its emitter owed:
  * `declared` is what the document stated, `expected` what the ladder's pacer
  * owes — the same number on a scripted send, the RFC's rung count where the SUT
  * paced it.
@@ -225,7 +225,7 @@ export const RetransmitCountMismatch = failure("retransmit-count-mismatch", {
   expected: Schema.Int,
   observed: Schema.Int
 })
-/** A `cseq-override` (§11) on a message whose CSeq the stack does not choose. */
+/** A `cseq-override` on a message whose CSeq the stack does not choose. */
 export const CseqOverrideRefused = failure("cseq-override-refused", {
   step: Schema.String,
   leg: Schema.String,
@@ -239,7 +239,7 @@ export const EmissionNotPreserved = failure("emission-not-preserved", {
   deviation: Schema.String,
   detail: Schema.String
 })
-/** A timer-anchored dwell the system did not measure, beyond the run's stated tolerance (§9.2). */
+/** A timer-anchored dwell the system did not measure, beyond the run's stated tolerance. */
 export const TimingOutOfTolerance = failure("timing-out-of-tolerance", {
   step: Schema.String,
   leg: Schema.String,
@@ -448,7 +448,7 @@ export const failureStep = (value: Failure): string | undefined => {
   }
 }
 
-/** One RFC violation the document declares, as the verdict lists it (§11.1). */
+/** One RFC violation the document declares, as the verdict lists it. */
 export const ViolationNote = Schema.Struct({
   rule: RfcRule,
   step: Schema.String,
@@ -460,7 +460,7 @@ export const ViolationNote = Schema.Struct({
 })
 export interface ViolationNote extends Schema.Schema.Type<typeof ViolationNote> {}
 
-/** What the generic close put on the wire for one leg (§11.2). */
+/** What the generic close put on the wire for one leg. */
 export const CloseOwed = Schema.Literals(["answer", "ack", "bye", "cancel"])
 export type CloseOwed = typeof CloseOwed.Type
 
@@ -474,7 +474,7 @@ export interface CloseAct extends Schema.Schema.Type<typeof CloseAct> {}
 
 /**
  * A script a run that COULD NOT GO ON ended, and the generic close that
- * terminated its call instead (§11.2).
+ * terminated its call instead.
  */
 export const Abandoned = Schema.Struct({
   leg: Schema.optionalKey(Schema.String),
@@ -485,7 +485,7 @@ export const Abandoned = Schema.Struct({
 export interface Abandoned extends Schema.Schema.Type<typeof Abandoned> {}
 
 /**
- * One classified check that did not hold and did not gate (§9.1). The check IS
+ * One classified check that did not hold and did not gate. The check IS
  * evaluated — a downgrade is not a skip — and its finding lands here instead of
  * in `failures`.
  */
@@ -507,7 +507,7 @@ export const Waived = Schema.Struct({
 })
 export interface Waived extends Schema.Schema.Type<typeof Waived> {}
 
-/** One step's retransmission ladder, as the run counted it (§6.9). */
+/** One step's retransmission ladder, as the run counted it. */
 export const LadderSide = Schema.Literals(["send", "expect"])
 export type LadderSide = typeof LadderSide.Type
 
@@ -518,7 +518,7 @@ export const RetransmitNote = Schema.Struct({
   side: LadderSide,
   declared: Schema.Int,
   observed: Schema.Int,
-  /** The document's own gaps for this step (§6.9); absent where it stated none. */
+  /** The document's own gaps for this step; absent where it stated none. */
   intervals_ms: Schema.optionalKey(Schema.Array(Schema.Int)),
   /** The claimed datagram to the closer that ended the ladder. */
   dwell_us: Schema.optionalKey(Schema.Int),
@@ -532,8 +532,8 @@ export const RetransmitNote = Schema.Struct({
 export interface RetransmitNote extends Schema.Schema.Type<typeof RetransmitNote> {}
 
 /**
- * One request a party of an authored document sent again by its own timers
- * (§6.9): the system left it unanswered past the first of them. It gates nothing.
+ * One request a party of an authored document sent again by its own timers:
+ * the system left it unanswered past the first of them. It gates nothing.
  */
 export const RequestCopies = Schema.Struct({
   step: Schema.String,
@@ -544,7 +544,7 @@ export const RequestCopies = Schema.Struct({
 export interface RequestCopies extends Schema.Schema.Type<typeof RequestCopies> {}
 
 /**
- * One timer-anchored dwell, declared against observed (§9.2). Every completed
+ * One timer-anchored dwell, declared against observed. Every completed
  * `timer_linked` expect is listed: a window that hides what it swallowed is a
  * window nobody can audit.
  */

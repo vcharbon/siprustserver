@@ -44,7 +44,7 @@ impl Finding {
 
     /// The address whose owner the finding holds responsible: the packet's
     /// source, but the element's port it reached for what the element did
-    /// with it or must not have held (ADR-0082 §6).
+    /// with it or must not have held.
     pub const fn charged(&self) -> SocketAddr {
         if self.kind.charges_the_taker() {
             self.to

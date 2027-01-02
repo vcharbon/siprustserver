@@ -20,7 +20,10 @@ mod failure;
 pub use abandoned::{Abandoned, CloseAct, CloseOwed};
 pub use failure::{Arrived, Failure, GatedOn};
 
-/// The run's outcome.
+/// What the interpreter decided, from `failures` alone. The cell's own pass is
+/// its run's `campaign.json`: lane rules that name every failure pass a cell
+/// whose verdict failed, and an RFC finding or a difference from the capture
+/// no rule accepts (`confrontation.ndjson`) can fail one whose verdict held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum VerdictStatus {
@@ -30,7 +33,7 @@ pub enum VerdictStatus {
     Failed,
 }
 
-/// One RFC violation the document declares, as the verdict lists it (§11.1).
+/// One RFC violation the document declares, as the verdict lists it.
 ///
 /// A scripted peer's entry states what that party broke in the source: it is
 /// listed and gates nothing itself, and the RFC audit cancels the run's finding
@@ -53,7 +56,7 @@ pub struct ViolationNote {
     pub relays: Option<String>,
 }
 
-/// One classified check that did not hold and did not gate (§9.1).
+/// One classified check that did not hold and did not gate.
 ///
 /// The check IS evaluated — a downgrade is not a skip — and its finding lands
 /// here instead of in `failures`, so the run's status stays a statement about
@@ -86,6 +89,7 @@ pub struct Waived {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct ArrivalClaim {
+    /// The leg the INVITE was given to.
     pub leg: String,
     /// The callee identity the leg's attempt dials.
     pub identity: String,
@@ -102,11 +106,7 @@ impl ArrivalClaim {
     }
 }
 
-/// One step's retransmission ladder, as the run counted it (§6.9).
-///
-/// One step's retransmission ladder, declared against observed (§6.9): a
-/// `send`'s ladder is what the peer emitted, an `expect`'s what came back
-/// byte-identical to the datagram the step matched.
+/// Which side paced a retransmission ladder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LadderSide {
@@ -118,24 +118,24 @@ pub enum LadderSide {
     Expect,
 }
 
-/// The count is per STEP, which is where the document states it. Beside the two
-/// counts it states the ladder's FACTS, so a reader can see WHICH ladder the run
-/// asserted: `intervals_ms` is the pacing the document's count was read under,
-/// `dwell_us` the window the closer gave the ladder, `rfc_rungs` what an
-/// RFC-paced ladder of this message's class puts inside the window it had —
-/// which is what an expect of a paced class is held to (§6.9).
+/// One step's retransmission ladder, declared against observed: a `send`'s is
+/// what the peer emitted, an `expect`'s what came back byte-identical to the
+/// datagram the step matched. Listed whether it held or not; an `expect` of a
+/// paced class is held to `rfc_rungs`, not to `declared`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct RetransmitNote {
+    /// The step whose message is repeated.
     pub step: String,
+    /// The leg it rides.
     pub leg: String,
     /// Which side paced the ladder this note counts.
     pub side: LadderSide,
     /// What the document states, beyond the first message.
     pub declared: u32,
-    /// What the run saw. Equal to `declared` on a run that held.
+    /// What the run saw, beyond the first message.
     pub observed: u32,
-    /// The document's own gaps for this step (§6.9); empty where it stated none.
+    /// The document's own gaps for this step; empty where it stated none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub intervals_ms: Vec<u64>,
     /// The claimed datagram to the closer that ended the ladder; absent where
@@ -149,20 +149,21 @@ pub struct RetransmitNote {
     pub rfc_rungs: Option<u32>,
 }
 
-/// One request a party of an authored document sent again by its own timers
-/// (§6.9): the system left it unanswered past the first of them, whatever it
+/// One request a party of an authored document sent again by its own timers:
+/// the system left it unanswered past the first of them, whatever it
 /// answered since. It gates nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct RequestCopies {
     /// The step that sent the request.
     pub step: String,
+    /// The leg it was sent on.
     pub leg: String,
     /// The copies sent before its final, or in all where none came.
     pub copies: u32,
 }
 
-/// One timer-anchored dwell, declared against observed (§9.2).
+/// One timer-anchored dwell, declared against observed.
 ///
 /// Every `timer_linked` expect the run completed is listed, whether the run
 /// measured the declared value exactly or the tolerance absorbed a difference:
@@ -170,9 +171,11 @@ pub struct RequestCopies {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct TimingNote {
+    /// The `expect` of what the timer makes the system send.
     pub step: String,
+    /// The leg it arrived on.
     pub leg: String,
-    /// What the document states the system's timer measures (§6.8).
+    /// What the document states the system's timer measures.
     pub declared_ms: u64,
     /// What this run measured between the dwell's anchor and the arrival.
     pub observed_ms: u64,
@@ -186,20 +189,25 @@ pub struct TimingNote {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct RunVerdict {
+    /// The document's case id.
     pub case: String,
+    /// The lane it ran on.
     pub lane: String,
+    /// `failed` once `failures` holds one, `ok` otherwise.
     pub status: VerdictStatus,
-    /// Every failure, in the order the run found them.
+    /// Every failure, in the order the run found them. A run goes on past the
+    /// failures it can, so the first is the one to read and a later one may
+    /// only follow from it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failures: Vec<Failure>,
-    /// The step the run failed at, where one failure names a step. The viewer's
-    /// compare view keys on it.
+    /// The step of the first failure that names one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_step: Option<String>,
     /// `alt` node id → the branch that ran, for every alt the run committed.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub branches: std::collections::BTreeMap<String, String>,
-    /// Flow steps that completed, in completion order.
+    /// Flow steps that completed, in completion order: what ran, whatever the
+    /// verdict.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub completed_steps: Vec<String>,
     /// Expect steps released without arriving because they were `optional`.
@@ -214,12 +222,13 @@ pub struct RunVerdict {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rfc_violations: Vec<ViolationNote>,
     /// The script a run that could not go on ended, and the generic close that
-    /// terminated its call instead (§11.2). Absent on every run that followed
+    /// terminated its call instead. Absent on every run that followed
     /// its flow to the end, whatever its verdict.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abandoned: Option<Abandoned>,
-    /// Classified checks that did not hold on a lane they do not gate on. The
-    /// status above is computed from `failures` alone.
+    /// Checks on the origin platform's own vocabulary that did not hold on a
+    /// lane where they do not gate. Never a failure: each says what the origin
+    /// lane would have found.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub informative: Vec<Informative>,
     /// Gates the LANE stood down for, each naming the known bug it declared
@@ -230,7 +239,7 @@ pub struct RunVerdict {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waived: Vec<Waived>,
     /// The retransmission ladders the document declares, declared against
-    /// observed (§6.9). A step that declares none is absent from this list.
+    /// observed. A step that declares none is absent from this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retransmits: Vec<RetransmitNote>,
     /// The requests the run sent again while the system left them without a
@@ -238,7 +247,7 @@ pub struct RunVerdict {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub request_copies: Vec<RequestCopies>,
     /// The timer-anchored dwells the run measured, declared against observed
-    /// (§9.2). A document that declares none is absent from this list.
+    ///. A document that declares none is absent from this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timings: Vec<TimingNote>,
     /// Every leg claimed by arrival order in place of its position claim, in

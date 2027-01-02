@@ -1,5 +1,5 @@
 /**
- * Wiring (ADR-0060 item 10, appendix §10): the workspace file's collection
+ * Wiring: the workspace file's collection
  * levels (`[collection]`), each setting collectors to `always`, `on-failure`,
  * `on-demand` or `never` for one job, and a lane file's `[collectors]`, which
  * excludes collectors and overrides their parameters.
@@ -34,10 +34,10 @@ export const EXCLUDE_KEY = "exclude"
 
 /** A collection level: the collectors it sets, by setting. */
 export const Level = Schema.Struct({
-  always: Schema.optionalKey(Schema.Array(Name)),
-  "on-failure": Schema.optionalKey(Schema.Array(Name)),
-  "on-demand": Schema.optionalKey(Schema.Array(Name)),
-  never: Schema.optionalKey(Schema.Array(Name))
+  always: Schema.optionalKey(Schema.Array(Name)).annotateKey({ description: "Collectors that run in every job of this level." }),
+  "on-failure": Schema.optionalKey(Schema.Array(Name)).annotateKey({ description: "Collectors that run where a cell failed." }),
+  "on-demand": Schema.optionalKey(Schema.Array(Name)).annotateKey({ description: "Collectors that run only where a job or a reader asks for one by name." }),
+  never: Schema.optionalKey(Schema.Array(Name)).annotateKey({ description: "Collectors that do not run." })
 })
 export interface Level extends Schema.Schema.Type<typeof Level> {}
 
@@ -55,9 +55,6 @@ export type LaneCollectors = typeof LaneCollectors.Type
  * schema runtime, rather than nesting {@link Collection} in a schema of its own.
  */
 export const collectionOf: (raw: unknown) => Result.Result<Collection, string> = decoderOf(Collection)
-
-/** A lane file's `[collectors]` table as read, or why it is none, as {@link collectionOf}. */
-export const laneCollectorsOf: (raw: unknown) => Result.Result<LaneCollectors, string> = decoderOf(LaneCollectors)
 
 /** The levels a `[collection]` defines and the one a job takes when it names none. */
 export interface Levels {

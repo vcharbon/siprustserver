@@ -16,12 +16,20 @@ window_ms = 2000
 # The calls of a fuzz job reach the called address too, told apart by the user
 # of the To, by which the dialplan routes them. FreeSWITCH is not the reference
 # system, so only calls that no compliant system may fail are drawn, and of
-# those the ones that this FreeSWITCH passes (README.md, "Drawn calls").
+# those the ones that this FreeSWITCH passes, so that a failure says something
+# new.
 [fuzz]
 called = "127.0.0.1:5382"
 match = "to-user"
 black_box = true
+# Left out: a second fork (it sends no PRACK to a reliable provisional of a
+# second early dialog), an UPDATE (it answers with the description of before),
+# an OPTIONS in the call (it answers for the peer), a BYE that crosses the ACK
+# and an ACK withheld (it does not end the call in time).
 cells = "win=sole,early=none|info,then=bye|reinvite|hold|video|glare-info,end!=bye-crossing-ack|ack-withheld"
+# Left out: a display name with an escaped line end (it sends the line end
+# itself), the bodies of an INFO (400 to some), an INVITE with no offer or a
+# multipart body (480, 400 or 406), a codec beside PCMU (never relayed).
 rates = ["payload=0", "info=0", "offer=0", "codec=0"]
 
 [parts]

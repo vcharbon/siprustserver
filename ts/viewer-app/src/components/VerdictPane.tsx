@@ -1,6 +1,6 @@
 /**
  * A run verdict, read as four lists rather than one blob: the script a run that
- * could not GO ON ended and the close that ended its call (§14), what failed,
+ * could not GO ON ended and the close that ended its call, what failed,
  * the RFC violations the document declares, and the classified checks that
  * were evaluated on a lane they do not gate on.
  *

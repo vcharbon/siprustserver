@@ -59,7 +59,7 @@ reviewer on Opus. Fable reviews a change only when the user names it for that ch
   [ADR-0014](docs/adr/0014-reactive-only-takeover-version-vector.md) (reactive takeover),
   [ADR-0022](docs/adr/0022-initial-invite-final-response-guarantee.md) (the initial INVITE gets
   a final).
-- A term: grep [CONTEXT.md](CONTEXT.md), one line per term, full definitions in `docs/glossary/`.
+- A term: grep [CONTEXT.md](CONTEXT.md), one line per term; a section names its glossary page.
 
 ## Every test, no exceptions
 

@@ -4,7 +4,7 @@
 //!
 //! The run never waits for a record. Once it has run, it states the claim
 //! ([`state`]): each check's value with its accessors resolved against the run,
-//! and whether the check gates on this lane (§9.1). Whoever later holds the
+//! and whether the check gates on this lane. Whoever later holds the
 //! records written for the run's calls answers it ([`judge`]): the count
 //! exactly, each check over the record SET.
 

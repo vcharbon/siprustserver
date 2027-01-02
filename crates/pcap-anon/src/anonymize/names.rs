@@ -10,7 +10,7 @@
 //! check to judge the output by.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::fake::address::{fake_ipv4, fake_ipv6, ipv4_octets, Scope};
@@ -86,6 +86,13 @@ pub(super) struct NamePass<'a> {
     addresses: RefCell<HashMap<String, Option<String>>>,
     /// The mapped address literals, in the order the pass met them.
     mapped_addresses: RefCell<Vec<String>>,
+    /// The fake of every name `subs` replaces, by its lowercase spelling.
+    fake_of: HashMap<Vec<u8>, Vec<u8>>,
+    /// The number keys no fake writes.
+    numbers: HashSet<Vec<u8>>,
+    /// The names met where a media line names them alone ([`Self::word`]),
+    /// with their fakes.
+    media: RefCell<BTreeMap<NameEntry, Vec<u8>>>,
 }
 
 impl<'a> NamePass<'a> {
@@ -132,7 +139,11 @@ impl<'a> NamePass<'a> {
                 }
             }
         }
+        let lower = |(name, fake): &(Vec<u8>, Vec<u8>)| (name.to_ascii_lowercase(), fake.clone());
         NamePass {
+            fake_of: pairs.iter().map(lower).collect(),
+            numbers: numbers.clone(),
+            media: RefCell::default(),
             subs: BoundedSubs::new(pairs),
             named,
             as_written,
@@ -146,6 +157,47 @@ impl<'a> NamePass<'a> {
     /// `bytes` with every name and every mapped address replaced.
     pub(super) fn apply(&self, bytes: &[u8]) -> Vec<u8> {
         addresses::rewrite(&self.subs.apply(bytes), &|literal| self.address(literal))
+    }
+
+    /// Whether the scope keeps `value`, a text the SUT writes.
+    pub(super) fn keeps(&self, value: &[u8]) -> bool {
+        std::str::from_utf8(value).is_ok_and(|text| self.scope.keeps_text(text))
+    }
+
+    /// An address literal as the pass writes it.
+    pub(super) fn literal(&self, literal: &[u8]) -> Vec<u8> {
+        let text = String::from_utf8_lossy(literal);
+        self.address(&text).map_or_else(|| literal.to_vec(), String::into_bytes)
+    }
+
+    /// `word`, a name of `class` (`host`, `text`) no other pass reaches where
+    /// it stands, as the pass writes it: the fake of the same name elsewhere,
+    /// or its own. Vocabulary and a word without a letter stay.
+    pub(super) fn word(&self, class: &'static str, word: &[u8]) -> Vec<u8> {
+        let text = match std::str::from_utf8(word) {
+            Ok(text) => text.to_string(),
+            Err(_) => {
+                word.iter().map(|b| if b.is_ascii() { char::from(*b) } else { 'x' }).collect()
+            }
+        };
+        let lower = text.to_ascii_lowercase().into_bytes();
+        let host = class == "host";
+        let letterless = !text.bytes().any(|b| b.is_ascii_alphabetic() || b >= 0x80);
+        if letterless || if host { keeps_host(&text) } else { keeps_text(&text) } {
+            return word.to_vec();
+        }
+        let fake = self.fake_of.get(&lower).cloned().unwrap_or_else(|| {
+            let fake = if host { fake_host_among } else { fake_text_among };
+            let name = String::from_utf8(lower).expect("the lowercase of a text");
+            let mut media = self.media.borrow_mut();
+            let met = media.entry((class, name));
+            met.or_insert_with(|| fake(self.seed, &text, &self.numbers).into_bytes()).clone()
+        });
+        let in_case = |(to, from): (&u8, &u8)| match from.is_ascii_uppercase() {
+            true => to.to_ascii_uppercase(),
+            false => to.to_ascii_lowercase(),
+        };
+        fake.iter().zip(word).map(in_case).collect()
     }
 
     /// The fake of an address literal, or `None` where the scope keeps it.
@@ -174,20 +226,24 @@ impl<'a> NamePass<'a> {
 
     /// Every name the pass mapped so far, the addresses last.
     pub(super) fn entries(&self) -> Vec<NameEntry> {
-        let addresses = self.mapped_addresses.borrow();
+        let (addresses, media) = (self.mapped_addresses.borrow(), self.media.borrow());
         self.named
             .iter()
-            .map(|(entry, _)| entry.clone())
+            .map(|(entry, _)| entry)
+            .chain(media.keys())
+            .cloned()
             .chain(addresses.iter().map(|a| ("address", a.clone())))
             .collect()
     }
 
     /// Every fake the pass wrote so far, names and addresses, lowercase.
     pub(super) fn fakes(&self) -> Vec<Vec<u8>> {
-        let addresses = self.addresses.borrow();
+        let (addresses, media) = (self.addresses.borrow(), self.media.borrow());
         self.named
             .iter()
-            .map(|(_, fake)| fake.clone())
+            .map(|(_, fake)| fake)
+            .chain(media.values())
+            .cloned()
             .chain(self.as_written.iter().cloned())
             .chain(addresses.values().flatten().map(|f| f.to_ascii_lowercase().into_bytes()))
             .collect()
@@ -197,10 +253,13 @@ impl<'a> NamePass<'a> {
     /// another: distinct identities the document no longer tells apart.
     pub(super) fn collisions(&self) -> usize {
         let addresses = self.addresses.borrow();
+        let media = self.media.borrow();
         let fakes = self
             .named
             .iter()
-            .map(|(_, fake)| fake.clone())
+            .map(|(_, fake)| fake)
+            .chain(media.values())
+            .cloned()
             .chain(addresses.values().flatten().map(|f| f.to_ascii_lowercase().into_bytes()));
         let mut seen: HashMap<Vec<u8>, usize> = HashMap::new();
         for fake in fakes {

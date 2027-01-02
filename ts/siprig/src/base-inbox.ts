@@ -10,7 +10,7 @@
  * its files left in the inbox. The row closes `done` once the ingest job is
  * launched, `failed` otherwise, saying why.
  */
-import { Flags, IdFlags, Options, Runner } from "@sip/cli"
+import { Flags, Help, IdFlags, Options, Runner } from "@sip/cli"
 import * as Discover from "@sip/corpus/ingest/discover"
 import * as Job from "@sip/corpus/jobs/job"
 import * as JobStart from "@sip/corpus/jobs/job-start"
@@ -110,6 +110,17 @@ export const command = Command.make(
       for (const line of said) yield* Console.log(line)
       yield* jobs.close(input.job, { status: "done", exit: 0 })
     })
-).pipe(Command.withDescription("Take a capture of the workspace's inbox into its pcap root, then ingest and cut it"))
+).pipe(Help.described(
+  "Take a capture of the workspace's inbox into its pcap root, then ingest and cut it",
+  Help.wrapped(
+    "What an inbox job runs: the site starts one for each capture dropped in inbox/. Its files go to pcaps/ unchanged, " +
+      "then an ingest job with a cut is launched over them. This image holds no anonymiser: a capture stated at any " +
+      "level but `none` (its sidecar, else `[anonymise] level` of rig.toml) is refused and left in inbox/."
+  ),
+  Help.exits({
+    0: "taken, and its ingest job launched",
+    2: "refused, the job closed failed and saying why"
+  })
+))
 
 export * as BaseInbox from "./base-inbox.ts"

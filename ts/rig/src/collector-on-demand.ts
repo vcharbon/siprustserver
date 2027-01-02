@@ -1,5 +1,5 @@
 /**
- * An on-demand run (ADR-0060 appendix §5): the collectors the site or the CLI
+ * An on-demand run (ADR-0060): the collectors the site or the CLI
  * asks for (`CollectorPlan.onDemandOf`), over the cells it names, long after
  * their job ended. The instances are one scope of their own: their locks
  * taken once, each opened, collected over the cells and closed, whatever

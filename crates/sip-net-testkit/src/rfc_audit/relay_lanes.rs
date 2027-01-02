@@ -118,7 +118,7 @@ mod tests {
                 bind_key: bind.to_string(),
                 disposition: crate::types::RecvDisposition::Delivered,
                 wire: crate::contracts::WireStamp::of_bytes(&raw),
-                packet: UdpPacket::unparsed(raw, "127.0.0.1:5070".parse().unwrap(), seq),
+                packet: UdpPacket::unparsed(raw, "127.0.0.1:5070".parse().unwrap(), None),
             },
             seq,
             at_ms: seq,

@@ -1,5 +1,5 @@
 /**
- * A case's check in code (ADR-0092 item 13), run in the process that judges
+ * A case's check in code (ADR-0092), run in the process that judges
  * its cell over the calls the cell's bundle holds, on every lane. It answers
  * lines of its own, named `case-check`: one failing line for each thing it
  * finds wrong, else one that passes. A check that throws, or that answers

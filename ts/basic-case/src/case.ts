@@ -1,5 +1,5 @@
 /**
- * The minimal case form (ADR-0060 appendix §14): two parties as plain SIP
+ * The minimal case form (ADR-0060): two parties as plain SIP
  * addresses, the shape their call takes and its parameters, the checks on the
  * final the caller receives, the claims the case makes of collectors, the
  * campaign tags it carries, and the operations injected as steps of its call.
@@ -25,52 +25,47 @@ const Text = Schema.String.check(Schema.isNonEmpty())
 
 /** One check on the final the caller receives: the field (as the pivot check vocabulary names it) equals the value. */
 export const FinalCheck = Schema.Struct({
-  field: Text,
-  eq: Schema.Union([Schema.String, Schema.Int])
+  field: Text.annotateKey({ description: "What is checked of the final, as a pivot check names it: status, reason, header(<Name>) …" }),
+  eq: Schema.Union([Schema.String, Schema.Int]).annotateKey({ description: "The value it equals." })
 })
 export interface FinalCheck extends Schema.Schema.Type<typeof FinalCheck> {}
 
 /** A collector, operation or campaign tag name: lower-case letters, digits and dashes. */
 const Name = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]*$/, { title: "a name of lower-case letters, digits and dashes" }))
 
-/**
- * A point of the call an operation step injects at: `reached`, once the
- * INVITE reached the callee; `answered`, once the callee received the ACK of
- * its 200, the call up.
- */
+/** A point of the call an operation step injects at. */
 export const Point = Schema.Literals(["reached", "answered"])
 export type Point = typeof Point.Type
 
-/**
- * An operation as a step of the call (ADR-0060 appendix §7): the operation
- * the lane binds by this name, injected at `at`; the call's next message sent
- * waits for its inject to answer. `forgets`, at `answered` only: the system
- * loses the call to the operation (a restart), so each party ends its leg
- * with a BYE the system answers 481 (RFC 3261 §15.1.2).
- */
+/** An operation as a step of the call (ADR-0049): the call's next message sent waits for its inject to answer. */
 export const OperationStep = Schema.Struct({
-  operation: Name,
-  at: Point,
-  forgets: Schema.optionalKey(Schema.Boolean)
+  operation: Name.annotateKey({ description: "The operation, by the name the lane binds it under in [operations]." }),
+  at: Point.annotateKey({ description: "reached: once the INVITE reached the callee; answered: once the callee received the ACK of its 200, the call up. One step per point." }),
+  forgets: Schema.optionalKey(Schema.Boolean).annotateKey({
+    description: "At answered alone, true: the system loses the call to the operation (a restart), so each party ends its leg with a BYE the system answers 481 (RFC 3261 §15.1.2).",
+    default: false
+  })
 })
 export interface OperationStep extends Schema.Schema.Type<typeof OperationStep> {}
 
 const Common = {
-  title: Text,
-  /** The party that calls. */
-  caller: Address,
-  /** The party called: the INVITE's Request-URI and To. */
-  callee: Address,
-  final: Schema.Array(FinalCheck),
-  /** What the case expects of each collector, by its name (ADR-0060 appendix §4). */
-  claims: Schema.optionalKey(Schema.Record(Name, Schema.Unknown)),
-  /** The campaign tags the case carries; a case stating a step carries one stating alone, or its campaign refuses it. */
-  tags: Schema.optionalKey(Schema.Array(Name)),
-  /** What the case injects around the system (`@sip/rig` `Planes`): its signalling alone where it states none. With `["signalling", "media"]` both parties of an answered call talk while it is up. */
-  planes: Schema.optionalKey(Planes.Stated),
-  /** The operations injected as steps of the call, one per point. */
-  steps: Schema.optionalKey(Schema.Array(OperationStep))
+  title: Text.annotateKey({ description: "What the case shows, in one line; its letters and digits name its cell." }),
+  caller: Address.annotateKey({ description: "The party that calls: a sip: or sips: URI with a user and a host, no parameter." }),
+  callee: Address.annotateKey({ description: "The party called, likewise: the INVITE's Request-URI and To." }),
+  final: Schema.Array(FinalCheck).annotateKey({ description: "Checks on the final the caller receives; an empty list makes none." }),
+  claims: Schema.optionalKey(Schema.Record(Name, Schema.Unknown)).annotateKey({ description: "What the case expects of a collector, by the collector's name, in the form that collector reads." }),
+  tags: Schema.optionalKey(Schema.Array(Name)).annotateKey({ description: "The campaign tags the case carries. One with a step carries a tag of `alone = true`, or its campaign refuses it." }),
+  planes: Schema.optionalKey(Planes.Stated).annotateKey({ description: "What the case sends around the system. With [\"signalling\", \"media\"] both parties of an answered call talk while it is up.", default: ["signalling"] }),
+  steps: Schema.optionalKey(Schema.Array(OperationStep)).annotateKey({ description: "Operations injected as steps of the call, one per point." })
 }
+
+/** What the two shapes play. */
+const SHAPE = {
+  description: "basic_call: the callee rings, answers, and the call is held then hung up; invite_reject: the callee rejects the INVITE."
+}
+
+/** What the parameters of a shape are, each with a default. */
+const PARAMS = { description: "The parameters of the shape." }
 
 /** Which party hangs up the answered call. */
 export const Ender = Schema.Literals(["caller", "callee"])
@@ -79,15 +74,22 @@ export type Ender = typeof Ender.Type
 /** A length of time, in ms. */
 const Ms = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
-/** The callee rings for `ringsMs`, 40 by default, and answers. The call stays up for `holdsMs`, 200 by default, then `ends`, the caller by default, hangs up. */
+/** How long the callee rings before it answers, and how long the answered call is held, in ms. */
+export const RING_MS = 40
+export const HOLD_MS = 200
+
+/** How long an answered call asking for media is held where its case states no time, in ms: past the end of each party's stream (`streams.ts`). */
+export const MEDIA_HOLD_MS = 650
+
+/** An answered call. */
 export const BasicCall = Schema.Struct({
   ...Common,
-  shape: Schema.Literal("basic_call"),
+  shape: Schema.Literal("basic_call").annotateKey(SHAPE),
   params: Schema.optionalKey(Schema.Struct({
-    ends: Schema.optionalKey(Ender),
-    ringsMs: Schema.optionalKey(Ms),
-    holdsMs: Schema.optionalKey(Ms)
-  }))
+    ends: Schema.optionalKey(Ender).annotateKey({ description: "Of basic_call: who hangs up.", default: "caller" }),
+    ringsMs: Schema.optionalKey(Ms).annotateKey({ description: "Of basic_call: how long the callee rings, in ms.", default: RING_MS }),
+    holdsMs: Schema.optionalKey(Ms).annotateKey({ description: `Of basic_call: how long the call stays up, in ms; ${HOLD_MS} where absent, ${MEDIA_HOLD_MS} with media.` })
+  })).annotateKey(PARAMS)
 })
 export interface BasicCall extends Schema.Schema.Type<typeof BasicCall> {}
 
@@ -121,15 +123,19 @@ export type RejectStatus = typeof RejectStatus.Type
 /** The status an `invite_reject` plays where its parameters state none. */
 export const DEFAULT_REJECT: RejectStatus = 486
 
-/** The callee rejects the INVITE with `status` (486 Busy Here by default). */
+/** A call the callee rejects. */
 export const InviteReject = Schema.Struct({
   ...Common,
-  shape: Schema.Literal("invite_reject"),
-  params: Schema.optionalKey(Schema.Struct({ status: Schema.optionalKey(RejectStatus) }))
+  shape: Schema.Literal("invite_reject").annotateKey(SHAPE),
+  params: Schema.optionalKey(Schema.Struct({
+    status: Schema.optionalKey(RejectStatus).annotateKey({ description: "Of invite_reject: the status the callee rejects with.", default: DEFAULT_REJECT })
+  })).annotateKey(PARAMS)
 })
 export interface InviteReject extends Schema.Schema.Type<typeof InviteReject> {}
 
-export const BasicCase = Schema.Union([BasicCall, InviteReject])
+export const BasicCase = Schema.Union([BasicCall, InviteReject]).annotate({
+  description: "A case: two parties, the call between them, and what the caller must receive. `defineBasicCase` checks one and compiles it into the cells a case file exports."
+})
 export type BasicCase = typeof BasicCase.Type
 
 /** Why a case is refused. */

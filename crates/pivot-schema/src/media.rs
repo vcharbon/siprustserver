@@ -1,4 +1,4 @@
-//! `media` (`PCAP2TEST_PIVOT_V3.md` §12): the shape of each RTP stream the
+//! `media`: the shape of each RTP stream the
 //! capture showed on a leg of the document, what a replay in shape mode
 //! plays toward the system under test or expects from it. Generated from
 //! the flows document's media of the case's call groups, or written by
@@ -49,6 +49,7 @@ pub struct MediaStream {
     /// an authored case, which has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed: Option<ObservedStream>,
+    /// The SSRC its packets carry.
     pub ssrc: u32,
     /// The SSRC of the stream it took over from: of the streams from its
     /// source to its destination, all stopped before its first packet,
@@ -119,9 +120,13 @@ pub struct StreamStart {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StreamPayload {
+    /// The RTP payload type number.
     pub pt: u8,
+    /// How many of the stream's packets carried it.
     pub packets: u64,
+    /// Its first packet, in microseconds after the stream's first.
     pub from_us: u64,
+    /// Its last packet, in microseconds after the stream's first.
     pub until_us: u64,
 }
 
@@ -129,7 +134,9 @@ pub struct StreamPayload {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Talkspurt {
+    /// Its first packet, in microseconds after the stream's first.
     pub from_us: u64,
+    /// Its end, in microseconds after the stream's first packet.
     pub until_us: u64,
 }
 
@@ -139,7 +146,9 @@ pub struct Talkspurt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StreamEvent {
+    /// Its first packet, in microseconds after the stream's first.
     pub at_us: u64,
+    /// How many packets carried it.
     pub packets: u64,
     /// The event's code (RFC 4733 §3.2, `0` to `15` the DTMF digits), sent
     /// and to be heard by the stream's listener.
@@ -151,6 +160,7 @@ pub struct StreamEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StreamRtcp {
+    /// How many RTCP compounds it sent.
     pub packets: u64,
     /// The median time between two compounds; absent for one compound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
