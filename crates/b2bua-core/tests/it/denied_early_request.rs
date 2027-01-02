@@ -5,7 +5,8 @@
 //! (RFC 5057 §5.1).
 
 use b2bua_core::turn_driver::{Driver, Session, Step};
-use call::{CallModelState, DialogState, RelayOwner};
+use call::features::{Relay18xMessages, RelayFirst18xStrategy, RelayFirst18xTo180Feature};
+use call::{Call, CallModelState, DialogState, RelayOwner};
 use sip_message::Method;
 
 use crate::calls::{bridged, ringing};
@@ -61,6 +62,55 @@ fn ends_alone(call: &mut Session<'_>, asked: Step) {
 fn a_481_on_an_early_dialog_this_node_dialled_is_relayed() {
     let driver = Driver::new();
     let drawn = draws(&mut ringing(&driver), Step::SendsBare("a", Method::Update), 481);
+    assert_eq!(drawn, (Some("relay-non-invite-failure"), vec![481]));
+}
+
+/// The rule that takes bob's 481 to alice's UPDATE, relayed to him by another
+/// process than the one that dialled him, on the record `standing` leaves.
+fn taken_on(standing: impl FnOnce(&mut Call)) -> Option<&'static str> {
+    let driver = Driver::new();
+    let mut call = ringing(&driver);
+    call.served_by(another()).run([Step::SendsBare("a", Method::Update)]);
+    let mut record = call.call().clone();
+    standing(&mut record);
+    call.revert_to(record);
+    call.turned(Step::AnswersLast("b-1", Method::Update, 481)).rule
+}
+
+#[test]
+fn a_481_on_a_confirmed_dialog_is_relayed_though_she_is_unanswered() {
+    let rule = taken_on(|record| {
+        for dialog in record.b_legs[0].dialogs.iter_mut() {
+            dialog.state = DialogState::Confirmed;
+        }
+        assert_eq!(record.a_leg.invite_final_sent(), None, "she is unanswered");
+    });
+    assert_eq!(rule, Some("relay-non-invite-failure"));
+}
+
+#[test]
+fn a_481_on_a_call_going_away_is_no_lost_refusals() {
+    let rule = taken_on(|record| record.state = CallModelState::Terminating);
+    assert_ne!(rule, Some("early-481-of-a-lost-refusal"));
+}
+
+/// bob's early media is played to her behind this stack's own 200, so his
+/// dialog is early on an answered call.
+#[test]
+fn a_481_on_an_early_dialog_of_an_answered_call_is_relayed() {
+    let driver = Driver::new().with_route(|route| {
+        route.features.relay_first_18x_to_180 = Some(RelayFirst18xTo180Feature {
+            strategy: RelayFirst18xStrategy::PromotePemTo200,
+            messages: Relay18xMessages::All,
+        });
+    });
+    let mut call = driver.dial();
+    call.run([Step::AnswersWith("b-1", 183, vec![("P-Early-Media", "sendrecv")]), Step::AliceAcks]);
+    call.served_by(another());
+    let bob = call::helpers::find_leg(call.call(), "b-1").expect("bob's leg");
+    assert!(bob.dialogs.iter().all(|d| d.state == DialogState::Early), "he has not answered");
+    assert_eq!(call.call().a_leg.invite_final_sent(), Some(200));
+    let drawn = draws(&mut call, Step::SendsBare("a", Method::Options), 481);
     assert_eq!(drawn, (Some("relay-non-invite-failure"), vec![481]));
 }
 

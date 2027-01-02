@@ -4,7 +4,8 @@
 //! him the caller's UPDATE. His dialog is over, so he answers 481 (RFC 3261
 //! §12.2.2). Relayed, it would have the caller BYE (§12.2.1.2) while another
 //! callee is about to be dialled. Her request ends alone: an offer draws 491,
-//! which she sends again later (§21.4.27), an UPDATE with none 487. Her call
+//! which she sends again later (§21.4.27), whether an UPDATE or the PRACK of his
+//! reliable 183 carries it (RFC 3262 §5), an UPDATE with none 487. Her call
 //! goes on with his refusal's next copy, and the second callee answers.
 //!
 //! ```text
@@ -33,7 +34,7 @@ use b2bua::repl::SyncLevel;
 use failover_harness::cluster::{Cluster, ClusterRecipe};
 use failover_harness::sweep::{ALICE, BOB, BOB2};
 use failover_harness::{assert_call_fully_over, WorkerHealth};
-use scenario_harness::{Agent, ClientInvite, ServerTxn};
+use scenario_harness::{ClientInvite, ServerTxn};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::RSeq;
 use sip_message::SipResponse;
@@ -59,12 +60,16 @@ enum Server {
     Restarted,
 }
 
-/// What the caller's UPDATE carries.
+/// The caller's request bob denies.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Update {
-    /// An offer, bob's reliable 183 having answered her first (RFC 3311 §5.1).
-    Offer,
-    Nothing,
+enum Denied {
+    /// An UPDATE with an offer, bob's reliable 183 having answered her first
+    /// (RFC 3311 §5.1).
+    OfferUpdate,
+    /// The PRACK of that 183, a second offer in it (RFC 3262 §5).
+    OfferPrack,
+    /// An UPDATE with no body.
+    BareUpdate,
 }
 
 /// Every call routed to bob, and on his refusal to bob2.
@@ -83,9 +88,9 @@ fn rerouting_on_refusal() -> ClusterRecipe {
     })
 }
 
-/// The caller's `update`, which bob answers 481, draws `status` from `server`,
+/// The caller's `request`, which bob answers 481, draws `status` from `server`,
 /// and her call is answered by bob2 once bob's refusal is heard.
-async fn her_update_draws(name: &str, server: Server, update: Update, status: u16) {
+async fn her_request_draws(name: &str, server: Server, request: Denied, status: u16) {
     let mut cluster = Cluster::start_at(name, &rerouting_on_refusal(), SyncLevel::Applied).await;
     let alice = cluster.fh.agent("alice", ALICE).await;
     let bob = cluster.fh.agent("bob", BOB).await;
@@ -95,13 +100,18 @@ async fn her_update_draws(name: &str, server: Server, update: Update, status: u1
     let invite = alice.invite(&bob).with_sdp(OFFER).with_header("Supported", "100rel");
     let mut call = invite.through(cluster.proxy.addr()).send().await;
     let mut refusing = bob.receive("INVITE").await;
-    let bobs_tag = match update {
-        Update::Offer => early_answer(&mut call, &mut refusing, &bob).await,
-        Update::Nothing => {
-            refusing.respond(180, "Ringing").await;
-            shown_tag(&call.expect(180).await)
-        }
+    let (bobs_tag, rack) = if request == Denied::BareUpdate {
+        refusing.respond(180, "Ringing").await;
+        (shown_tag(&call.expect(180).await), String::new())
+    } else {
+        early_answer(&mut call, &mut refusing).await
     };
+    if request == Denied::OfferUpdate {
+        let prack = call.send_request(InDialogMethod::Prack).with_to_tag(&bobs_tag);
+        let mut prack = prack.with_rack(&rack).send().await;
+        bob.receive("PRACK").await.respond(200, "OK").await;
+        prack.expect(200).await;
+    }
     cluster.fh.advance(WRITTEN).await;
     let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
 
@@ -116,13 +126,18 @@ async fn her_update_draws(name: &str, server: Server, update: Update, status: u1
         Server::Restarted => restart_the_primary(&mut cluster).await,
     }
 
-    let asked = call.send_request(InDialogMethod::Update).with_to_tag(&bobs_tag);
-    let mut asked = match update {
-        Update::Offer => asked.with_sdp(SECOND_OFFER).send().await,
-        Update::Nothing => asked.send().await,
+    let (method, heard) = match request {
+        Denied::OfferPrack => (InDialogMethod::Prack, "PRACK"),
+        _ => (InDialogMethod::Update, "UPDATE"),
+    };
+    let asked = call.send_request(method).with_to_tag(&bobs_tag);
+    let mut asked = match request {
+        Denied::OfferUpdate => asked.with_sdp(SECOND_OFFER).send().await,
+        Denied::OfferPrack => asked.with_rack(&rack).with_sdp(SECOND_OFFER).send().await,
+        Denied::BareUpdate => asked.send().await,
     };
     let denied = "Call/Transaction Does Not Exist";
-    bob.receive("UPDATE").await.respond(481, denied).await;
+    bob.receive(heard).await.respond(481, denied).await;
     asked.expect(status).await;
 
     if server == Server::Primary {
@@ -158,20 +173,14 @@ fn shown_tag(response: &SipResponse) -> String {
     response.to().tag().expect("a To-tag").to_string()
 }
 
-/// bob answers the caller's offer on a reliable 183 she acknowledges (RFC 3262);
-/// the tag it shows her.
-async fn early_answer(call: &mut ClientInvite, bobs: &mut ServerTxn, bob: &Agent) -> String {
+/// bob answers the caller's offer on a reliable 183 (RFC 3262): the tag it
+/// shows her and the RAck of its PRACK.
+async fn early_answer(call: &mut ClientInvite, bobs: &mut ServerTxn) -> (String, String) {
     let reliable = bobs.respond(183, "Session Progress").with_header("Require", "100rel");
     reliable.with_header("RSeq", "1").with_sdp(ANSWER).await;
     let shown = call.expect(183).await;
-    let tag = shown_tag(&shown);
     let rseq = shown.header::<RSeq>().expect("an RSeq").expect("it reads").value();
-    let rack = format!("{rseq} {} INVITE", shown.cseq().seq());
-    let prack = call.send_request(InDialogMethod::Prack).with_to_tag(&tag).with_rack(&rack);
-    let mut prack = prack.send().await;
-    bob.receive("PRACK").await.respond(200, "OK").await;
-    prack.expect(200).await;
-    tag
+    (shown_tag(&shown), format!("{rseq} {} INVITE", shown.cseq().seq()))
 }
 
 /// The primary restarts in place, takes its calls back and is routed to.
@@ -186,22 +195,29 @@ async fn restart_the_primary(cluster: &mut Cluster) {
 
 #[tokio::test(start_paused = true)]
 async fn on_the_backup_the_denied_offer_is_to_be_sent_again() {
-    her_update_draws("denied-offer-backup", Server::Backup, Update::Offer, 491).await;
+    her_request_draws("denied-offer-backup", Server::Backup, Denied::OfferUpdate, 491).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_the_backup_the_denied_offer_of_a_prack_is_to_be_sent_again() {
+    her_request_draws("denied-prack-backup", Server::Backup, Denied::OfferPrack, 491).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn on_the_backup_a_denied_update_with_no_offer_ends_alone() {
-    her_update_draws("denied-update-backup", Server::Backup, Update::Nothing, 487).await;
+    her_request_draws("denied-update-backup", Server::Backup, Denied::BareUpdate, 487).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn on_the_restarted_primary_the_denied_offer_is_to_be_sent_again() {
-    her_update_draws("denied-offer-restarted", Server::Restarted, Update::Offer, 491).await;
+    her_request_draws("denied-offer-restarted", Server::Restarted, Denied::OfferUpdate, 491).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn with_no_worker_lost_the_callees_481_is_relayed() {
-    for (name, update) in [("no-loss-offer", Update::Offer), ("no-loss-bare", Update::Nothing)] {
-        her_update_draws(name, Server::Primary, update, 481).await;
+    for (name, request) in
+        [("no-loss-offer", Denied::OfferUpdate), ("no-loss-bare", Denied::BareUpdate)]
+    {
+        her_request_draws(name, Server::Primary, request, 481).await;
     }
 }
