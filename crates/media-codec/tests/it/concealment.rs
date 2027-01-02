@@ -3,7 +3,7 @@
 use std::f64::consts::TAU;
 use std::ops::Range;
 
-use media_codec::{Codec, Decoder, Params, Rate, G722, PCMA};
+use media_codec::{Codec, Decoder, Params, Rate, G722, PCMA, PCMU};
 
 /// A codec at its rate, and that rate in samples a millisecond.
 pub const CODECS: [(&dyn Codec, Rate, usize); 2] =
@@ -270,4 +270,56 @@ fn the_return_from_a_long_hole_takes_10_ms() {
             assert!((risen - wanted).abs() < 0.12, "{}: {risen}, not {wanted}", codec.name());
         }
     }
+}
+
+/// A wave of 5 ms is as like itself 10, 15 and 20 ms before. The return
+/// after 10 ms lasts a quarter of the period taken.
+#[test]
+fn the_shortest_of_equal_periods_is_repeated() {
+    let wave = (0..800).map(|n| if n % 40 < 7 { 0x80 } else { 0xff }).collect::<Vec<u8>>();
+    let mut decoder = decoder(&PCMU, Rate::Hz8000);
+    let mut out = vec![0; 800];
+    decoder.decode(&wave, &mut out).unwrap();
+    decoder.lost(80, None, &mut out);
+    decoder.decode(&[0x00; 160], &mut out).unwrap();
+    let back = out.iter().position(|s| *s == -32_124);
+    assert!(back.is_some_and(|at| at <= 10), "{back:?}");
+}
+
+/// A voice of 12 ms a period, 30 times as loud until 32 ms before the hole
+/// and there half a period off: by the product alone, the sound 18 ms before
+/// would be the nearest.
+#[test]
+fn a_louder_sound_before_does_not_hide_the_period() {
+    let soft = voice(1e3 / 12.0, 8, 200, |_| 400.0);
+    let loud = voice(1e3 / 12.0, 8, 200, |_| 12_000.0);
+    let pcm = [&loud[48..1_392], &soft[1_344..]].concat();
+    let law = PCMU.encoder(&Params::default(), Rate::Hz8000);
+    let (mut encoder, mut payload, mut out) = (law.unwrap(), vec![0; 1_600], vec![0; 1_600]);
+    encoder.encode(&pcm, &mut payload).unwrap();
+    let mut decoder = decoder(&PCMU, Rate::Hz8000);
+    decoder.decode(&payload, &mut out).unwrap();
+    decoder.lost(80, None, &mut out);
+    let alike = likeness(&out[..80], &soft[256..336]);
+    assert!(alike > 0.97, "{alike}");
+}
+
+/// The sub-bands and their filter wait out the hole: past the return, the
+/// sound is the one of a stream with no hole there. A rise, which has no
+/// pitch, gives the shortest return.
+#[test]
+fn a_hole_leaves_the_sub_bands_as_they_were() {
+    let rise: Vec<i16> = (0..1_600i16).map(|n| (n - 1_280).max(0) * 25).collect();
+    let mut encoder = G722.encoder(&Params::default(), Rate::Hz16000).unwrap();
+    let mut payload = vec![0; 800];
+    encoder.encode(&rise, &mut payload).unwrap();
+    let (mut holed, mut whole) = (decoder(&G722, Rate::Hz16000), decoder(&G722, Rate::Hz16000));
+    let (mut heard, mut alike) = (vec![0; 1_600], vec![0; 1_600]);
+    holed.decode(&payload, &mut heard).unwrap();
+    whole.decode(&payload, &mut alike).unwrap();
+    holed.lost(1, None, &mut heard);
+    holed.decode(&payload[..160], &mut heard).unwrap();
+    whole.decode(&payload[..160], &mut alike).unwrap();
+    assert_eq!(heard[20..320], alike[20..320]);
+    assert_ne!(heard[..20], alike[..20], "the return is 20 samples");
 }

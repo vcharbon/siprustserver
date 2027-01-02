@@ -59,3 +59,30 @@ proptest! {
         }
     }
 }
+
+/// A coder that had no room goes on as one never asked.
+#[test]
+fn a_refusal_leaves_a_coder_as_it_was() {
+    let pcm: Vec<i16> = (0..320).map(|n| if n / 20 % 2 == 0 { 9_000 } else { -9_000 }).collect();
+    for (codec, rate) in CODECS {
+        let coders = || {
+            let params = Params::default();
+            (codec.encoder(&params, rate).unwrap(), codec.decoder(&params, rate).unwrap())
+        };
+        let ((mut encoder, mut decoder), (mut spared, mut other)) = (coders(), coders());
+        let (mut payload, mut same) = ([0; 320], [0; 320]);
+        let (mut heard, mut alike) = ([0; 320], [0; 320]);
+        for _ in 0..3 {
+            assert_eq!(encoder.encode(&pcm, &mut payload[..10]), Err(EncodeError::NoRoom));
+            let octets = encoder.encode(&pcm, &mut payload).unwrap();
+            assert_eq!(spared.encode(&pcm, &mut same), Ok(octets));
+            assert_eq!(payload, same, "{}", codec.name());
+
+            let refused = decoder.decode(&payload[..octets], &mut heard[..10]);
+            assert_eq!(refused, Err(DecodeError::NoRoom));
+            decoder.decode(&payload[..octets], &mut heard).unwrap();
+            other.decode(&payload[..octets], &mut alike).unwrap();
+            assert_eq!(heard, alike, "{}", codec.name());
+        }
+    }
+}

@@ -85,6 +85,25 @@ pub fn random_octets() -> Vec<u8> {
     (0..SAMPLES / 2).map(|_| (draw(&mut state) >> 4) as u8).collect()
 }
 
+/// Octets of no coder that drive the sub-bands to every bound they have: two
+/// in turn, then a third held.
+pub fn hostile_octets() -> Vec<u8> {
+    const RUNS: [([u8; 3], usize); 6] = [
+        ([0xe2, 0xdf, 0xa0], 46),
+        ([0x1e, 0xac, 0xa1], 23),
+        ([0xca, 0xf7, 0x62], 53),
+        ([0x35, 0x8b, 0x20], 58),
+        ([0xc5, 0x6c, 0x90], 37),
+        ([0x88, 0x25, 0x09], 33),
+    ];
+    let octet = |[one, other, held]: [u8; 3], run: usize, n: usize| match (n / run % 2, n % 2) {
+        (0, 0) => one,
+        (0, _) => other,
+        _ => held,
+    };
+    RUNS.iter().flat_map(|(octets, run)| (0..1_600).map(move |n| octet(*octets, *run, n))).collect()
+}
+
 /// The FNV-1a hash of `octets`.
 pub fn hash(octets: impl IntoIterator<Item = u8>) -> u64 {
     octets

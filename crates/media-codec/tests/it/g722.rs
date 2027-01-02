@@ -7,7 +7,7 @@
 use media_codec::{Codec, Params, Rate, G722};
 
 use crate::sounds::{
-    full_scale, hash, hash_pcm, noise, random_octets, speech_like, sweep, SAMPLES,
+    full_scale, hash, hash_pcm, hostile_octets, noise, random_octets, speech_like, sweep, SAMPLES,
 };
 
 const PACKET: usize = 320;
@@ -50,6 +50,7 @@ fn every_sound_is_coded_and_decoded_as_the_reference_does() {
 #[test]
 fn octets_no_encoder_made_are_decoded_as_the_reference_does() {
     assert_eq!(hash_pcm(&decoded(&random_octets())), 0x10ad_9623_c70b_962b);
+    assert_eq!(hash_pcm(&decoded(&hostile_octets())), 0xc12a_124b_3407_6b21);
 }
 
 #[test]

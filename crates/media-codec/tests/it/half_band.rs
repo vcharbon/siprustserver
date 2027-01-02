@@ -119,3 +119,13 @@ fn a_short_room_takes_what_it_holds() {
     assert_eq!(Doubler::new().double(&[100; 5], &mut out), 2);
     assert_eq!(out[2], 7);
 }
+
+/// The gain at 0 Hz is a little under 1: a sum cut instead of rounded would
+/// take each positive level down by one.
+#[test]
+fn a_steady_level_is_kept_to_the_bit() {
+    for level in (-100..=100).step_by(7) {
+        assert_eq!(halved(&[level; 200]).last(), Some(&level));
+        assert_eq!(doubled(&[level; 200])[300..], [level; 100]);
+    }
+}
