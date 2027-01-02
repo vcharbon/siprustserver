@@ -45,6 +45,7 @@ from .recovery import Sample, StreamSamples
 from .end_check import judged as judged_end_check
 from .owners import owner_check, primary_struck, read_owners
 from .report_metrics import kept as kept_report_metrics
+from .ringing import ringing_rows
 from .tiers import kept as kept_tiers
 from .tiers import label as tier_label
 from .tiers import tier_row
@@ -373,6 +374,8 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
         touching + class_impacts,
         excused_in_window(windows, budgets, profile.cdr_in_flight_s * 1000, primary_struck(owners_of)),
     )
+    crashed = [] if run.skipped else [w for w in windows if w.event in owners_of]
+    ringing = ringing_rows(crashed, (r for r, _ in calls.valid), primary_struck(owners_of))
     for w in windows:
         recs, rec_rows = recovered.get(w.event, ([], []))
         rows = judged.per_window.get(w.event, []) + rec_rows
@@ -392,6 +395,8 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
         owned = owner_check(w, windows, [*impacts, *touching], owners_of.get(w.event))
         if owned is not None:
             rows += owned[1]
+        if w.event in ringing:
+            rows.append(ringing[w.event])
         healed = w.last("healed")
         n = sum(1 for r in rows if r.get("finding") is True)
         findings += n

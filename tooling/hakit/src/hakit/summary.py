@@ -18,6 +18,7 @@ from .cdrjoin import CDR_MISMATCH
 from .judge import worst_per_call
 from .jsonval import Json
 from .reconcile import tolerated
+from .ringing import LOST_RINGING_FLOOR, LOST_RINGING_PCT, RINGING_LOST
 
 
 def _t(ms: float) -> str:
@@ -41,6 +42,12 @@ def _impact(r: Json) -> str:
             f"- `{r['class']}`{stream}: {r['count']} of the {r['calls']} calls {which} hurt{late} (at least "
             f"{r['min_calls']} {held}), allowed 0 — {mark}; a separate measure of calls the other rows and the "
             "in-dialog findings count, not added to them"
+        )
+    if r["class"] == RINGING_LOST:
+        unread = f", {r['unread']} more of an unread owner" if r["unread"] else ""
+        return (
+            f"- `{r['class']}`: {r['count']} of the {r['calls']} calls in setup on the struck worker{unread} answered with "
+            f"their ringing never heard, allowed {r['allowed']} ({LOST_RINGING_PCT} %, {LOST_RINGING_FLOOR} at least) — {mark}"
         )
     key = _key(r)
     line = f"- `{r['class']}`{' ' + key if key else ''}: {r['count']}{unit}{secs}, allowed {r['allowed']}{unit} — {mark}"

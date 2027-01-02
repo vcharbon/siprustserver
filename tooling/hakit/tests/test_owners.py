@@ -143,7 +143,7 @@ def test_a_duplicate_cdr_of_a_call_the_struck_worker_did_not_own_is_no_impact(tm
     write(pcap / "sip.pcap0", RAW_LINK, [Packet(0, invite("theirs", "w-0", "w-2"))])
     v = compute(d, SCHEMAS)
     (w,) = jv.objs(v, "windows")
-    assert [(r["class"], r["count"], r["finding"]) for r in jv.objs(w, "impacts") if r["class"] != "recovery"] == [("cdr_mismatch", 1, False)]
+    assert [(r["class"], r["count"], r["finding"]) for r in jv.objs(w, "impacts") if r["class"] == "cdr_mismatch"] == [("cdr_mismatch", 1, False)]
     assert (jv.obj(w, "owners")["impacted"], v["status"]) == (0, "pass")
 
 

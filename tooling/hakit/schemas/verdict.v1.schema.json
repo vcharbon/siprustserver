@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "verdict.v1.schema.json",
-  "$comment": "minor 8",
+  "$comment": "minor 9",
   "title": "verdict.v1",
   "description": "The `verdict.json` of a run directory: every window with its impact against its budget, the in-dialog impact with the windows it may belong to, the impact outside every window, and the integrity of the measurement. `hakit verdict <run-dir>` recomputes it from the run directory alone. ADR-0049.",
   "type": "object",
@@ -426,7 +426,7 @@
         },
         "finding": { "type": "boolean" },
         "calls": {
-          "description": "`established`: the calls answered before the window's strike (its last inject) and still up at it; `quiet`: those silent around its loss; `count` is those an unallowed impact hurt.",
+          "description": "`established`: the calls answered before the window's strike (its last inject) and still up at it; `quiet`: those silent around its loss; `count` is those an unallowed impact hurt. `ringing_lost`: those in setup at the strike on the struck worker, of a shape whose callers hear ringing; `count` is those answered with a 180 or 183 sent with no PRACK never heard, `allowed` 2 % of `calls`, 3 at least.",
           "type": "integer"
         },
         "late": {
@@ -435,6 +435,10 @@
         },
         "reconnected_late": {
           "description": "`quiet`: the calls not judged, a party of theirs having had no connection back in time.",
+          "type": "integer"
+        },
+        "unread": {
+          "description": "`ringing_lost`: the calls in setup at the strike whose owner was not read, out of `calls`; a ringing lost among them is in `count`.",
           "type": "integer"
         },
         "min_calls": {

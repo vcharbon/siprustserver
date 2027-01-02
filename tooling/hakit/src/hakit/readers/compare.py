@@ -30,7 +30,7 @@ from ..jsonval import Json, as_obj
 from ..judge import worst_per_call
 
 # Rows of a window that are not impacts of its calls.
-NOT_LOSS = {"recovery", "established", "tier", "owner"}
+NOT_LOSS = {"recovery", "established", "tier", "owner", "ringing_lost"}
 # Classes whose allowed rows on the HA side are R1's named exceptions.
 R1_EXCEPTIONS = {"cdr_mismatch", "final_late"}
 
