@@ -44,3 +44,18 @@ fn a_resume_keeps_the_estimate_and_forgets_the_transit() {
     assert!(jitter.observe(Duration::from_millis(1_020), Timestamp::new(237)));
     assert_eq!(jitter.sixteenths(), 75, "a packet on time decays it by a sixteenth");
 }
+
+/// 10 ms late from the third packet on, one change of transit: the estimate of 80
+/// sixteenths loses 5, then 5 again, a sixteenth of 75 rounding up.
+#[test]
+fn the_decay_rounds_to_the_nearest_sixteenth() {
+    let jitter = heard(Jitter::on_clock(8_000), (0, 160), &[0, 20, 50, 70, 90]);
+    assert_eq!(jitter.sixteenths(), 70);
+}
+
+/// The reader's clock passing a whole second between two packets on time.
+#[test]
+fn a_second_s_turn_is_not_jitter() {
+    let jitter = heard(Jitter::on_clock(8_000), (0, 160), &[980, 1_000, 1_020]);
+    assert_eq!(jitter.sixteenths(), 0);
+}
