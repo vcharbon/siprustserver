@@ -95,13 +95,21 @@ fn launch(
     let (gone, owners_gone) = mpsc::channel(owners.get());
     let origin = Instant::now();
     let links = (0..owners.get())
-        .map(|_| {
+        .map(|index| {
             #[expect(clippy::disallowed_methods, reason = "OWNER_COMMANDS_MAX is not zero")]
             let (commands_tx, commands) = mpsc::channel(OWNER_COMMANDS_MAX);
             let key = OwnerKey::next();
             let owner = Owner::new(config.clone(), origin, events_tx.clone());
             let task = OwnerTask { key, owner, commands, gone: Gone(gone.clone()) };
-            let runtime = start(Box::pin(task.run())).unwrap_or_else(|_| Handle::current());
+            let runtime = start(Box::pin(task.run())).unwrap_or_else(|error| {
+                tracing::error!(
+                    owner = index,
+                    owners = owners.get(),
+                    %error,
+                    "a media owner did not start: the relay ends"
+                );
+                Handle::current()
+            });
             OwnerLink { key, commands: commands_tx, runtime }
         })
         .collect();
