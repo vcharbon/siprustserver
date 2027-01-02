@@ -8,6 +8,7 @@ mod far_change;
 mod forwarding;
 mod inactivity;
 mod index_property;
+mod interfaces;
 mod learned;
 mod learning_property;
 mod learning_window;

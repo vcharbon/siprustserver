@@ -10,7 +10,7 @@ use b2bua::anchor::{
 };
 use media_anchor::RelayAnchor;
 use media_relay::RelayHandle;
-use media_relay_core::{Direction, RelayConfig, Side};
+use media_relay_core::{Direction, Interface, RelayConfig, Side};
 use sip_net_testkit::SimulatedSignalingNetwork;
 use srtp::{sdes, MasterKey, Suite};
 
@@ -96,6 +96,7 @@ async fn what_the_relay_does_not_serve_is_refused_and_opens_nothing() {
     assert!(!plain.secures_media());
     assert!(plain.open(&opening(every_suite())).await.is_err(), "a side asked secured");
     let open = opening_on(Some("inner"), None);
+    assert!(plain.open(&open).await.is_err(), "a relay that names no interface");
     assert_eq!(relay.status().await.unwrap().counters.sessions, 0);
     let every = plain.clone().serving_every_interface();
     every.open(&open).await.expect("on the relay's first, where the host says so");
@@ -109,6 +110,34 @@ fn opening_on(caller: Option<&str>, callee: Option<&str>) -> Open {
     open.caller.interface = caller.map(Into::into);
     open.callee.interface = callee.map(Into::into);
     open
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_side_is_granted_an_address_of_the_interface_it_names_or_the_call_is_refused() {
+    let interface =
+        |name, ip: &str| Interface::new(name, ip.parse().unwrap(), FIRST_PORT, 8).unwrap();
+    let both = [interface("inner", "203.0.113.1"), interface("outer", "2001:db8::1")];
+    let config = RelayConfig::on(both, Duration::from_secs(30)).unwrap();
+    let relay = media_relay::spawn(Arc::new(SimulatedSignalingNetwork::new(1)), config).0;
+    let anchor = RelayAnchor::new(relay.clone(), PAIR);
+    for (caller, callee) in [(Some("elsewhere"), None), (Some("inner"), Some("elsewhere"))] {
+        let refused = anchor.open(&opening_on(caller, callee)).await;
+        assert!(refused.is_err(), "{caller:?} {callee:?}");
+        let counters = relay.status().await.unwrap().counters;
+        assert_eq!((counters.sessions, counters.free_pairs), (0, 16), "nothing stays open");
+    }
+    let grant = anchor.open(&opening_on(Some("outer"), Some("inner"))).await.unwrap();
+    let at = |text: &str| text.parse::<std::net::SocketAddr>().unwrap();
+    let after_the_pair_refused = FIRST_PORT + 2;
+    let inner = at(&format!("203.0.113.1:{after_the_pair_refused}"));
+    let outer = at(&format!("[2001:db8::1]:{FIRST_PORT}"));
+    assert_eq!((grant.caller, grant.callee), (outer, inner));
+    for (caller, callee) in [("inner", "inner"), ("outer", "elsewhere"), ("outer", "outer")] {
+        let refused = anchor.open(&opening_on(Some(caller), Some(callee))).await;
+        assert!(refused.is_err(), "{caller} {callee}: held on others");
+        assert_eq!(relay.status().await.unwrap().counters.sessions, 1, "and it stays");
+    }
+    relay.close().await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]

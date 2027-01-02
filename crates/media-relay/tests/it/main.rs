@@ -22,6 +22,7 @@ mod expire;
 mod granted;
 mod held_reports;
 mod inactivity;
+mod interfaces;
 mod isolation;
 mod keyring;
 mod left_to_send;
