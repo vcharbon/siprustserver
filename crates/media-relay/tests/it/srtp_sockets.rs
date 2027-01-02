@@ -1,10 +1,12 @@
 //! Secured calls on the host's own sockets, with parties that are not the
-//! relay's code: a caller on the `srtp` crate's contexts, under each suite, and
-//! ffmpeg, which has an SRTP of its own, at both ends.
+//! relay's code: a caller on the `srtp` crate's contexts, under each suite;
+//! ffmpeg, which has an SRTP of its own, at both ends; and libsrtp at both ends,
+//! under each suite, for the GCM ones ffmpeg does not have.
 
+use std::io::{BufRead, BufReader, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::num::NonZeroU16;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -167,4 +169,66 @@ async fn ffmpeg_hears_ffmpeg_through_two_secured_sides() {
     assert!(side_a.received.bytes > 8000, "{side_a:?}");
     assert_eq!(side_a.dropped_not_authentic, 0);
     relay.close().await.unwrap();
+}
+
+/// The key and salt of `key` in base64.
+fn keying(key: &MasterKey) -> String {
+    sdes::write(key).as_str().strip_prefix("inline:").unwrap().to_owned()
+}
+
+/// A party on libsrtp at `at`, under `own`, the relay's side at `relay` under
+/// `ours`, once it is bound.
+fn libsrtp_party(
+    suite: Suite,
+    [own, ours]: [&MasterKey; 2],
+    [at, relay]: [SocketAddr; 2],
+    role: &str,
+) -> (Child, BufReader<std::process::ChildStdout>) {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/libsrtp_party.py");
+    let mut party = Command::new("python3")
+        .args([script, suite.name(), &keying(own), &keying(ours)])
+        .args([at.to_string(), relay.to_string(), role.to_owned()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = BufReader::new(party.stdout.take().unwrap());
+    let mut line = String::new();
+    said.read_line(&mut line).unwrap();
+    assert_eq!(line, "ready\n", "{suite:?}: {role}");
+    (party, said)
+}
+
+/// One party says 120 packets across a rollover, and 12 reports; the other sends
+/// back what it opens, and the first opens that as it said it. So each way the
+/// relay opens what libsrtp sealed and libsrtp opens what the relay sealed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "runs the host's python3 and libsrtp 2, real clock >= 1 s"]
+async fn libsrtp_hears_libsrtp_through_two_secured_sides_under_each_suite() {
+    let speaker = SocketAddr::new(own_ip(125), 23_200);
+    let echo = SocketAddr::new(own_ip(126), 23_300);
+    for suite in Suite::ALL {
+        let relay = relay_on(own_ip(RELAY));
+        let (a, ours_a) = secured(&relay, Side::A, suite, speaker, 1).await;
+        let (b, ours_b) = secured(&relay, Side::B, suite, echo, 2).await;
+        let keys = [&party_key(suite, 2), &*ours_b];
+        let (mut echoes, _) = libsrtp_party(suite, keys, [echo, b], "echoes");
+        let keys = [&party_key(suite, 1), &*ours_a];
+        let (mut speaks, mut said) = libsrtp_party(suite, keys, [speaker, a], "speaks");
+        speaks.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        let heard = tokio::task::spawn_blocking(move || {
+            let mut heard = String::new();
+            said.read_line(&mut heard).unwrap();
+            assert!(speaks.wait().unwrap().success() && echoes.wait().unwrap().success());
+            heard
+        });
+        assert_eq!(heard.await.unwrap(), "132\n", "{suite:?}");
+        let report = relay.query(SESSION).await.unwrap().unwrap();
+        for side in [Side::A, Side::B] {
+            let counters = report.side(side).unwrap().counters;
+            assert_eq!((counters.received.packets, counters.received_rtcp.packets), (132, 12));
+            assert_eq!(counters.sent.packets, 132, "{suite:?}: {counters:?}");
+        }
+        relay.close().await.unwrap();
+    }
 }

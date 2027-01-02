@@ -131,6 +131,28 @@ async fn a_statement_under_a_key_not_granted_is_refused_and_changes_nothing() {
     scene.relay.close().await.unwrap();
 }
 
+/// Each key drawn is known for the session's life, so they are bounded: past it
+/// the side keeps those it has.
+#[tokio::test(start_paused = true)]
+async fn a_renewal_past_the_keys_of_a_session_is_refused() {
+    let scene = Plain::new(Costs::default());
+    opened(&scene, Side::A, &Suite::ALL).await;
+    let mut last = Vec::new();
+    for _ in 1..12_288 / 3 {
+        last = scene.relay.renew(SESSION, Side::A, &Suite::ALL).await.unwrap();
+    }
+    let past = scene.relay.renew(SESSION, Side::A, &[SUITE]).await;
+    assert!(matches!(past, Err(RenewFailure::NoKey(_))), "{past:?}");
+    let keys = StatedKeys {
+        tag: last[0].tag,
+        ours: last[0].key.clone(),
+        party: Arc::new(party_key(last[0].key.suite(), 1)),
+    };
+    let stated = scene.relay.expect_secured_far(SESSION, Side::A, alice(), Some(keys), None).await;
+    assert_eq!(stated, Ok(FarChange::Changed));
+    scene.relay.close().await.unwrap();
+}
+
 /// Under it the party's numbers would be spent under a key of ours.
 #[tokio::test(start_paused = true)]
 async fn a_party_that_states_a_key_of_the_relays_is_refused() {
